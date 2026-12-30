@@ -45,20 +45,21 @@ priv fn editor_page(visit: Visit, status: u16, board: dashboard.Dashboard, panel
     let lens = Lens.read(visit, scene)
     let drawn = run_tile(visit, scene, edited_tile(scene, panel))
     let site = Spot { path: "/d/${board.uid}", lens: lens.clone(), can_edit: false, live: false }
-    let card = panel_card(visit, drawn, scene, site, "", "preview", draw(visit, drawn, [], Placing { path: visit.path.clone(), serial: 0, width: beside_options(visit), height: 300.0 }))
+    let card = panel_card(visit, drawn, scene, site, "", "preview", draw(visit, drawn, [], Placing { path: visit.path.clone(), serial: 0, width: beside_options(visit), height: 420.0 }))
     let path = "/d/${board.uid}/panels/${panel.id}/edit"
     let form = html"""
         <button class="skip" name="step" value="preview" tabindex="-1" aria-hidden="true">Preview</button>
-        ${hidden("based_on", "$based_on")}
+        ${hidden("token", visit.token)}${hidden("based_on", "$based_on")}
         <div class="preview">$card</div>
-        <div class="row">
-        ${input("What changed", "message", visit.sent("message"), help: "Optional, kept with the version")}
-        <div class="actions">${submit("Preview", "preview")}${submit("Save", "save", "main")}${link_button("Cancel", "/d/${board.uid}")}</div>
-        </div>
+        <div class="stack">
         ${panel_fields(panel, source.Gateway.sources(), board.variables)}
-        <div class="group actions">${submit("Save to the library", "library", "tiny")}</div>
+        <div class="group stack">${input("What changed", "message", visit.sent("message"), help: "Optional, kept with the version")}
+        <div class="actions">${submit("Save to the library", "library", "tiny")}</div></div>
+        </div>
         """
-    page_with(visit, status, board_frame(board, "Edit ${if panel.title.is_empty() { "panel" } else { panel.title }}"), html"${error_box(reason)}${post_form(visit, path, form)}")
+    let actions = html"${link_button("Cancel", "/d/${board.uid}")}<button class='button' form='workbench' name='step' value='preview'>Preview</button><button class='button main' form='workbench' name='step' value='save'>Save</button>"
+    let frame = Frame { actions, ..board_frame(board, "Edit ${if panel.title.is_empty() { "panel" } else { panel.title }}") }
+    page_with(visit, status, frame, html"${error_box(reason)}<form id='workbench' class='workbench' method='post' action='$path'>$form</form>")
 }
 
 priv fn keep_in_library(visit: Visit, board: dashboard.Dashboard, panel: dashboard.Panel) -> http.Response needs { Reach } fails { Problem } {

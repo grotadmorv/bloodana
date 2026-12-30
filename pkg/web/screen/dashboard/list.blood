@@ -46,7 +46,7 @@ priv fn search_bar(visit: Visit, all: [dashboard.Dashboard], folders: [dashboard
 
 priv fn found_item(found: dashboard.Found, now_ms: i64) -> html.Html {
     let tags = [html"<a class='badge' href='${address("/dashboards", [("tag", tag.clone())])}'>$tag</a>" for tag in found.tags]
-    html"<li><a class='name' href='/d/${found.uid}'>${found.title}</a><span class='actions'>$tags<span class='meta'>${ago(found.updated_ms, now_ms)}</span></span></li>"
+    html"<li><a class='name' href='/d/${found.uid}'>${found.title}</a><span class='actions'>$tags<span class='meta'>${changed_text(found.updated_ms, now_ms)}</span></span></li>"
 }
 
 priv fn grouped(visit: Visit, found: [dashboard.Found], folders: [dashboard.Folder], is_search: bool) -> html.Html {

@@ -43,7 +43,7 @@ priv fn query_help(configs: [source.Config], uid: str) -> str {
             .Prometheus => "PromQL, for example rate(http_requests_total[$$__rate_interval])"
             .Loki => "LogQL, for example {job=\"api\"} |= \"error\""
             .TestData => "The name of a sample, for example random_walk"
-            .Host => "What to measure on this machine, for example cpu"
+            .Host => "What to measure on this machine, for example cpu_usage_percent"
             .Csv => "Columns to keep, or empty for all"
             .Json => "Path to the rows, or empty for the root"
             .Dashboard => "The number of a panel on this dashboard"
@@ -62,7 +62,7 @@ priv fn query_rows(queries: [source.Query], configs: [source.Config]) -> html.Ht
 priv fn query_row(query: source.Query, at: u64, count: u64, configs: [source.Config]) -> html.Html {
     let name = "q$at"
     let head = html"<div class='block-head'><h3>${query.ref_id}</h3>${row_buttons("q", at, count, "query ${query.ref_id}")}</div>${hidden("$name.ref", query.ref_id)}"
-    let kept_hidden = check("Hide the result, keep it for calculations", "$name.hidden", query.hidden)
+    let kept_hidden = check("Hide the result, keep it for expressions", "$name.hidden", query.hidden)
     if query.operation is .Some(operation) {
         return html"<div class='block'>$head${operation_fields(operation, name)}$kept_hidden</div>"
     }

@@ -34,14 +34,21 @@ priv fn blank_draft(visit: Visit, configs: [source.Config]) -> Draft {
     let asked = source.Query.new("A", given(visit.asked("source"), default_source(configs), ""), visit.asked("q"))
     asked.options = read_settings(visit.asked("options"), Map.new())
     let reduced = source.Query { operation: .Some(blank_operation("reduce", "A")), ..source.Query.new("B", "", "") }
-    let checked = source.Query { operation: .Some(blank_operation("threshold", "B")), ..source.Query.new("C", "", "") }
-    let rule = alerting.Rule { pending_ms: 5 * window.MINUTE, condition: "C", ..alerting.Rule.new("", "", GENERAL) }
+    let checked = source.Query { operation: .Some(first_check(visit.asked("limit"))), ..source.Query.new("C", "", "") }
+    let rule = alerting.Rule { pending_ms: 5 * window.MINUTE, condition: "C", ..alerting.Rule.new("", visit.asked("name"), GENERAL) }
     rule.queries = with_questions(rule, [asked, reduced, checked], LOOK_BACK_MS)
     for pair in [(alerting.DASHBOARD_UID, "board"), (alerting.PANEL_ID, "panel")] {
         let value = if visit.has_sent(pair.1) { visit.sent(pair.1) } else { visit.asked(pair.1) }
         if !value.is_empty() { rule.annotations.set(pair.0, value) }
     }
     Draft { rule, group: "default", every_ms: window.MINUTE }
+}
+
+priv fn first_check(limit: str) -> expression.Operation {
+    let read: Option<f64> = try std.num.parse_f64(limit)
+    let .Some(above) = read else { return blank_operation("threshold", "B") }
+    if !std.f64.is_finite(above) { return blank_operation("threshold", "B") }
+    .Threshold { input: "B", condition: .Above { limit: above } }
 }
 
 priv fn new_rule(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
@@ -151,7 +158,7 @@ priv fn rule_fields(visit: Visit, draft: Draft, preview: html.Html) -> html.Html
         ${hidden("uid", rule.uid)}${hidden("board", rule.annotations.get(alerting.DASHBOARD_UID) ?? "")}${hidden("panel", rule.annotations.get(alerting.PANEL_ID) ?? "")}
         <div class="stack narrow">${input("Name", "name", rule.name, required: true)}</div>
         <fieldset class="stack"><legend>1. What to watch</legend>${query_rows(queries, configs)}
-        <div class="row">${submit("Add a query", "add-q-0")}${select("Calculation", "new_operation", pairs_to_choices(OPERATIONS), "threshold")}${submit("Add a calculation", "add-e-0")}</div>
+        <div class="row">${submit("Add a query", "add-q-0")}${select("Expression", "new_operation", pairs_to_choices(OPERATIONS), "threshold")}${submit("Add an expression", "add-e-0")}</div>
         <div class="row">${select("Fire when this is not zero", "condition", [choice(query.ref_id, query.ref_id) for query in queries], rule.condition)}
         ${input("Look at the last", "look_back", window.show_duration(look_back(rule)), help: "For example 10m or 1h")}</div>
         $preview</fieldset>
@@ -166,7 +173,7 @@ priv fn rule_timing(visit: Visit, draft: Draft) -> html.Html needs { dashboard.S
         <fieldset class="stack group"><legend>2. When to check</legend>
         <div class="row">${select("Folder", "folder", folder_choices(visit), folder_of(rule))}${input("Group", "group", draft.group, help: "Rules of a group are checked together", required: true)}
         ${input("Check every", "every", window.show_duration(draft.every_ms), help: "10s at least")}</div>
-        <div class="row">${input("Wait before firing", "pending", window.show_duration(rule.pending_ms), help: "The limit must stay crossed this long. 0: fire at once")}
+        <div class="row">${input("Pending period", "pending", window.show_duration(rule.pending_ms), help: "The limit must stay crossed this long. 0: fire at once")}
         ${input("Keep firing for", "keep_firing", window.show_duration(rule.keep_firing_ms), help: "After the answer is back to normal")}</div>
         <div class="row">${select("If there is no data", "no_data", triples(HANDLINGS), name_in(HANDLINGS, rule.on_no_data))}
         ${select("If the query fails", "error", triples(HANDLINGS), name_in(HANDLINGS, rule.on_error))}
@@ -176,13 +183,13 @@ priv fn rule_timing(visit: Visit, draft: Draft) -> html.Html needs { dashboard.S
 }
 
 priv fn rule_message(rule: alerting.Rule, configs: [source.Config], contacts: [str]) -> html.Html {
-    let choices = after(choice("", "Follow the routing"), [choice(name, name) for name in contacts])
+    let choices = after(choice("", "Follow the notification policies"), [choice(name, name) for name in contacts])
     let sent_to = if rule.direct is .Some(direct) { direct.contact.clone() ?? "" } else { "" }
     let recording = rule.recording ?? alerting.Recording { metric: "", target: "" }
     let targets = after(choice("", "The usual source"), [choice(config.uid, config.name) for config in configs if config.kind == .Prometheus])
     html"""
-        <fieldset class="stack group"><legend>3. Who to tell</legend>
-        <div class="row">${select("Send to", "contact", choices, sent_to)}${input("Labels", "labels", label_text(rule.labels), help: "Used by the routing, for example team=web, severity=high")}</div>
+        <fieldset class="stack group"><legend>3. Notification</legend>
+        <div class="row">${select("Send to", "contact", choices, sent_to)}${input("Labels", "labels", label_text(rule.labels), help: "Used by the notification policies, for example team=web, severity=high")}</div>
         ${input("Summary", "summary", rule.annotations.get(alerting.SUMMARY) ?? "", help: "One sentence, shown first in the message")}
         ${area("What to do", "description", rule.annotations.get(alerting.DESCRIPTION) ?? "", 3)}
         ${input("Page that explains what to do", "runbook", rule.annotations.get(alerting.RUNBOOK_URL) ?? "", help: "A web address")}
@@ -235,7 +242,7 @@ priv fn rule_state(visit: Visit, uid: str) -> html.Html needs { watch.Board } {
     let changes = desk.history.for_rule(uid, 10)
     let past = if changes.is_empty() { html.Html.empty() } else { html"<h3>Last changes</h3>${change_table(visit, changes, [rule.clone()])}" }
     html"""
-        <section class="section"><div class="block-head"><h2>Now: ${if rule.paused { badge("Paused", "") } else { state_badge(views[at].state) }}</h2>
+        <section class="section"><div class="block-head"><h2>Now: ${view_badge(views[at])}</h2>
         <span class="actions">${link_button("Silence", address("/alerts/silences", [("match", "alertname=${rule.name}")]), "tiny")}${post_button(visit, "$path/pause", if rule.paused { "Resume" } else { "Pause" }, "tiny", [])}${post_button(visit, "$path/delete", "Delete", "tiny risk", [])}</span></div>
         ${error_box(status.failure)}$table$past</section>
         """

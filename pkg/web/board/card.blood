@@ -83,8 +83,16 @@ priv fn alert_address(panel: dashboard.Panel, site: Spot) -> str {
     let query = panel.queries[0].clone()
     let uid = site.path.replace("/d/", "")
     address("/alerts/new", [
-        ("source", query.source_uid.clone()), ("q", query.text.clone()), ("options", setting_lines(query.options)), ("board", uid), ("panel", "${panel.id}")
+        ("source", query.source_uid.clone()), ("q", query.text.clone()), ("options", setting_lines(query.options)), ("board", uid), ("panel", "${panel.id}"), ("name", panel.title.clone()), ("limit", highest_limit(panel))
     ])
+}
+
+priv fn highest_limit(panel: dashboard.Panel) -> str {
+    let steps = panel.style.thresholds.steps
+    if panel.style.thresholds.mode != .Absolute || steps.is_empty() { return "" }
+    let highest = steps[0].start
+    for step in steps { highest = std.f64.max(highest, step.start) }
+    display.show_number(highest, .None).replace(",", "")
 }
 
 priv fn explore_address(panel: dashboard.Panel, lens: Lens) -> str {

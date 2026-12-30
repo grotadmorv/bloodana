@@ -7,11 +7,14 @@ priv fn home(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
     boards.sort_by({ (a: dashboard.Dashboard, b: dashboard.Dashboard) -> std.Ordering => b.updated_ms.cmp(a.updated_ms) })
     let recent = [board_item(boards[at], visit.now_ms) for at in 0..std.num.min(boards.len(), 6)]
     let rules = visible_rules(visit)
-    let firing = [rule_line(view, visit.now_ms) for view in rules if view.state != .Normal && !view.rule.paused]
+    let firing = [rule_line(view, visit.now_ms) for view in rules if view.state != .Normal && !view.rule.paused && is_checked(view)]
+    let waiting = [view.rule.uid.clone() for view in rules if !is_checked(view) && !view.rule.paused].len()
+    let paused = [view.rule.uid.clone() for view in rules if view.rule.paused].len()
+    let calm = "${rules.len() - waiting - paused} normal${if waiting > 0 { ", $waiting not checked yet" } else { "" }}${if paused > 0 { ", $paused paused" } else { "" }}"
     let alerts = if rules.is_empty() {
         html"<p class='quiet'>No alert rule yet. A rule watches a query and tells you when it crosses a limit.</p>"
     } else if firing.is_empty() {
-        html"<p class='quiet'>All ${rules.len()} rules are normal.</p>"
+        html"<p class='quiet'>Rules: $calm.</p>"
     } else { html"<ul class='list'>$firing</ul>" }
     let boards_body = if recent.is_empty() { first_steps(visit) } else { html"<ul class='list'>$recent</ul>" }
     let action = if visit.in_folder(.Create, "") { link_button("New dashboard", "/dashboards/new", "main") } else { html.Html.empty() }
@@ -52,5 +55,7 @@ priv fn visible_boards(visit: Visit) -> Vec<dashboard.Dashboard> needs { dashboa
 
 priv fn board_item(board: dashboard.Dashboard, now_ms: i64) -> html.Html {
     let tags = [html"<a class='badge' href='${address("/dashboards", [("tag", tag.clone())])}'>$tag</a>" for tag in board.tags]
-    html"<li><a class='name' href='/d/${board.uid}'>${board.title}</a><span class='actions'>$tags<span class='meta'>${ago(board.updated_ms, now_ms)}</span></span></li>"
+    html"<li><a class='name' href='/d/${board.uid}'>${board.title}</a><span class='actions'>$tags<span class='meta'>${changed_text(board.updated_ms, now_ms)}</span></span></li>"
 }
+
+priv fn changed_text(updated_ms: i64, now_ms: i64) -> str { if updated_ms > 0 { "changed ${ago(updated_ms, now_ms)}" } else { "" } }

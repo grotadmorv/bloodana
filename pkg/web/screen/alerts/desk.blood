@@ -76,8 +76,8 @@ priv fn alert_tabs(visit: Visit, current: str) -> html.Html {
     let items: Vec<(str, str)> = [("Rules", "/alerts"), ("Silences", "/alerts/silences"), ("History", "/alerts/history")]
     if visit.can(.Edit, .Alerting) {
         items.push(("Contact points", "/alerts/contacts"))
-        items.push(("Routing", "/alerts/policies"))
-        items.push(("Timings", "/alerts/timings"))
+        items.push(("Notification policies", "/alerts/policies"))
+        items.push(("Time intervals", "/alerts/timings"))
         items.push(("Templates", "/alerts/templates"))
     }
     tabs("Alerts", items, current)

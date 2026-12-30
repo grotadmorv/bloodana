@@ -1,0 +1,19 @@
+namespace dashboard
+
+pub fn Playlist.sequence(playlist: Playlist, dashboards: [Dashboard]) -> Vec<str> {
+    let known: Set<str> = Set.new()
+    for board in dashboards { known.insert(board.uid.clone()) }
+    let sequence: Vec<str> = []
+    let used: Set<str> = Set.new()
+    for uid in playlist.dashboards { if known.contains(uid) && used.insert(uid.clone()) { sequence.push(uid.clone()) } }
+    for tag in playlist.tags {
+        for board in dashboards {
+            if board.tags.contains(tag) && used.insert(board.uid.clone()) { sequence.push(board.uid.clone()) }
+        }
+    }
+    sequence
+}
+
+pub fn Snapshot.is_expired(snapshot: Snapshot, now_ms: i64) -> bool {
+    if snapshot.expires_ms is .Some(end) { now_ms >= end } else { false }
+}

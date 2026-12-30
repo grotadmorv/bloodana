@@ -1,0 +1,58 @@
+namespace filestore
+
+priv const MOST_RECORD_BYTES: u64 = 2_097_152
+priv const MOST_SNAPSHOT_BYTES: u64 = 8_388_608
+
+priv fn read_record<T: dashboard.Coded + std.Clone>(path: str, most_bytes: u64) -> T needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, most_bytes) catch {
+        std.sys.IoError { kind, .. } => fail broken(path, kind.message())
+    }
+    let text = bytes.to_str() catch { std.Malformed { .. } => fail broken(path, "the file is not text") }
+    dashboard.decode<T>(text, most_bytes) catch { dashboard.Unreadable { reason } => fail broken(path, reason) }
+}
+
+priv fn write_record<T: dashboard.Coded + std.Clone>(path: str, record: T, most_bytes: u64) needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    let text = dashboard.encode(record)
+    let _ = dashboard.decode<T>(text, most_bytes) catch {
+        dashboard.Unreadable { reason } => fail dashboard.StoreFailure.Refused { reason: "this cannot be saved: $reason" }
+    }
+    std.sys.Fs.write(path, std.bytes.of_str(text)) catch { std.sys.IoError { kind, .. } => fail broken(path, kind.message()) }
+}
+
+priv fn read_folder<T: dashboard.Coded + std.Clone>(dir: str) -> Vec<(str, T)> needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    let records: Vec<(str, T)> = []
+    for name in record_names(dir)? {
+        records.push((name.clone(), read_record<T>(record_path(dir, name), MOST_RECORD_BYTES)?))
+    }
+    records
+}
+
+priv fn record_names(dir: str) -> Vec<str> needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    let names: Vec<str> = []
+    for entry in entries_of(dir)? {
+        if entry.kind != .File || !entry.name.ends_with(ENDING) { continue }
+        let name = entry.name[0..entry.name.len() - ENDING.len()].clone()
+        if dashboard.is_safe_uid(name) { names.push(name) }
+    }
+    names
+}
+
+priv const ENDING: str = ".json"
+
+priv fn record_path(dir: str, name: str) -> str { "$dir/$name$ENDING" }
+
+priv fn entries_of(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { kind, .. } => fail broken(dir, kind.message()) }
+    entries.sort_by({ (a: std.sys.DirEntry, b: std.sys.DirEntry) -> std.Ordering => a.name.cmp(b.name) })
+    entries
+}
+
+priv fn make_dir(path: str) needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    std.sys.Fs.make_dir_all(path) catch { std.sys.IoError { kind, .. } => fail broken(path, kind.message()) }
+}
+
+priv fn remove_all(path: str) needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    std.sys.Fs.remove_tree(path) catch { std.sys.IoError { kind, .. } => fail broken(path, kind.message()) }
+}
+
+priv fn broken(path: str, reason: str) -> dashboard.StoreFailure { .Broken { reason: "$path: $reason" } }

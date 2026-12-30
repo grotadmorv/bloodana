@@ -1,0 +1,76 @@
+namespace access
+
+priv const MOST_RETRIES: u64 = 5
+
+pub struct NewUser {
+    pub login: str
+    pub name: str
+    pub email: str
+    pub role: Role
+    pub password: str
+}
+
+pub fn administer(actor: Actor, change: Change) -> u64 needs { Store, std.sys.Clock } fails { Refusal } {
+    if change is .OwnPassword { .. } { fail Refusal.Denied }
+    commit(actor, change)?
+}
+
+priv fn commit(actor: Actor, change: Change) -> u64 needs { Store, std.sys.Clock } fails { Refusal } {
+    for _ in 0..MOST_RETRIES {
+        let directory = Store.directory()?
+        let applied = directory.apply(actor, change, now_ms())?
+        if saved(applied.directory, directory.version)? {
+            if ends_sessions(change) is .Some(user_id) { Store.close_sessions_of(user_id)? }
+            return applied.id
+        }
+    }
+    fail Refusal.Conflict
+}
+
+priv fn saved(directory: Directory, based_on: u64) -> bool needs { Store } fails { Refusal } {
+    try { Store.save(directory, based_on)?; true } catch {
+        Refusal.Conflict => false
+        _ => ?
+    }
+}
+
+priv fn ends_sessions(change: Change) -> Option<u64> {
+    match change {
+        .SetPassword { id, .. } | .SetDisabled { id, .. } | .RemoveUser { id } => .Some(id)
+        _ => .None
+    }
+}
+
+pub fn add_member(actor: Actor, new: NewUser) -> u64
+    needs { Store, std.sys.Clock, std.sys.Random } fails { Refusal } {
+    let directory = Store.directory()?
+    if !directory.can(actor, .Create, .Users) { fail Refusal.Denied }
+    if password_problem(new.password, directory.settings.strong_passwords) is .Some(reason) { fail Refusal.Invalid { reason } }
+    commit(actor, .AddUser {
+        login: new.login.clone(), name: new.name.clone(), email: new.email.clone(), role: new.role
+        password_hash: fresh_hash(new.password)?
+    })?
+}
+
+pub fn reset_password(actor: Actor, user_id: u64, password: str)
+    needs { Store, std.sys.Clock, std.sys.Random } fails { Refusal } {
+    let directory = Store.directory()?
+    if !directory.can(actor, .Edit, .Server) { fail Refusal.Denied }
+    if password_problem(password, directory.settings.strong_passwords) is .Some(reason) { fail Refusal.Invalid { reason } }
+    let _ = commit(actor, .SetPassword { id: user_id, password_hash: fresh_hash(password)? })?
+}
+
+pub fn issue_token(actor: Actor, account_id: u64, name: str, lifetime_ms: Option<i64>) -> str
+    needs { Store, std.sys.Clock, std.sys.Random } fails { Refusal } {
+    let token = "$TOKEN_PREFIX${random_secret()?}"
+    let expires_ms: Option<i64> = if lifetime_ms is .Some(ms) { .Some(std.i64.saturating_add(now_ms(), ms)) } else { .None }
+    commit(actor, .AddToken { account_id, name: name.clone(), hash: fingerprint(token), expires_ms })?
+    token
+}
+
+pub fn share_dashboard(actor: Actor, dashboard: Target) -> str
+    needs { Store, std.sys.Clock, std.sys.Random } fails { Refusal } {
+    let token = random_secret()?
+    commit(actor, .Share { target: dashboard.clone(), token: token.clone() })?
+    token
+}

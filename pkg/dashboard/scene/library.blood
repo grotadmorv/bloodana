@@ -1,0 +1,15 @@
+namespace dashboard
+
+pub fn with_library(panels: [Panel], library: [Panel]) -> Vec<Panel> {
+    [linked(panel, library) for panel in panels]
+}
+
+priv fn linked(panel: Panel, library: [Panel]) -> Panel {
+    if panel.library_uid.is_empty() { return panel.clone() }
+    for shared in library {
+        if shared.library_uid == panel.library_uid {
+            return Panel { id: panel.id, place: panel.place, repeat: panel.repeat.clone(), ..shared.clone() }
+        }
+    }
+    Panel { description: "the library panel ${panel.library_uid} does not exist", ..panel.clone() }
+}

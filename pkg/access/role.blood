@@ -1,0 +1,69 @@
+namespace access
+
+@derive(Copy, Eq, Show)
+pub enum Role { NoBasicRole, Viewer, Editor, Admin }
+
+pub fn Role.all() -> Vec<Role> { [.NoBasicRole, .Viewer, .Editor, .Admin] }
+
+pub fn Role.name(role: Role) -> str {
+    match role {
+        .NoBasicRole => "None"
+        .Viewer => "Viewer"
+        .Editor => "Editor"
+        .Admin => "Admin"
+    }
+}
+
+pub fn Role.from_name(name: str) -> Option<Role> {
+    for role in Role.all() { if role.name() == name { return .Some(role) } }
+    .None
+}
+
+priv fn role_rank(role: Role) -> u8 {
+    match role {
+        .NoBasicRole => 0
+        .Viewer => 1
+        .Editor => 2
+        .Admin => 3
+    }
+}
+
+pub fn Role.reaches(role: Role, needed: Role) -> bool { role_rank(role) >= role_rank(needed) }
+
+@derive(Copy, Eq, Show)
+pub enum Level { View, Edit, Admin }
+
+pub fn Level.all() -> Vec<Level> { [.View, .Edit, .Admin] }
+
+pub fn Level.name(level: Level) -> str {
+    match level {
+        .View => "View"
+        .Edit => "Edit"
+        .Admin => "Admin"
+    }
+}
+
+pub fn Level.source_name(level: Level) -> str { if level is .View { "Query" } else { level.name() } }
+
+pub fn Level.from_name(name: str) -> Option<Level> {
+    for level in Level.all() { if level.name() == name || level.source_name() == name { return .Some(level) } }
+    .None
+}
+
+priv fn level_rank(level: Level) -> u8 {
+    match level {
+        .View => 0
+        .Edit => 1
+        .Admin => 2
+    }
+}
+
+pub fn Level.reaches(level: Level, needed: Level) -> bool { level_rank(level) >= level_rank(needed) }
+
+priv fn higher(a: Option<Level>, b: Option<Level>) -> Option<Level> {
+    match (a, b) {
+        (.Some(x), .Some(y)) => if x.reaches(y) { a } else { b }
+        (.Some(_), .None) => a
+        _ => b
+    }
+}

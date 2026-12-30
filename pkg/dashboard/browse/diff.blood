@@ -1,0 +1,105 @@
+namespace dashboard
+
+priv const MOST_CHANGES: u64 = 1_000
+priv const BOOKKEEPING: [str; 4] = ["version", "updated_ms", "updated_by", "message"]
+priv const IDENTITIES: [str; 5] = ["id", "uid", "name", "ref_id", "title"]
+
+@derive(Copy, Eq, Show)
+pub enum ChangeKind { Added, Removed, Changed }
+
+@derive(Eq, Show)
+pub struct Change {
+    pub kind: ChangeKind
+    pub path: str
+    pub before: str
+    pub after: str
+}
+
+pub fn Dashboard.changes_to(before: Dashboard, after: Dashboard) -> Vec<Change> {
+    let changes: Vec<Change> = []
+    compare(mut changes, "", to_value(before), to_value(after))
+    changes
+}
+
+pub fn Dashboard.restored(old: Dashboard, current: Dashboard) -> Dashboard {
+    Dashboard {
+        version: current.version, updated_ms: current.updated_ms, updated_by: current.updated_by.clone()
+        folder_uid: current.folder_uid.clone(), message: "Restored from version ${old.version}", ..old.clone()
+    }
+}
+
+priv fn compare(mut changes: Vec<Change>, path: str, before: std.json.Value, after: std.json.Value) {
+    if before == after || changes.len() >= MOST_CHANGES { return }
+    match (before, after) {
+        (.Object { keys: old_keys, .. }, .Object { keys: new_keys, .. }) => {
+            for name in old_keys.view_of() {
+                if path.is_empty() && is_bookkeeping(name) { continue }
+                compare_member(mut changes, inner_path(path, name), before.get_first_view(name), after.get_first_view(name))
+            }
+            for name in new_keys.view_of() {
+                if before.get_first_view(name).is_none() { compare_member(mut changes, inner_path(path, name), .None, after.get_first_view(name)) }
+            }
+        }
+        (.List { items: old_items }, .List { items: new_items }) => compare_lists(mut changes, path, old_items.view_of(), new_items.view_of())
+        _ => note(mut changes, .Changed, path, before.encode(), after.encode())
+    }
+}
+
+priv fn compare_member(mut changes: Vec<Change>, path: str, before: Option<view std.json.Value>, after: Option<view std.json.Value>) {
+    match (before, after) {
+        (.Some(old), .Some(new)) => compare(mut changes, path, old, new)
+        (.Some(old), .None) => note(mut changes, .Removed, path, old.encode(), "")
+        (.None, .Some(new)) => note(mut changes, .Added, path, "", new.encode())
+        (.None, .None) => ()
+    }
+}
+
+priv fn compare_lists(mut changes: Vec<Change>, path: str, before: [std.json.Value], after: [std.json.Value]) {
+    let old_names = item_names(before)
+    let new_names = item_names(after)
+    let new_places = places_of(new_names)
+    let old_places = places_of(old_names)
+    for i in 0..before.len() {
+        let place = "$path[${old_names[i]}]"
+        if new_places.lookup(old_names[i]) is .Some(at) {
+            compare(mut changes, place, before[i], after[at])
+        } else {
+            note(mut changes, .Removed, place, before[i].encode(), "")
+        }
+    }
+    for i in 0..after.len() {
+        if !old_places.contains(new_names[i]) { note(mut changes, .Added, "$path[${new_names[i]}]", "", after[i].encode()) }
+    }
+}
+
+priv fn item_names(items: [std.json.Value]) -> Vec<str> {
+    for identity in IDENTITIES {
+        let names: Vec<str> = []
+        let seen: Set<str> = Set.new()
+        for item in items {
+            let .Some(found) = item.get_first_view(identity) else { break }
+            let name = found.as_str() ?? found.encode()
+            if name.is_empty() || !seen.insert(name.clone()) { break }
+            names.push(name)
+        }
+        if names.len() == items.len() { return names }
+    }
+    ["#${i + 1}" for i in 0..items.len()]
+}
+
+priv fn places_of(names: [str]) -> Map<str, u64> {
+    let places: Map<str, u64> = Map.new()
+    for i in 0..names.len() { places.insert(names[i].clone(), i) }
+    places
+}
+
+priv fn note(mut changes: Vec<Change>, kind: ChangeKind, path: str, before: str, after: str) {
+    if changes.len() < MOST_CHANGES { changes.push(Change { kind, path: path.clone(), before: before.clone(), after: after.clone() }) }
+}
+
+priv fn is_bookkeeping(name: str) -> bool {
+    for known in BOOKKEEPING { if known == name { return true } }
+    false
+}
+
+priv fn inner_path(path: str, name: str) -> str { if path.is_empty() { name.clone() } else { "$path.$name" } }

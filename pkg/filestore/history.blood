@@ -1,0 +1,71 @@
+namespace filestore
+
+priv const LAST_VERSION: u64 = 999_999_999_999
+
+priv struct History {
+    dir: str
+    kept: u64
+}
+
+priv fn load_boards(history: History) -> Vec<dashboard.Dashboard> needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    let boards: Vec<dashboard.Dashboard> = []
+    for entry in entries_of(history.dir)? {
+        if entry.kind != .Dir { continue }
+        if entry.name.starts_with(REMOVED) {
+            remove_all("${history.dir}/${entry.name}")?
+            continue
+        }
+        if !dashboard.is_safe_uid(entry.name) { continue }
+        let numbers = version_numbers(history, entry.name)?
+        if !numbers.is_empty() { boards.push(read_version(history, entry.name, numbers[numbers.len() - 1])?) }
+    }
+    boards
+}
+
+priv fn read_versions(history: History, uid: str) -> Vec<dashboard.Dashboard> needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    let versions = [read_version(history, uid, number)? for number in version_numbers(history, uid)?]
+    versions.reverse()
+    versions
+}
+
+priv fn add_version(history: History, board: dashboard.Dashboard) needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    if board.version > LAST_VERSION { fail dashboard.StoreFailure.Refused { reason: "the dashboard has too many versions" } }
+    make_dir("${history.dir}/${board.uid}")?
+    write_record(version_path(history, board.uid, board.version), board, MOST_RECORD_BYTES)?
+}
+
+priv fn prune_versions(history: History, uid: str) needs { std.sys.Fs } {
+    let numbers = version_numbers(history, uid) ?? []
+    let kept = std.num.max(history.kept, 1)
+    if numbers.len() <= kept { return }
+    for i in 0..numbers.len() - kept { remove_all(version_path(history, uid, numbers[i])) ?? () }
+}
+
+priv fn remove_history(history: History, uid: str) needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    let gone = "${history.dir}/$REMOVED$uid"
+    remove_all(gone)?
+    std.sys.Fs.rename("${history.dir}/$uid", gone) catch { std.sys.IoError { kind, .. } => fail broken(uid, kind.message()) }
+    remove_all(gone)?
+}
+
+priv const REMOVED: str = ".removed-"
+
+priv fn read_version(history: History, uid: str, number: u64) -> dashboard.Dashboard needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    let path = version_path(history, uid, number)
+    let board = read_record<dashboard.Dashboard>(path, MOST_RECORD_BYTES)?
+    if board.uid != uid || board.version != number { fail broken(path, "the content belongs to another dashboard or version") }
+    board.check() catch { dashboard.Invalid { reason } => fail broken(path, reason) }
+    board
+}
+
+priv fn version_numbers(history: History, uid: str) -> Vec<u64> needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    let numbers: Vec<u64> = []
+    for name in record_names("${history.dir}/$uid")? {
+        let number = std.num.parse_u64(name) ?? 0
+        if number > 0 && number <= LAST_VERSION && "$number" == name { numbers.push(number) }
+    }
+    numbers.sort()
+    numbers
+}
+
+priv fn version_path(history: History, uid: str, number: u64) -> str { record_path("${history.dir}/$uid", "$number") }

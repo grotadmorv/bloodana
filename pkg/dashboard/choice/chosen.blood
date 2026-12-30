@@ -1,0 +1,104 @@
+namespace dashboard
+
+pub const ALL: str = "$$__all"
+pub const ALL_TEXT: str = "All"
+
+priv const MOST_PICKED: u64 = 1_000
+
+@derive(Eq, Show)
+pub struct Chosen {
+    pub asked: Variable
+    pub choices: Vec<Choice>
+    pub picked: Vec<Choice>
+    pub all: bool
+    pub failure: str
+}
+
+pub fn Variable.choose(asked: Variable, choices: [Choice], requested: Option<Vec<str>>) -> Chosen {
+    let wanted = [name.clone() for name in requested ?? [] if !name.is_empty()]
+    let chosen = Chosen { asked: asked.clone(), choices: choices.to_vec(), picked: [], all: false, failure: "" }
+    match asked.kind {
+        .Constant => chosen.picked = [Choice.plain(asked.text)]
+        .TextBox => chosen.picked = [Choice.plain(free_text(asked, requested))]
+        .AdHoc => chosen.picked = [Choice.plain(one) for one in if requested.is_some() { wanted } else { asked.current.clone() }]
+        .Switch => chosen.picked = first_known(choices, wanted) ?? first_known(choices, asked.current) ?? last_of(choices)
+        .Query | .Custom | .Datasource | .Interval => choose_listed(mut chosen, wanted)
+    }
+    chosen.picked.truncate(if chosen.all { MOST_CHOICES } else if asked.multi || asked.kind == .AdHoc { MOST_PICKED } else { 1 })
+    chosen
+}
+
+pub fn Chosen.values(chosen: Chosen) -> Vec<str> {
+    if has_custom_all(chosen) { return [chosen.asked.all_value.clone()] }
+    if chosen.asked.kind == .AdHoc { return [filter.matcher() for filter in chosen.filters()] }
+    if chosen.picked.is_empty() { return [""] }
+    [choice.value.clone() for choice in chosen.picked]
+}
+
+pub fn Chosen.text(chosen: Chosen) -> str {
+    if chosen.all { return ALL_TEXT.clone() }
+    std.text.join([choice.text.clone() for choice in chosen.picked], " + ")
+}
+
+pub fn Chosen.address_values(chosen: Chosen) -> Vec<str> {
+    if chosen.all { return [ALL.clone()] }
+    if chosen.asked.kind == .Interval { return [choice.text.clone() for choice in chosen.picked] }
+    [choice.value.clone() for choice in chosen.picked]
+}
+
+pub fn Chosen.is_picked(chosen: Chosen, choice: Choice) -> bool { !chosen.all && chosen.picked.contains(choice) }
+
+priv fn has_custom_all(chosen: Chosen) -> bool { chosen.all && !chosen.asked.all_value.is_empty() }
+
+priv fn choose_listed(mut chosen: Chosen, wanted: Vec<str>) {
+    let asked = chosen.asked.clone()
+    if asked.includes_all && names_all(wanted) { return pick_all(mut chosen) }
+    chosen.picked = known_choices(chosen.choices, wanted, asked.kind == .Query || asked.kind == .Custom)
+    if !chosen.picked.is_empty() { return }
+    if asked.includes_all && names_all(asked.current) { return pick_all(mut chosen) }
+    chosen.picked = known_choices(chosen.choices, asked.current, chosen.choices.is_empty())
+    if !chosen.picked.is_empty() { return }
+    if asked.includes_all && asked.hide != .Everything { return pick_all(mut chosen) }
+    if !chosen.choices.is_empty() { chosen.picked = [chosen.choices[0].clone()] }
+}
+
+priv fn pick_all(mut chosen: Chosen) {
+    chosen.all = true
+    chosen.picked = chosen.choices.clone()
+}
+
+priv fn names_all(names: Vec<str>) -> bool { names.contains(ALL) || names.contains(ALL_TEXT) }
+
+priv fn known_choices(choices: [Choice], names: [str], keeps_unknown: bool) -> Vec<Choice> {
+    let picked: Vec<Choice> = []
+    for name in names {
+        if picked.len() == MOST_PICKED { break }
+        if name == ALL { continue }
+        if find_choice(choices, name) is .Some(choice) {
+            if !picked.contains(choice) { picked.push(choice.clone()) }
+        } else if keeps_unknown {
+            picked.push(Choice.plain(name))
+        }
+    }
+    picked
+}
+
+priv fn find_choice(choices: [Choice], name: str) -> Option<Choice> {
+    for choice in choices { if choice.value == name { return .Some(choice.clone()) } }
+    for choice in choices { if choice.text == name { return .Some(choice.clone()) } }
+    .None
+}
+
+priv fn first_known(choices: [Choice], names: [str]) -> Option<Vec<Choice>> {
+    let known = known_choices(choices, names, false)
+    if known.is_empty() { .None } else { .Some(known) }
+}
+
+priv fn last_of(choices: [Choice]) -> Vec<Choice> {
+    if choices.is_empty() { [] } else { [choices[choices.len() - 1].clone()] }
+}
+
+priv fn free_text(asked: Variable, requested: Option<Vec<str>>) -> str {
+    let given = requested ?? asked.current.clone()
+    if given.is_empty() { asked.text.clone() } else { given[0].clone() }
+}

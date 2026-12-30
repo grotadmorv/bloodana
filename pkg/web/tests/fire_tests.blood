@@ -1,0 +1,35 @@
+namespace web
+
+test "a firing rule of a dashboard is announced there, with its value and limit, and only to who may see it" {
+    provide { House, watch.Recorder.Missing } {
+        put_board("one")?
+        put_board("two")?
+        let boss = admin()?
+        assert send(boss, "/alerts/rules", rule_form("save")).status == 303
+        let waiting = body_of(see(boss, "/"))
+        assert waiting.contains("1 not checked yet")
+        assert !body_of(see(boss, "/d/one")).contains("class=\"fire")
+        watch.tick(std.sys.Clock.wall().ns / 1_000_000 + 60_000)
+        let page = body_of(see(boss, "/d/one"))
+        assert page.contains("Firing: Too hot")
+        assert page.contains("limit 0")
+        assert page.contains("panel firing") || page.contains(" firing\"")
+        assert page.contains("Alerts 1")
+        assert !body_of(see(boss, "/d/two")).contains("class=\"fire")
+    }
+}
+
+test "a panel leads to a new rule that already holds its name, query and limit" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        assert body_of(see(boss, "/d/one")).contains("/alerts/new?")
+        let page = body_of(see(boss, "/alerts/new?source=main&q=speed&name=Speed&limit=90"))
+        assert page.contains("value='Speed'")
+        assert page.contains("value='90'")
+        assert see(boss, "/alerts/new?limit=nan").status == 200
+        let guest = member("guest", .Viewer)?
+        assert !body_of(see(guest, "/d/one")).contains("/alerts/new?")
+        assert !body_of(see(guest, "/")).contains("/alerts/new?")
+    }
+}

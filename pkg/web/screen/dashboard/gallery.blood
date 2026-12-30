@@ -44,6 +44,7 @@ priv fn blank_panel(id: u64, visual: dashboard.Visual, y: i64, configs: [source.
     }
     let panel = dashboard.Panel.new(id, if visual == .Row { "New section" } else { visual_label(visual) }, visual, place)
     let asks = !(visual is .Row | .Text | .AlertList | .DashboardList | .AnnotationList | .News)
+    panel.style.thresholds.base = .White
     if asks { panel.queries.push(source.Query.new("A", default_source(configs), "")) }
     panel
 }

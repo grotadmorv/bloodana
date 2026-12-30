@@ -1,0 +1,33 @@
+namespace window
+
+@derive(Copy, Eq, Show)
+pub struct TimeRange {
+    pub from_ms: i64
+    pub to_ms: i64
+}
+
+pub fn TimeRange.parse(start: str, end: str, now_ms: i64) -> TimeRange fails { std.Malformed } {
+    let from_ms = parse_instant(start, now_ms, .Start)?
+    let to_ms = parse_instant(end, now_ms, .End)?
+    if from_ms >= to_ms { fail std.Malformed { at: 0 } }
+    TimeRange { from_ms, to_ms }
+}
+
+pub fn TimeRange.length_ms(range: TimeRange) -> i64 { range.to_ms - range.from_ms }
+
+pub fn TimeRange.contains(range: TimeRange, at_ms: i64) -> bool {
+    at_ms >= range.from_ms && at_ms <= range.to_ms
+}
+
+pub fn TimeRange.interval_ms(range: TimeRange, points: u64, least_ms: i64) -> i64 {
+    let raw = range.length_ms() / std.num.max(points, 1).to_i64()
+    std.num.max(round_step(raw), least_ms)
+}
+
+pub fn TimeRange.moved_by(range: TimeRange, ms: i64) -> TimeRange {
+    TimeRange { from_ms: range.from_ms + ms, to_ms: range.to_ms + ms }
+}
+
+pub fn rate_interval_ms(interval_ms: i64, scrape_ms: i64) -> i64 {
+    std.num.max(interval_ms + scrape_ms, scrape_ms * 4)
+}

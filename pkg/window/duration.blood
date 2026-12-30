@@ -1,0 +1,55 @@
+namespace window
+
+pub const SECOND: i64 = 1_000
+pub const MINUTE: i64 = 60_000
+pub const HOUR: i64 = 3_600_000
+pub const DAY: i64 = 86_400_000
+pub const WEEK: i64 = 604_800_000
+pub const YEAR: i64 = 31_536_000_000
+
+priv const LONGEST: u64 = 36_500
+
+priv const STEPS: [i64; 30] = [
+    10, 20, 50, 100, 200, 500
+    1_000, 2_000, 5_000, 10_000, 15_000, 20_000, 30_000
+    60_000, 120_000, 300_000, 600_000, 900_000, 1_200_000, 1_800_000
+    3_600_000, 7_200_000, 10_800_000, 21_600_000, 43_200_000
+    86_400_000, 172_800_000, 604_800_000, 2_592_000_000, 31_536_000_000
+]
+
+pub fn parse_duration(text: str) -> i64 fails { std.Malformed } {
+    let (amount, unit) = split_amount(text)?
+    let size = match unit {
+        "ms" => 1
+        "s" => SECOND
+        "m" => MINUTE
+        "h" => HOUR
+        "d" => DAY
+        "w" => WEEK
+        "y" => YEAR
+        _ => fail std.Malformed { at: 0 }
+    }
+    if amount.to_i64() > LONGEST.to_i64() * DAY / size { fail std.Malformed { at: 0 } }
+    amount.to_i64() * size
+}
+
+pub fn show_duration(ms: i64) -> str {
+    let units: Vec<(i64, str)> = [(WEEK, "w"), (DAY, "d"), (HOUR, "h"), (MINUTE, "m"), (SECOND, "s")]
+    for unit in units {
+        if ms >= unit.0 && ms % unit.0 == 0 { return "${ms / unit.0}${unit.1}" }
+    }
+    "${ms}ms"
+}
+
+pub fn round_step(raw_ms: i64) -> i64 {
+    for step in STEPS { if step >= raw_ms { return step } }
+    STEPS[STEPS.len() - 1]
+}
+
+priv fn split_amount(text: str) -> (u64, str) fails { std.Malformed } {
+    let digits: u64 = 0
+    while digits < text.len() && text.byte(digits) >= 48 && text.byte(digits) <= 57 { digits += 1 }
+    if digits == 0 || digits > 12 { fail std.Malformed { at: digits } }
+    let amount = std.num.parse_u64(text[0..digits]) catch { _ => fail std.Malformed { at: 0 } }
+    (amount, text[digits..text.len()].clone())
+}

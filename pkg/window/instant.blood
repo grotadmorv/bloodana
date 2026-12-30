@@ -1,0 +1,125 @@
+namespace window
+
+priv const LONGEST_COUNT: u64 = 1_200
+priv const FARTHEST: i64 = 253_402_300_799_999
+
+@derive(Copy, Eq, Show)
+pub enum Edge { Start, End }
+
+@derive(Copy, Eq, Show)
+priv enum Unit { Second, Minute, Hour, Day, Week, Month, Year }
+
+priv fn Unit.from_name(name: str) -> Option<Unit> {
+    match name {
+        "s" => .Some(.Second)
+        "m" => .Some(.Minute)
+        "h" => .Some(.Hour)
+        "d" => .Some(.Day)
+        "w" => .Some(.Week)
+        "M" => .Some(.Month)
+        "y" => .Some(.Year)
+        _ => .None
+    }
+}
+
+pub fn parse_instant(text: str, now_ms: i64, edge: Edge) -> i64 fails { std.Malformed } {
+    let trimmed = text.trim()
+    if !trimmed.starts_with("now") { return parse_absolute(trimmed)? }
+    let at: u64 = 3
+    let ms = now_ms
+    while at < trimmed.len() {
+        let sign = trimmed.byte(at)
+        at += 1
+        let start = at
+        while at < trimmed.len() && trimmed.byte(at) >= 48 && trimmed.byte(at) <= 57 { at += 1 }
+        if at >= trimmed.len() || at - start > 5 || trimmed.byte(at) > 127 { fail std.Malformed { at } }
+        let .Some(unit) = Unit.from_name(trimmed[at..at + 1]) else { fail std.Malformed { at } }
+        let has_count = at > start
+        let count = if has_count { std.num.parse_u64(trimmed[start..at]) ?? 0 } else { 1 }
+        at += 1
+        if sign == 47 && !has_count {
+            ms = round_to(ms, unit, edge)
+        } else if sign == 45 && has_count {
+            ms = shift(ms, unit, -count.to_i64())?
+        } else if sign == 43 && has_count {
+            ms = shift(ms, unit, count.to_i64())?
+        } else {
+            fail std.Malformed { at: start }
+        }
+    }
+    ms
+}
+
+priv fn parse_absolute(text: str) -> i64 fails { std.Malformed } {
+    if text.contains("T") { return std.time.parse_rfc3339(text)?.ns / 1_000_000 }
+    let ms = std.num.parse_i64(text) catch { _ => fail std.Malformed { at: 0 } }
+    if ms < 0 || ms > FARTHEST { fail std.Malformed { at: 0 } }
+    ms
+}
+
+priv fn shift(ms: i64, unit: Unit, count: i64) -> i64 fails { std.Malformed } {
+    match unit {
+        .Second => ms + count * SECOND
+        .Minute => ms + count * MINUTE
+        .Hour => ms + count * HOUR
+        .Day => ms + count * DAY
+        .Week => ms + count * WEEK
+        .Month => shift_months(ms, count)?
+        .Year => shift_months(ms, count * 12)?
+    }
+}
+
+priv fn shift_months(ms: i64, months: i64) -> i64 fails { std.Malformed } {
+    let limit = LONGEST_COUNT.to_i64()
+    if months > limit || months < -limit { fail std.Malformed { at: 0 } }
+    let days = floor_div(ms, DAY)
+    let moved = std.time.add_months(std.time.civil_from_days(days), months)
+    std.time.days_from_civil(moved) * DAY + (ms - days * DAY)
+}
+
+priv fn round_to(ms: i64, unit: Unit, edge: Edge) -> i64 {
+    let start = start_of(ms, unit)
+    match edge {
+        .Start => start
+        .End => next_start(start, unit) - 1
+    }
+}
+
+priv fn start_of(ms: i64, unit: Unit) -> i64 {
+    let days = floor_div(ms, DAY)
+    match unit {
+        .Second => floor_div(ms, SECOND) * SECOND
+        .Minute => floor_div(ms, MINUTE) * MINUTE
+        .Hour => floor_div(ms, HOUR) * HOUR
+        .Day => days * DAY
+        .Week => (floor_div(days + 3, 7) * 7 - 3) * DAY
+        .Month => first_of_month(days, false) * DAY
+        .Year => first_of_month(days, true) * DAY
+    }
+}
+
+priv fn next_start(start: i64, unit: Unit) -> i64 {
+    let days = floor_div(start, DAY)
+    match unit {
+        .Second => start + SECOND
+        .Minute => start + MINUTE
+        .Hour => start + HOUR
+        .Day => start + DAY
+        .Week => start + WEEK
+        .Month => std.time.days_from_civil(std.time.add_months(std.time.civil_from_days(days), 1)) * DAY
+        .Year => std.time.days_from_civil(std.time.add_months(std.time.civil_from_days(days), 12)) * DAY
+    }
+}
+
+priv fn first_of_month(days: i64, january: bool) -> i64 {
+    let date = std.time.civil_from_days(days)
+    let first = days - date.day.to_i64() + 1
+    if !january { return first }
+    let months = date.month.to_i64() - 1
+    std.time.days_from_civil(std.time.add_months(std.time.civil_from_days(first), -months))
+}
+
+priv fn floor_div(a: i64, b: i64) -> i64 {
+    let quotient = a / b
+    if a % b < 0 { quotient - 1 } else { quotient }
+}

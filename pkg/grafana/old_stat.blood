@@ -1,0 +1,105 @@
+namespace grafana
+
+priv fn old_calculation(name: str) -> str {
+    match name {
+        "min" | "max" | "first" | "delta" | "diff" | "range" => name.clone()
+        "avg" => "mean"
+        "total" => "sum"
+        _ => "lastNotNull"
+    }
+}
+
+priv fn read_single_stat(mut draft: Draft, item: Node, mut looks: OldLooks, mut panel: dashboard.Panel) {
+    draft.ignore_all(item, [
+        "options", "prefixFontSize", "postfixFontSize", "valueFontSize", "nullPointMode", "mappingTypes", "colorPrefix", "colorPostfix"
+        "tooltip", "aliasColors", "$$$$hashKey"
+    ])
+    read_old_unit(mut draft, item, mut panel.style)
+    let value = draft.text(item, "valueName")
+    if value == "name" { keep(mut looks, "options.textMode", "name") }
+    keep(mut looks, "options.reduceOptions.calcs", old_calculation(value))
+    let column = draft.text(item, "tableColumn")
+    if !column.is_empty() { keep(mut looks, "options.reduceOptions.fields", column) }
+    let on_back = draft.flag(item, "colorBackground")
+    let on_value = draft.flag(item, "colorValue")
+    keep(mut looks, "options.colorMode", if on_back { "background" } else if on_value { "value" } else { "none" })
+    keep(mut looks, "options.graphMode", if draft.flag(draft.at(item, "sparkline"), "show") { "area" } else { "none" })
+    draft.ignore(draft.at(item, "sparkline"))
+    let gauge = draft.at(item, "gauge")
+    if panel.visual == .Gauge {
+        panel.style.low = draft.number(gauge, "minValue")
+        panel.style.high = draft.number(gauge, "maxValue")
+        keep(mut looks, "options.showThresholdLabels", draft.text(gauge, "thresholdLabels"))
+        keep(mut looks, "options.showThresholdMarkers", draft.text(gauge, "thresholdMarkers"))
+    }
+    draft.ignore(gauge)
+    panel.style.thresholds = old_steps(mut draft, item)
+    panel.style.mappings = read_old_maps(mut draft, item)
+    let missing = draft.text(item, "nullText")
+    if !missing.is_empty() { panel.style.no_value = missing }
+}
+
+priv fn read_old_unit(mut draft: Draft, item: Node, mut style: display.Style) {
+    style.unit = read_unit(mut draft, draft.at(item, "format"))
+    if read_decimals(mut draft, item, "decimals") is .Some(count) { style.decimals = .Some(count) }
+    let before = draft.text(item, "prefix").trim().clone()
+    let after = draft.text(item, "postfix").trim().clone()
+    if before.is_empty() && after.is_empty() { return }
+    if style.unit != "none" || (!before.is_empty() && !after.is_empty()) {
+        draft.note_as("prefix", "a number has one unit here, ${quoted("$before $after")} is left out")
+        return
+    }
+    style.unit = if after.is_empty() { "prefix:$before" } else { "suffix:$after" }
+}
+
+priv fn old_steps(mut draft: Draft, item: Node) -> display.Thresholds {
+    let thresholds = display.Thresholds.none()
+    let found = draft.at(item, "thresholds")
+    let limits: Vec<str> = if draft.tree.value(found) is .List { .. } {
+        [draft.scalar(one) for one in draft.items_of(found, MOST_STEPS)]
+    } else {
+        [part.trim().clone() for part in draft.scalar(found).split(",") if !part.trim().is_empty()]
+    }
+    let colors: Vec<display.Color> = []
+    let has_limits = !limits.is_empty()
+    for color in draft.items(item, "colors", MOST_STEPS) {
+        if has_limits { colors.push(read_color(mut draft, color) ?? .Green) } else { draft.ignore(color) }
+    }
+    if !colors.is_empty() { thresholds.base = colors[0] }
+    for i in 0..std.num.min(limits.len(), MOST_STEPS) {
+        let start = std.num.parse_f64(limits[i]) catch {
+            std.Malformed { .. } => {
+                draft.note(found, "the threshold ${quoted(limits[i])} is not a number")
+                continue
+            }
+        }
+        if std.f64.is_finite(start) && i + 1 < colors.len() { thresholds.steps.push(display.Step { start, color: colors[i + 1] }) }
+    }
+    thresholds
+}
+
+priv fn read_old_maps(mut draft: Draft, item: Node) -> Vec<display.Mapping> {
+    let by_range = draft.text(item, "mappingType") == "2"
+    let (used, other) = if by_range { ("rangeMaps", "valueMaps") } else { ("valueMaps", "rangeMaps") }
+    draft.ignore(draft.at(item, other))
+    let mappings: Vec<display.Mapping> = []
+    for map in draft.items(item, used, MOST_MAPPINGS) {
+        draft.ignore_all(map, ["op", "$$$$hashKey"])
+        for mapping in old_mapping(mut draft, map, if by_range { "2" } else { "1" }) { mappings.push(mapping.clone()) }
+    }
+    mappings
+}
+
+priv fn read_old_pie(mut draft: Draft, item: Node, mut looks: OldLooks, mut panel: dashboard.Panel) {
+    draft.ignore_all(item, ["fontSize", "strokeWidth", "breakPoint", "legendType", "nullPointMode", "options", "combine"])
+    panel.style.unit = read_unit(mut draft, draft.at(item, "format"))
+    if read_decimals(mut draft, item, "decimals") is .Some(count) { panel.style.decimals = .Some(count) }
+    keep(mut looks, "options.pieType", draft.text(item, "pieType"))
+    keep(mut looks, "options.reduceOptions.calcs", old_calculation(draft.text(item, "valueName")))
+    let legend = draft.at(item, "legend")
+    let shown = [name.clone() for name in ["value", "percentage"] if draft.flag(legend, if name == "value" { "values" } else { "percentage" })]
+    keep(mut looks, "options.legend.values", std.text.join(shown, ",").replace("percentage", "percent"))
+    looks.options.insert("legend", if draft.flag_or(legend, "show", true) { "list" } else { "hidden" })
+    draft.ignore(legend)
+    read_series_overrides(mut draft, item, looks.settings, ABSENT, mut panel.overrides)
+}

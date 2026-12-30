@@ -1,0 +1,107 @@
+namespace grafana
+
+priv const SCHEMA_VERSION: str = "39"
+
+pub fn export(board: dashboard.Dashboard) -> str { export_with(board, []) }
+
+pub fn export_with(board: dashboard.Dashboard, sources: [source.Config]) -> str {
+    let sheet = Sheet.new()
+    sheet.put("id", "null")
+    sheet.say("uid", board.uid)
+    sheet.put("title", std.json.encode(board.title))
+    sheet.say("description", board.description)
+    sheet.put("tags", listed_texts(board.tags))
+    sheet.put("editable", if board.editable { "true" } else { "false" })
+    sheet.put("schemaVersion", SCHEMA_VERSION)
+    sheet.put("version", "${board.version}")
+    sheet.say("time.from", board.from)
+    sheet.say("time.to", board.to)
+    sheet.put("refresh", std.json.encode(if board.refresh_ms > 0 { "${board.refresh_ms}ms" } else { "" }))
+    sheet.put("timezone", std.json.encode(zone_name(board.offset_minutes)))
+    sheet.put("graphTooltip", "0")
+    sheet.put("links", listed([written_link(link, true) for link in board.links]))
+    sheet.put("templating.list", listed([written_variable(variable, sources) for variable in board.variables]))
+    sheet.put("annotations.list", listed([written_annotation(annotation, sources) for annotation in board.annotations]))
+    sheet.put("panels", written_panels(board.panels, sources))
+    sheet.close()
+}
+
+priv fn zone_name(offset_minutes: i64) -> str {
+    let hours = offset_minutes / 60
+    if offset_minutes == 0 || offset_minutes % 60 != 0 || hours < -12 || hours > 14 { return "utc" }
+    if hours > 0 { "Etc/GMT-$hours" } else { "Etc/GMT+${-hours}" }
+}
+
+priv fn fixed_offset(zone: str) -> Option<i64> {
+    for hours in -12i64..15 { if hours != 0 && zone_name(hours * 60) == zone { return .Some(hours * 60) } }
+    .None
+}
+
+priv fn written_link(link: dashboard.Link, on_board: bool) -> str {
+    let sheet = Sheet.new()
+    sheet.put("title", std.json.encode(link.title))
+    if on_board { sheet.say("type", if link.tags.is_empty() { "link" } else { "dashboards" }) }
+    sheet.put("url", std.json.encode(link.url))
+    if !link.tags.is_empty() { sheet.put("tags", listed_texts(link.tags)) }
+    sheet.mark("keepTime", link.keeps_time)
+    sheet.mark("includeVars", link.keeps_variables)
+    sheet.put("targetBlank", if link.new_tab { "true" } else { "false" })
+    sheet.close()
+}
+
+priv fn written_panels(panels: [dashboard.Panel], sources: [source.Config]) -> str {
+    let texts: Vec<str> = []
+    let raised: i64 = 0
+    let at: u64 = 0
+    while at < panels.len() {
+        let end = at + 1
+        if panels[at].visual == .Row && panels[at].collapsed {
+            while end < panels.len() && panels[end].visual != .Row { end += 1 }
+        }
+        let inside = panels[at + 1..end].to_vec()
+        texts.push(written_panel(panels[at], inside, raised, sources))
+        if !inside.is_empty() { raised += std.num.max(bottom_of(inside) - panels[at].place.y - 1, 0) }
+        at = end
+    }
+    listed(texts)
+}
+
+priv fn written_panel(panel: dashboard.Panel, inside: [dashboard.Panel], raised: i64, sources: [source.Config]) -> str {
+    let sheet = Sheet.new()
+    sheet.put("id", "${panel.id}")
+    sheet.say("type", panel.visual.name())
+    sheet.put("title", std.json.encode(panel.title))
+    sheet.say("description", panel.description)
+    let place = panel.place
+    sheet.put("gridPos", "{\"x\":${place.x},\"y\":${place.y - raised},\"w\":${place.w},\"h\":${place.h}}")
+    sheet.mark("transparent", panel.transparent)
+    if !panel.links.is_empty() { sheet.put("links", listed([written_link(link, false) for link in panel.links])) }
+    if panel.repeat is .Some(repeat) {
+        sheet.say("repeat", repeat.variable)
+        sheet.say("repeatDirection", if repeat.direction == .Vertical { "v" } else { "h" })
+        sheet.put("maxPerRow", "${repeat.most_per_row}")
+    }
+    if panel.visual == .Row {
+        sheet.put("collapsed", if panel.collapsed { "true" } else { "false" })
+        sheet.put("panels", listed([written_panel(item, [], raised, sources) for item in inside]))
+        return sheet.close()
+    }
+    sheet.say("timeFrom", panel.time_from)
+    sheet.say("timeShift", panel.time_shift)
+    if !panel.library_uid.is_empty() {
+        sheet.say("libraryPanel.uid", panel.library_uid)
+        sheet.say("libraryPanel.name", panel.title)
+    }
+    if panel.queries.len() > 0 {
+        let first = panel.queries[0]
+        let is_mixed = panel.queries.any { query => query.operation.is_none() && query.source_uid != first.source_uid }
+        let shown = if is_mixed { source.Query.new("", MIXED_SOURCE, "") } else { first.clone() }
+        if first.operation.is_none() || is_mixed { sheet.put("datasource", written_origin(shown, sources)) }
+    }
+    sheet.put("targets", listed([written_target(query, sources) for query in panel.queries]))
+    if !panel.transforms.is_empty() { sheet.put("transformations", listed(written_transforms(panel.transforms))) }
+    if panel.options.lookup("max_points") is .Some(points) { sheet.put("maxDataPoints", typed(points)) }
+    sheet.say("interval", panel.option("min_interval", ""))
+    write_looks(mut sheet, panel)
+    sheet.close()
+}

@@ -1,0 +1,106 @@
+namespace grafana
+
+priv const DIMENSION: str = "dim"
+priv const PAINT: str = "paint"
+priv const FIXED: str = "fixed"
+priv const MOST_KEYS: u64 = 900
+priv const PICTURES: str = "img/icons/"
+priv const MARKERS: [str; 7] = ["circle", "square", "triangle", "star", "cross", "x", "arrow"]
+
+priv fn is_dimension(setting: Setting) -> bool { setting.words == DIMENSION || setting.words == PAINT || setting.words == FIXED }
+
+priv fn read_parts(mut draft: Draft, node: Node, settings: [Setting], prefix: str, mut options: Map<str, str>) {
+    for setting in settings {
+        let found = draft.reach(node, setting.path)
+        if draft.tree.is_blank(found) { continue }
+        if is_dimension(setting) && draft.is_object(found) {
+            read_dimension(mut draft, found, setting, prefix, mut options)
+            continue
+        }
+        let written = setting_text(draft, found)
+        if setting.key.is_empty() {
+            if written == setting.usual { draft.ignore(found) }
+            continue
+        }
+        let value = if is_dimension(setting) { fixed_text(mut draft, found, setting) } else { translated(setting.words, written, true) }
+        if !value.is_empty() { options.insert("$prefix${setting.key}", value) }
+        draft.ignore(found)
+    }
+}
+
+priv fn read_dimension(mut draft: Draft, node: Node, setting: Setting, prefix: str, mut options: Map<str, str>) {
+    let key = "$prefix${setting.key}"
+    let mode = draft.text(node, "mode")
+    let field = draft.text(node, "field")
+    let low = draft.text(node, "min")
+    let high = draft.text(node, "max")
+    let fixed = fixed_text(mut draft, draft.at(node, "fixed"), setting)
+    if !fixed.is_empty() { options.insert(key.clone(), fixed) }
+    if field.is_empty() || mode == "fixed" { return }
+    if setting.words == FIXED {
+        draft.note(node, "only one value is read here, the field ${quoted(field)} is left out")
+        return
+    }
+    options.insert("${key}_field", field)
+    if setting.words == PAINT { return }
+    if !low.is_empty() { options.insert("${key}_min", low) }
+    if !high.is_empty() { options.insert("${key}_max", high) }
+}
+
+priv fn fixed_text(mut draft: Draft, node: Node, setting: Setting) -> str {
+    let written = draft.scalar(node)
+    let is_color = setting.words == PAINT || setting.key.ends_with("_color")
+    if is_color && !written.is_empty() && !written.starts_with("#") && !written.starts_with("rgb") && written != "transparent" {
+        return if read_color(mut draft, node) is .Some(color) { color.name() } else { "" }
+    }
+    if !written.starts_with(PICTURES) || !written.ends_with(".svg") { return written }
+    let name = written[(written.rfind("/") ?? 0) + 1..written.len() - 4].clone()
+    if name == "x-mark" { "x" } else { name }
+}
+
+priv fn written_parts(options: Map<str, str>, settings: [Setting]) -> str {
+    let sheet = Sheet.new()
+    let done: Set<str> = Set.new()
+    for setting in settings {
+        if setting.key.is_empty() || !done.insert(setting.key.clone()) { continue }
+        if is_dimension(setting) { write_dimension(mut sheet, options, setting) } else if options.lookup(setting.key) is .Some(value) {
+            sheet.put(setting.path, typed(translated(setting.words, value, false)))
+        }
+    }
+    sheet.close()
+}
+
+priv fn write_dimension(mut sheet: Sheet, options: Map<str, str>, setting: Setting) {
+    let fixed = options.lookup(setting.key) ?? ""
+    let field = options.lookup("${setting.key}_field") ?? ""
+    if fixed.is_empty() && field.is_empty() { return }
+    let names_picture = (setting.key == "symbol" || setting.key == "icon") && !fixed.is_empty() && !fixed.contains("/")
+    let picture = if MARKERS.any({ name => name == fixed }) { "marker/${if fixed == "x" { "x-mark" } else { fixed.clone() }}" } else { "unicons/$fixed" }
+    if !fixed.is_empty() { sheet.put("${setting.path}.fixed", if names_picture { std.json.encode("$PICTURES$picture.svg") } else { typed(fixed) }) }
+    if !field.is_empty() { sheet.say("${setting.path}.field", field) }
+    if setting.words != PAINT { sheet.say("${setting.path}.mode", if field.is_empty() { "fixed" } else { "field" }) }
+    for limit in ["min", "max"] {
+        if options.lookup("${setting.key}_$limit") is .Some(value) { sheet.put("${setting.path}.$limit", typed(value)) }
+    }
+}
+
+priv fn groups_of(options: Map<str, str>, kind: str) -> Vec<Map<str, str>> {
+    let numbered: Vec<(u64, Map<str, str>)> = []
+    for entry in options.entries() {
+        let parts = entry.0.splitn(".", 3)
+        if parts.len() != 3 || parts[0] != kind { continue }
+        let number = std.num.parse_u64(parts[1]) catch { std.Malformed { .. } | std.Overflow { .. } => continue }
+        let at = numbered.find_index({ group => group.0 == number }) ?? numbered.len()
+        if at == numbered.len() { numbered.push((number, Map.new())) }
+        numbered[at].1.insert(parts[2].clone(), entry.1.clone())
+    }
+    numbered.sort_by_key { group => group.0 }
+    [group.1.clone() for group in numbered]
+}
+
+priv fn is_full(mut draft: Draft, node: Node, options: Map<str, str>) -> bool {
+    if options.len() < MOST_KEYS { return false }
+    draft.note(node, "a panel holds about $MOST_KEYS settings, this part and the next ones are left out")
+    draft.ignore(node)
+    true
+}

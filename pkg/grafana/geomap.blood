@@ -1,0 +1,42 @@
+namespace grafana
+
+priv const LAYERS: [str; 6] = ["markers", "heatmap", "route", "night_day", "photos", "network"]
+
+priv fn read_geomap(mut draft: Draft, item: Node, mut options: Map<str, str>) {
+    let view = draft.reach(item, "options.view")
+    let every = draft.flag_or(view, "allLayers", true)
+    if draft.flag(view, "lastOnly") { options.insert("fit_data", "last") } else if !every { options.insert("fit_data", "layer") }
+    draft.ignore_all(draft.reach(item, "options.basemap"), ["name", "config"])
+    let count: u64 = 0
+    for layer in draft.items(draft.at(item, "options"), "layers", 12) {
+        if is_full(mut draft, layer, options) { continue }
+        count += 1
+        let prefix = "layer.$count."
+        read_parts(mut draft, layer, LAYER_SETTINGS, prefix, mut options)
+        let kind = options.lookup("${prefix}type") ?? "markers"
+        if !LAYERS.any({ known => known == kind }) { draft.note(draft.at(layer, "type"), "the layer type ${quoted(kind)} does not exist here, it is drawn as markers") }
+        let filter = draft.at(layer, "filterData")
+        if draft.text(filter, "id") == "byRefId" {
+            options.insert("${prefix}data", bare_pattern(draft.text(filter, "options")))
+        } else if draft.is_object(filter) {
+            draft.note(filter, "a layer takes the result of one query, this rule is left out")
+            draft.ignore(filter)
+        }
+    }
+}
+
+priv fn write_geomap(mut sheet: Sheet, options: Map<str, str>) {
+    let fits = options.lookup("fit_data") ?? "all"
+    if fits != "all" { sheet.put("options.view.allLayers", "false") }
+    sheet.mark("options.view.lastOnly", fits == "last")
+    let layers: Vec<str> = []
+    for layer in groups_of(options, "layer") {
+        let text = written_parts(layer, LAYER_SETTINGS)
+        let .Some(data) = layer.lookup("data") else {
+            layers.push(text)
+            continue
+        }
+        layers.push(joined_objects(text, named([("filterData", named([("id", "\"byRefId\""), ("options", std.json.encode(data))]))])))
+    }
+    if !layers.is_empty() { sheet.put("options.layers", listed(layers)) }
+}

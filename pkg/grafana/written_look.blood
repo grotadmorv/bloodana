@@ -1,0 +1,176 @@
+namespace grafana
+
+priv const LISTS: [str; 9] = [
+    "options.legend.calcs", "options.reduceOptions.calcs", "options.legend.values", "options.displayLabels", "options.displayedFields"
+    "options.tags", "options.timezone", "fieldConfig.defaults.custom.footer.reducers", "fieldConfig.defaults.custom.lineStyle.dash"
+]
+priv const WORDS: [str; 10] = [
+    "options.content", "options.query", "options.alertName", "options.xField", "options.colorByField", "options.reduceOptions.fields"
+    "options.feedUrl", "options.groupBy", "fieldConfig.defaults.custom.axisLabel", "fieldConfig.defaults.custom.stacking.group"
+]
+
+priv fn write_looks(mut sheet: Sheet, panel: dashboard.Panel) {
+    let settings = settings_of(panel.visual)
+    write_style(mut sheet, panel.style)
+    let options = unsettled(panel.options)
+    let own = options.clone()
+    if panel.visual == .Heatmap { for name in ["color", "color_scheme"] { let _ = own.remove(name) } }
+    write_shared(mut sheet, FIELD, own)
+    write_settings(mut sheet, options, settings)
+    if options.lookup("legend") is .Some(legend) {
+        if panel.visual != .Heatmap {
+            sheet.say("options.legend.displayMode", if legend == "table" { "table" } else { "list" })
+            sheet.put("options.legend.showLegend", if legend == "hidden" { "false" } else { "true" })
+        }
+    }
+    if panel.visual == .Heatmap { write_heat(mut sheet, options) }
+    if panel.visual == .XyChart { write_points(mut sheet, panel) }
+    if panel.visual == .Geomap { write_geomap(mut sheet, options) }
+    if panel.visual == .Canvas { write_canvas(mut sheet, options) }
+    if panel.visual == .Traces { write_span_filters(mut sheet, options.lookup("filters") ?? "") }
+    let arcs = options.lookup("arc_sections") ?? ""
+    if panel.visual == .NodeGraph && !arcs.is_empty() {
+        let names = arcs.split(if arcs.contains("\n") { "\n" } else { "," })
+        sheet.put("options.nodes.arcs", listed([named([("field", std.json.encode(name))]) for name in names if !name.is_empty()]))
+    }
+    let sorts = options.lookup("sort_by") ?? ""
+    if panel.visual == .Table && !sorts.is_empty() { sheet.put("options.sortBy", listed(written_sorts(sorts))) }
+    if panel.visual == .AlertList {
+        for state in (options.lookup("states") ?? "").split(",") {
+            if !state.trim().is_empty() { sheet.mark("options.stateFilter.${if state == "nodata" { "noData" } else { state.trim() }}", true) }
+        }
+    }
+    sheet.put("fieldConfig.overrides", listed([written_override(rule, settings) for rule in panel.overrides]))
+}
+
+priv fn write_style(mut sheet: Sheet, style: display.Style) {
+    if style.unit != "none" { sheet.say("${FIELD}unit", style.unit) }
+    if style.decimals is .Some(count) { sheet.put("${FIELD}decimals", "$count") }
+    sheet.number("${FIELD}min", style.low)
+    sheet.number("${FIELD}max", style.high)
+    if style.no_value != "-" { sheet.say("${FIELD}noValue", style.no_value) }
+    sheet.put("${FIELD}thresholds", written_thresholds(style.thresholds))
+    if !style.mappings.is_empty() { sheet.put("${FIELD}mappings", listed([written_mapping(mapping) for mapping in style.mappings])) }
+}
+
+priv fn unsettled(options: Map<str, str>) -> Map<str, str> {
+    let copy = options.clone()
+    if (copy.lookup("cell") ?? "") == "gauge" {
+        if copy.lookup("gauge_mode") is .Some(mode) { copy.insert("background_mode", mode) }
+    }
+    copy
+}
+
+priv fn write_settings(mut sheet: Sheet, options: Map<str, str>, settings: [Setting]) {
+    let done: Set<str> = Set.new()
+    for setting in settings {
+        if setting.key.is_empty() || !done.insert(setting.key.clone()) { continue }
+        if options.lookup(setting.key) is .Some(value) { sheet.put(setting.path, written_value(setting, value)) }
+    }
+}
+
+priv fn written_value(setting: Setting, value: str) -> str {
+    if setting.words == RAW { return value.clone() }
+    let theirs = translated(setting.words, value, false)
+    if LISTS.any({ path => path == setting.path }) { return listed([typed(part.trim()) for part in theirs.split(",") if !part.trim().is_empty()]) }
+    if WORDS.any({ path => path == setting.path }) { std.json.encode(theirs) } else { typed(theirs) }
+}
+
+priv fn typed(value: str) -> str {
+    if value == "true" || value == "false" { return value.clone() }
+    let number = std.num.parse_f64(value) catch { std.Malformed { .. } => return std.json.encode(value) }
+    if std.f64.is_finite(number) && plain_number(number) == value { value.clone() } else { std.json.encode(value) }
+}
+
+priv fn write_shared(mut sheet: Sheet, start: str, options: Map<str, str>) {
+    let scheme = options.lookup("color_scheme") ?? ""
+    let color = options.lookup("color") ?? ""
+    if !scheme.is_empty() || !color.is_empty() { sheet.put("${start}color", written_color_mode(options)) }
+    sheet.say("${start}displayName", options.lookup("display_name") ?? "")
+    let hidden = options.lookup("hide_in") ?? ""
+    if !hidden.is_empty() { sheet.put("${start}custom.hideFrom", written_hidden(hidden)) }
+    let links = links_in(options)
+    if !links.is_empty() { sheet.put("${start}links", listed(links)) }
+}
+
+priv fn written_color_mode(options: Map<str, str>) -> str {
+    let scheme = options.lookup("color_scheme") ?? "fixed"
+    let sheet = Sheet.new()
+    let mode = scheme.clone()
+    for known in SCHEMES {
+        if known.1 != scheme { continue }
+        mode = known.0.clone()
+        break
+    }
+    sheet.say("mode", mode)
+    sheet.say("fixedColor", options.lookup("color") ?? "")
+    sheet.say("seriesBy", options.lookup("color_by") ?? "")
+    sheet.close()
+}
+
+priv fn written_hidden(hidden: str) -> str {
+    let places = [part.trim().clone() for part in hidden.split(",")]
+    named([(place.clone(), if places.contains(place) { "true" } else { "false" }) for place in PLACES])
+}
+
+priv fn links_in(options: Map<str, str>) -> Vec<str> {
+    let links: Vec<str> = []
+    for i in 1..MOST_LINKS + 1 {
+        let .Some(url) = options.lookup("link.$i.url") else { break }
+        let link = dashboard.Link {
+            title: options.lookup("link.$i.title") ?? "", url, tags: [], keeps_time: false, keeps_variables: false
+            new_tab: (options.lookup("link.$i.new_tab") ?? "") == "true"
+        }
+        links.push(written_link(link, false))
+    }
+    links
+}
+
+priv fn written_sorts(sorts: str) -> Vec<str> {
+    let all: Vec<str> = []
+    for part in sorts.split(if sorts.contains("\n") { "\n" } else { "," }) {
+        let name = part.trim()
+        if name.is_empty() { continue }
+        let is_down = name.starts_with("-")
+        let field = if is_down { name[1..name.len()].clone() } else { name.clone() }
+        all.push(named([("displayName", std.json.encode(field)), ("desc", if is_down { "true" } else { "false" })]))
+    }
+    all
+}
+
+priv fn written_thresholds(thresholds: display.Thresholds) -> str {
+    let steps = ["{\"color\":\"${thresholds.base.name()}\",\"value\":null}"]
+    let all = steps.to_vec()
+    for step in thresholds.steps { all.push("{\"color\":\"${step.color.name()}\",\"value\":${plain_number(step.start)}}") }
+    "{\"mode\":\"${if thresholds.mode == .Percentage { "percentage" } else { "absolute" }}\",\"steps\":${listed(all)}}"
+}
+
+priv fn written_mapping(mapping: display.Mapping) -> str {
+    let result = Sheet.new()
+    if mapping.text is .Some(text) { result.put("text", std.json.encode(text)) }
+    if mapping.color is .Some(color) { result.say("color", color.name()) }
+    let sheet = Sheet.new()
+    match mapping.when {
+        .Value { text } => {
+            sheet.say("type", "value")
+            sheet.put("options", named([(text.clone(), result.close())]))
+        }
+        .Range { low, high } => {
+            sheet.say("type", "range")
+            sheet.put("options.from", if low is .Some(number) { plain_number(number) } else { "null" })
+            sheet.put("options.to", if high is .Some(number) { plain_number(number) } else { "null" })
+            sheet.put("options.result", result.close())
+        }
+        .Regex { expression } => {
+            sheet.say("type", "regex")
+            sheet.say("options.pattern", expression)
+            sheet.put("options.result", result.close())
+        }
+        .Special { kind } => {
+            sheet.say("type", "special")
+            sheet.say("options.match", special_name(kind))
+            sheet.put("options.result", result.close())
+        }
+    }
+    sheet.close()
+}

@@ -1,0 +1,239 @@
+namespace grafana
+
+priv const START: i64 = 1_760_000_000_000
+priv const DRAWN: [dashboard.Visual; 13] = [
+    .TimeSeries, .Trend, .Candlestick, .BarChart, .Histogram, .XyChart, .StateTimeline, .StatusHistory, .Heatmap, .PieChart, .Stat, .Gauge, .BarGauge
+]
+priv const PROBES: [(str, str, str); 139] = [
+    ("draw", "bars", "")
+    ("interpolation", "smooth", "")
+    ("line_width", "4", "")
+    ("line_width", "4", "show=both")
+    ("fill", "40", "")
+    ("gradient", "opacity", "fill=40")
+    ("line_style", "dash", "show=both")
+    ("dash", "3,3", "line_style=dash;show=both")
+    ("connect_nulls", "always", "")
+    ("disconnect", "0.5", "")
+    ("points", "never", "")
+    ("point_size", "9", "points=always")
+    ("bar_align", "before", "draw=bars")
+    ("bar_width", "0.3", "draw=bars")
+    ("bar_most", "3", "draw=bars")
+    ("values", "never", "values=always")
+    ("transform", "negative_y", "")
+    ("stacking", "normal", "")
+    ("stack_group", "B", "stacking=normal")
+    ("thresholds", "lines", "")
+    ("time_zones", "+02:00", "")
+    ("annotation_clusters", "true", "")
+    ("axis", "hidden", "")
+    ("axis_label", "words", "")
+    ("axis_width", "90", "")
+    ("soft_min", "-50", "")
+    ("soft_max", "90", "")
+    ("axis_color", "series", "")
+    ("axis_border", "true", "")
+    ("centered_zero", "true", "")
+    ("grid", "off", "")
+    ("scale", "log", "")
+    ("log_base", "2", "scale=log;y_bucket_scale=log")
+    ("linear_threshold", "5", "scale=symlog;y_bucket_scale=symlog")
+    ("legend_place", "bottom", "")
+    ("legend_values", "max,value", "")
+    ("legend_width", "60", "")
+    ("legend", "hidden", "")
+    ("legend_overflow", "wrap", "")
+    ("legend_limit", "1", "")
+    ("tooltip", "hidden", "")
+    ("tooltip_sort", "descending", "")
+    ("tooltip_zeros", "hide", "")
+    ("tooltip_width", "90", "")
+    ("tooltip_height", "60", "")
+    ("x_field", "high", "")
+    ("y_field", "low", "")
+    ("size_field", "volume", "")
+    ("color_field", "volume", "")
+    ("color", "blue", "color_mode=opacity")
+    ("orientation", "vertical", "orientation=horizontal")
+    ("group_width", "0.2", "")
+    ("bar_radius", "0.5", "")
+    ("highlight", "true", "")
+    ("label_rotate", "45", "")
+    ("label_length", "3", "")
+    ("label_spacing", "large", "")
+    ("text_size", "20", "values=always")
+    ("merge", "false", "")
+    ("align", "right", "")
+    ("row_height", "0.3", "")
+    ("column_width", "0.3", "")
+    ("page_size", "2", "")
+    ("calculate", "off", "")
+    ("y_bucket_scale", "log", "")
+    ("cell_gap", "5", "")
+    ("cell_unit", "percent", "")
+    ("cell_decimals", "2", "")
+    ("color_mode", "opacity", "")
+    ("color_mode", "background", "")
+    ("color_scale", "linear", "color_mode=opacity")
+    ("exponent", "2", "color_mode=opacity")
+    ("color_steps", "3", "")
+    ("color_reverse", "true", "")
+    ("color_min", "1", "")
+    ("color_max", "40", "")
+    ("hide_below", "1", "")
+    ("hide_above", "2", "")
+    ("tick_align", "bottom", "calculate=off")
+    ("value_name", "words", "")
+    ("reverse", "true", "")
+    ("bucket_count", "3", "")
+    ("bucket_size", "4", "")
+    ("bucket_offset", "1", "bucket_size=4")
+    ("combine", "true", "")
+    ("mode", "volume", "")
+    ("candle_style", "ohlc", "")
+    ("color_strategy", "since_prior_close", "")
+    ("up_color", "blue", "")
+    ("down_color", "purple", "")
+    ("open_field", "low", "")
+    ("high_field", "volume", "")
+    ("low_field", "volume", "")
+    ("close_field", "high", "")
+    ("volume_field", "low", "")
+    ("extra", "ignore", "")
+    ("mapping", "manual", "")
+    ("show", "lines", "")
+    ("show", "all", "")
+    ("point_shape", "square", "")
+    ("point_stroke", "4", "")
+    ("min_point_size", "9", "size_field=volume")
+    ("max_point_size", "60", "size_field=volume")
+    ("type", "donut", "")
+    ("labels", "name,value", "")
+    ("sort", "ascending", "")
+    ("calculation", "max", "")
+    ("fields", "high", "")
+    ("limit", "2", "show=all")
+    ("title_size", "31", "")
+    ("value_size", "33", "")
+    ("percent_size", "35", "percent_change=true")
+    ("text", "name", "")
+    ("graph", "none", "")
+    ("text_align", "center", "orientation=horizontal;wide_layout=false")
+    ("percent_change", "true", "")
+    ("percent_color", "inverted", "percent_change=true")
+    ("wide_layout", "false", "")
+    ("threshold_labels", "true", "")
+    ("threshold_band", "false", "")
+    ("gauge_size", "manual", "min_width=400")
+    ("min_width", "400", "gauge_size=manual;bar_size=manual")
+    ("min_height", "250", "gauge_size=manual;bar_size=manual;orientation=horizontal")
+    ("style", "circle", "")
+    ("segments", "12", "")
+    ("segment_gap", "0.8", "segments=12")
+    ("bar_style", "rounded", "")
+    ("marker", "none", "bar_style=rounded")
+    ("sparkline", "false", "orientation=vertical;fields=high")
+    ("bar_glow", "true", "")
+    ("center_glow", "true", "")
+    ("gradient_effect", "false", "")
+    ("neutral", "5", "")
+    ("display", "basic", "")
+    ("value_display", "hidden", "")
+    ("name_placement", "hidden", "")
+    ("unfilled", "false", "")
+    ("bar_size", "manual", "min_width=400;min_height=250")
+    ("max_height", "10", "bar_size=manual;orientation=horizontal")
+]
+
+priv fn sample_tables() -> Vec<frame.Table> {
+    let fields = [frame.Field.new("time", .Time, [frame.Cell.Time { ms: START + i * 60_000 } for i in 0i64..12])].to_vec()
+    for name in ["open", "high", "low", "close", "volume"] {
+        let shift: f64 = match name {
+            "high" => 9.0
+            "low" => 1.0
+            "volume" => 30.0
+            _ => 5.0
+        }
+        let cells: Vec<frame.Cell> = []
+        for i in 0u64..12 {
+            if i == 3 && name == "volume" { cells.push(.Number { value: 0.0 }) } else if i == 5 && name == "open" { cells.push(.Null) } else { cells.push(.Number { value: shift + ((i * 7 + name.len()) % 5).to_f64() * 0.7 }) }
+        }
+        fields.push(frame.Field.new(name, .Number, cells))
+    }
+    let spare: Vec<frame.Cell> = [if i % 5 == 4 { .Null } else { .Number { value: (i / 5).to_f64() + 2.0 } } for i in 0u64..12]
+    fields.push(frame.Field.new("spare", .Number, spare))
+    fields.push(frame.Field.new("place", .Number, [frame.Cell.Number { value: i.to_f64() } for i in 0u64..12]))
+    fields.push(frame.Field.new("name", .Text, [frame.Cell.Text { value: "a rather long name $i" } for i in 0u64..12]))
+    [frame.Table.new("A", fields)]
+}
+
+priv fn drawn(visual: dashboard.Visual, helpers: str, key: str, value: str, tables: [frame.Table]) -> str {
+    let panel = dashboard.Panel.new(1, "p", visual, dashboard.Place { x: 0, y: 0, w: 12, h: 8 })
+    panel.options.insert("legend", "table")
+    panel.options.insert("legend_place", "right")
+    if visual == .Candlestick { panel.options.insert("extra", "include") }
+    if visual == .Trend { panel.options.insert("x_field", "place") }
+    for pair in helpers.split(";") {
+        let sides = pair.splitn("=", 2)
+        if sides.len() == 2 { panel.options.insert(sides[0].clone(), sides[1].clone()) }
+    }
+    if !key.is_empty() { panel.options.insert(key.clone(), value.clone()) }
+    panel.style.thresholds.steps = [display.Step { start: 6.0, color: .Yellow }, display.Step { start: 9.0, color: .Red }]
+    let grouped: Map<str, str> = Map.new()
+    grouped.insert("stack_group", "B")
+    panel.overrides.push(dashboard.Override { when: .Named { name: "high" }, settings: grouped })
+    let range = window.TimeRange { from_ms: START, to_ms: START + 660_000 }
+    let notes = [dashboard.Annotation {
+        id: i, dashboard_uid: "u", panel_id: .None, from_ms: START + 60_000 + i.to_i64() * 500, to_ms: START + 60_000 + i.to_i64() * 500, text: "n$i", tags: [], author: ""
+    } for i in 1u64..3]
+    let view = dashboard.View { width: 600.0, height: 300.0, range, offset_minutes: 0, now_ms: START + 660_000 }
+    let found = chart.draw_with(panel, tables, notes, view)
+    let .Some(page) = move found else { return "" }
+    page.into_str()
+}
+
+priv fn is_read(visual: dashboard.Visual, key: str, tables: [frame.Table]) -> bool {
+    for probe in PROBES {
+        if probe.0 == key && drawn(visual, probe.2, key, probe.1, tables) != drawn(visual, probe.2, "", "", tables) { return true }
+    }
+    false
+}
+
+test "every option kept for a chart changes its drawing" {
+    let tables = sample_tables()
+    let silent: Vec<str> = []
+    for visual in DRAWN {
+        let seen: Vec<str> = []
+        for setting in settings_of(visual) {
+            if setting.key.is_empty() || seen.contains(setting.key) { continue }
+            seen.push(setting.key.clone())
+            if !is_read(visual, setting.key, tables) { silent.push("${visual.name()}.${setting.key}") }
+        }
+    }
+    assert std.text.join(silent, " ") == ""
+}
+
+test "no option left out for a chart changes its drawing" {
+    let tables = sample_tables()
+    let lost: Vec<str> = []
+    for visual in DRAWN { for key in unread_keys(visual) { if is_read(visual, key, tables) { lost.push("${visual.name()}.$key") } } }
+    assert std.text.join(lost, " ") == ""
+}
+
+test "a panel with every option it knows is imported and drawn" {
+    let tables = sample_tables()
+    let view = dashboard.View { width: 600.0, height: 300.0, range: window.TimeRange { from_ms: START, to_ms: START + 660_000 }, offset_minutes: 0, now_ms: START }
+    for visual in DRAWN {
+        let board = dashboard.Dashboard.new("u", "t")
+        let panel = dashboard.Panel.new(1, "p", visual, dashboard.Place { x: 0, y: 0, w: 12, h: 8 })
+        for setting in settings_of(visual) {
+            for probe in PROBES { if probe.0 == setting.key { panel.options.insert(probe.0.clone(), probe.1.clone()) } }
+        }
+        board.panels.push(panel)
+        let again = import(export(board))?.dashboard.panels[0].clone()
+        let drawing = chart.draw(again, tables, view)
+        let .Some(page) = move drawing else { fail Invalid { reason: "${visual.name()} is not drawn" } }
+        assert !page.into_str().is_empty()
+    }
+}

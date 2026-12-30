@@ -1,0 +1,92 @@
+namespace grafana
+
+priv fn read_calculation(mut draft: Draft, options: Node) -> Vec<transform.Transform> {
+    let mode = draft.text(options, "mode")
+    let read: Option<transform.CalculatedMode> = match mode {
+        "reduceRow" | "" => {
+            let reduce = draft.at(options, "reduce")
+            let fields = draft.texts(reduce, "include", MOST_FIELDS)
+            .Some(.ReduceRow { fields, calculation: read_one_calculation(mut draft, reduce, "reducer") })
+        }
+        "binary" => read_binary(mut draft, draft.at(options, "binary"))
+        "unary" => read_unary(mut draft, draft.at(options, "unary"))
+        "cumulativeFunctions" => {
+            let cumulative = draft.at(options, "cumulative")
+            let calculation = read_one_calculation(mut draft, cumulative, "reducer")
+            .Some(.Cumulative { field: draft.text(cumulative, "field"), calculation })
+        }
+        "windowFunctions" => read_window(mut draft, draft.at(options, "window"))
+        "index" => .Some(.RowIndex { percentile: draft.flag(draft.at(options, "index"), "asPercentile") })
+        _ => .None
+    }
+    draft.ignore_all(options, ["reduce", "binary", "unary", "cumulative", "window", "index", "timeSeries"])
+    let Option.Some(found) = read else {
+        draft.note(options, "the calculation mode ${quoted(mode)} does not exist here")
+        return []
+    }
+    let calculation = transform.Calculated {
+        mode: found, alias: draft.text(options, "alias"), replace: draft.flag(options, "replaceFields")
+    }
+    [.Calculate { calculation }]
+}
+
+priv fn read_binary(mut draft: Draft, binary: Node) -> Option<transform.CalculatedMode> {
+    let operator = draft.text(binary, "operator")
+    let operation: transform.BinaryOperation = match operator {
+        "+" | "" => .Add
+        "-" => .Subtract
+        "*" => .Multiply
+        "/" => .Divide
+        "%" => .Remainder
+        _ => {
+            draft.note(draft.at(binary, "operator"), "the operator ${quoted(operator)} is not known")
+            return .None
+        }
+    }
+    let left = read_operand(mut draft, draft.at(binary, "left"))
+    let right = read_operand(mut draft, draft.at(binary, "right"))
+    .Some(.Binary { left, operation, right })
+}
+
+priv fn read_operand(mut draft: Draft, node: Node) -> transform.Operand {
+    let matcher = draft.at(node, "matcher")
+    let id = draft.text(matcher, "id")
+    if id == "byType" && draft.text(matcher, "options") == "number" { return .EveryNumber }
+    if id != "" && id != "byName" { draft.note(matcher, "only one named field can be calculated here") }
+    let text = if !draft.is_object(node) {
+        draft.scalar(node)
+    } else if id.is_empty() {
+        draft.text(node, "fixed")
+    } else {
+        return .Field { name: draft.text(matcher, "options") }
+    }
+    let number = std.num.parse_f64(text) catch { std.Malformed { .. } => return .Field { name: text } }
+    if std.f64.is_finite(number) { .Constant { value: number } } else { .Field { name: text } }
+}
+
+priv fn read_unary(mut draft: Draft, unary: Node) -> Option<transform.CalculatedMode> {
+    let operator = draft.text(unary, "operator")
+    let operation: transform.UnaryOperation = match operator {
+        "abs" => .Abs
+        "exp" => .Exp
+        "ln" => .Ln
+        "floor" => .Floor
+        "ceil" => .Ceil
+        _ => {
+            draft.note(draft.at(unary, "operator"), "the operator ${quoted(operator)} is not known")
+            return .None
+        }
+    }
+    .Some(.Unary { field: draft.text(unary, "fieldName"), operation })
+}
+
+priv fn read_window(mut draft: Draft, node: Node) -> Option<transform.CalculatedMode> {
+    if draft.text(node, "windowSizeMode") != "fixed" {
+        draft.note(draft.at(node, "windowSizeMode"), "a window has a fixed count of rows here, 10 rows are used")
+    }
+    let is_fixed = draft.text(node, "windowSizeMode") == "fixed"
+    let size = if is_fixed { draft.whole(node, "windowSize", 1, 10_000) ?? 10 } else { 10 }
+    let alignment: transform.Alignment = if draft.text(node, "windowAlignment") == "centered" { .Centered } else { .Trailing }
+    let calculation = read_one_calculation(mut draft, node, "reducer")
+    .Some(.Window { field: draft.text(node, "field"), calculation, size: size.to_u64(), alignment })
+}

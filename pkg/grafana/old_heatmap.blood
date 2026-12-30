@@ -1,0 +1,29 @@
+namespace grafana
+
+priv fn read_old_heatmap(mut draft: Draft, item: Node, mut panel: dashboard.Panel) {
+    if !draft.has(item, "dataFormat") && !draft.has(item, "cards") { return }
+    draft.ignore_all(item, [
+        "cards", "heatmap", "highlightCards", "xAxis", "yBucketBound", "xBucketNumber", "xBucketSize", "yBucketNumber", "yBucketSize"
+        "tooltipDecimals", "links", "reverseYBuckets"
+    ])
+    panel.options.insert("calculate", if draft.text(item, "dataFormat") == "tsbuckets" { "off" } else { "on" })
+    let color = draft.at(item, "color")
+    draft.ignore_all(color, ["cardColor", "colorScale", "exponent"])
+    read_heat_scheme(mut draft, draft.at(color, "colorScheme"), mut panel)
+    if draft.text(color, "mode") == "opacity" { panel.options.insert("color_mode", "opacity") }
+    for limit in ["min", "max"] {
+        let value = draft.text(color, limit)
+        if !value.is_empty() { panel.options.insert("color_$limit", value) }
+    }
+    let axis = draft.at(item, "yAxis")
+    draft.ignore_all(axis, ["splitFactor", "logBase"])
+    read_heat_axis(mut draft, axis, mut panel.style)
+    let width = draft.text(axis, "width")
+    if !width.is_empty() { panel.options.insert("axis_width", width) }
+    if !draft.flag_or(axis, "show", true) { panel.options.insert("axis", "hidden") }
+    if draft.flag(item, "hideZeroBuckets") { panel.options.insert("hide_below", "0.000000001") }
+    let tooltip = draft.at(item, "tooltip")
+    if !draft.flag_or(tooltip, "show", true) { panel.options.insert("tooltip", "hidden") }
+    draft.expect(tooltip, "showHistogram", "false")
+    draft.ignore(draft.at(item, "legend"))
+}

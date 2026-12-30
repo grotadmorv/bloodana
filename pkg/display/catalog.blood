@@ -1,0 +1,271 @@
+namespace display
+
+priv const KNOWN: [Unit; 267] = [
+    Unit { id: "none", label: "Number", category: "Misc", scale: .Plain, prefix: "", suffix: "" }
+    Unit { id: "string", label: "String", category: "Misc", scale: .Raw, prefix: "", suffix: "" }
+    Unit { id: "short", label: "Short", category: "Misc", scale: .Short, prefix: "", suffix: "" }
+    Unit { id: "percent", label: "Percent (0-100)", category: "Misc", scale: .Percent { factor: 1.0 }, prefix: "", suffix: "%" }
+    Unit { id: "percentunit", label: "Percent (0.0-1.0)", category: "Misc", scale: .Percent { factor: 100.0 }, prefix: "", suffix: "%" }
+    Unit { id: "humidity", label: "Humidity (%H)", category: "Misc", scale: .Plain, prefix: "", suffix: " %H" }
+    Unit { id: "dB", label: "Decibel", category: "Misc", scale: .Plain, prefix: "", suffix: " dB" }
+    Unit { id: "candela", label: "Candela (cd)", category: "Misc", scale: .Si { start: 0 }, prefix: "", suffix: "cd" }
+    Unit { id: "hex0x", label: "Hexadecimal (0x)", category: "Misc", scale: .Hex, prefix: "0x", suffix: "" }
+    Unit { id: "hex", label: "Hexadecimal", category: "Misc", scale: .Hex, prefix: "", suffix: "" }
+    Unit { id: "sci", label: "Scientific notation", category: "Misc", scale: .Scientific, prefix: "", suffix: "" }
+    Unit { id: "locale", label: "Locale format", category: "Misc", scale: .Grouped, prefix: "", suffix: "" }
+    Unit { id: "pixel", label: "Pixels", category: "Misc", scale: .Plain, prefix: "", suffix: " px" }
+    Unit { id: "accMS2", label: "Meters/sec²", category: "Acceleration", scale: .Plain, prefix: "", suffix: " m/sec²" }
+    Unit { id: "accFS2", label: "Feet/sec²", category: "Acceleration", scale: .Plain, prefix: "", suffix: " f/sec²" }
+    Unit { id: "accG", label: "G unit", category: "Acceleration", scale: .Plain, prefix: "", suffix: " g" }
+    Unit { id: "degree", label: "Degrees (°)", category: "Angle", scale: .Plain, prefix: "", suffix: "°" }
+    Unit { id: "radian", label: "Radians", category: "Angle", scale: .Plain, prefix: "", suffix: " rad" }
+    Unit { id: "grad", label: "Gradian", category: "Angle", scale: .Plain, prefix: "", suffix: " grad" }
+    Unit { id: "arcmin", label: "Arc minutes", category: "Angle", scale: .Plain, prefix: "", suffix: " arcmin" }
+    Unit { id: "arcsec", label: "Arc seconds", category: "Angle", scale: .Plain, prefix: "", suffix: " arcsec" }
+    Unit { id: "areaM2", label: "Square meters (m²)", category: "Area", scale: .Plain, prefix: "", suffix: " m²" }
+    Unit { id: "areaF2", label: "Square feet (ft²)", category: "Area", scale: .Plain, prefix: "", suffix: " ft²" }
+    Unit { id: "areaMI2", label: "Square miles (mi²)", category: "Area", scale: .Plain, prefix: "", suffix: " mi²" }
+    Unit { id: "acres", label: "Acres (ac)", category: "Area", scale: .Plain, prefix: "", suffix: " ac" }
+    Unit { id: "hectares", label: "Hectares (ha)", category: "Area", scale: .Plain, prefix: "", suffix: " ha" }
+    Unit { id: "flops", label: "FLOP/s", category: "Computation", scale: .Si { start: 0 }, prefix: "", suffix: "FLOP/s" }
+    Unit { id: "mflops", label: "MFLOP/s", category: "Computation", scale: .Si { start: 2 }, prefix: "", suffix: "FLOP/s" }
+    Unit { id: "gflops", label: "GFLOP/s", category: "Computation", scale: .Si { start: 3 }, prefix: "", suffix: "FLOP/s" }
+    Unit { id: "tflops", label: "TFLOP/s", category: "Computation", scale: .Si { start: 4 }, prefix: "", suffix: "FLOP/s" }
+    Unit { id: "pflops", label: "PFLOP/s", category: "Computation", scale: .Si { start: 5 }, prefix: "", suffix: "FLOP/s" }
+    Unit { id: "eflops", label: "EFLOP/s", category: "Computation", scale: .Si { start: 6 }, prefix: "", suffix: "FLOP/s" }
+    Unit { id: "zflops", label: "ZFLOP/s", category: "Computation", scale: .Si { start: 7 }, prefix: "", suffix: "FLOP/s" }
+    Unit { id: "yflops", label: "YFLOP/s", category: "Computation", scale: .Si { start: 8 }, prefix: "", suffix: "FLOP/s" }
+    Unit { id: "ppm", label: "Parts per million (ppm)", category: "Concentration", scale: .Plain, prefix: "", suffix: " ppm" }
+    Unit { id: "conppb", label: "Parts per billion (ppb)", category: "Concentration", scale: .Plain, prefix: "", suffix: " ppb" }
+    Unit { id: "conngm3", label: "Nanogram per cubic meter (ng/m³)", category: "Concentration", scale: .Plain, prefix: "", suffix: " ng/m³" }
+    Unit { id: "conngNm3", label: "Nanogram per normal cubic meter (ng/Nm³)", category: "Concentration", scale: .Plain, prefix: "", suffix: " ng/Nm³" }
+    Unit { id: "conμgm3", label: "Microgram per cubic meter (μg/m³)", category: "Concentration", scale: .Plain, prefix: "", suffix: " μg/m³" }
+    Unit { id: "conμgNm3", label: "Microgram per normal cubic meter (μg/Nm³)", category: "Concentration", scale: .Plain, prefix: "", suffix: " μg/Nm³" }
+    Unit { id: "conmgm3", label: "Milligram per cubic meter (mg/m³)", category: "Concentration", scale: .Plain, prefix: "", suffix: " mg/m³" }
+    Unit { id: "conmgNm3", label: "Milligram per normal cubic meter (mg/Nm³)", category: "Concentration", scale: .Plain, prefix: "", suffix: " mg/Nm³" }
+    Unit { id: "congm3", label: "Gram per cubic meter (g/m³)", category: "Concentration", scale: .Plain, prefix: "", suffix: " g/m³" }
+    Unit { id: "congNm3", label: "Gram per normal cubic meter (g/Nm³)", category: "Concentration", scale: .Plain, prefix: "", suffix: " g/Nm³" }
+    Unit { id: "conmgdL", label: "Milligrams per decilitre (mg/dL)", category: "Concentration", scale: .Plain, prefix: "", suffix: " mg/dL" }
+    Unit { id: "conmmolL", label: "Millimoles per litre (mmol/L)", category: "Concentration", scale: .Plain, prefix: "", suffix: " mmol/L" }
+    Unit { id: "currencyUSD", label: "Dollars ($$)", category: "Currency", scale: .Money, prefix: "$$", suffix: "" }
+    Unit { id: "currencyGBP", label: "Pounds (£)", category: "Currency", scale: .Money, prefix: "£", suffix: "" }
+    Unit { id: "currencyEUR", label: "Euro (€)", category: "Currency", scale: .Money, prefix: "€", suffix: "" }
+    Unit { id: "currencyJPY", label: "Yen (¥)", category: "Currency", scale: .Money, prefix: "¥", suffix: "" }
+    Unit { id: "currencyRUB", label: "Rubles (₽)", category: "Currency", scale: .Money, prefix: "₽", suffix: "" }
+    Unit { id: "currencyUAH", label: "Hryvnias (₴)", category: "Currency", scale: .Money, prefix: "₴", suffix: "" }
+    Unit { id: "currencyBRL", label: "Real (R$$)", category: "Currency", scale: .Money, prefix: "R$$", suffix: "" }
+    Unit { id: "currencyDKK", label: "Danish Krone (kr)", category: "Currency", scale: .Money, prefix: "", suffix: " kr" }
+    Unit { id: "currencyISK", label: "Icelandic Króna (kr)", category: "Currency", scale: .Money, prefix: "", suffix: " kr" }
+    Unit { id: "currencyNOK", label: "Norwegian Krone (kr)", category: "Currency", scale: .Money, prefix: "", suffix: " kr" }
+    Unit { id: "currencySEK", label: "Swedish Krona (kr)", category: "Currency", scale: .Money, prefix: "", suffix: " kr" }
+    Unit { id: "currencyCZK", label: "Czech koruna (czk)", category: "Currency", scale: .Money, prefix: "", suffix: " czk" }
+    Unit { id: "currencyCHF", label: "Swiss franc (CHF)", category: "Currency", scale: .Money, prefix: "CHF ", suffix: "" }
+    Unit { id: "currencyPLN", label: "Polish Złoty (PLN)", category: "Currency", scale: .Money, prefix: "PLN ", suffix: "" }
+    Unit { id: "currencyBTC", label: "Bitcoin (฿)", category: "Currency", scale: .Money, prefix: "฿", suffix: "" }
+    Unit { id: "currencymBTC", label: "Milli Bitcoin (฿)", category: "Currency", scale: .Money, prefix: "m฿", suffix: "" }
+    Unit { id: "currencyμBTC", label: "Micro Bitcoin (฿)", category: "Currency", scale: .Money, prefix: "μ฿", suffix: "" }
+    Unit { id: "currencyZAR", label: "South African Rand (R)", category: "Currency", scale: .Money, prefix: "R", suffix: "" }
+    Unit { id: "currencyINR", label: "Indian Rupee (₹)", category: "Currency", scale: .Money, prefix: "₹", suffix: "" }
+    Unit { id: "currencyKRW", label: "South Korean Won (₩)", category: "Currency", scale: .Money, prefix: "₩", suffix: "" }
+    Unit { id: "currencyIDR", label: "Indonesian Rupiah (Rp)", category: "Currency", scale: .Money, prefix: "Rp", suffix: "" }
+    Unit { id: "currencyPHP", label: "Philippine Peso (PHP)", category: "Currency", scale: .Money, prefix: "PHP ", suffix: "" }
+    Unit { id: "currencyVND", label: "Vietnamese Dong (VND)", category: "Currency", scale: .Money, prefix: "", suffix: " đ" }
+    Unit { id: "currencyTRY", label: "Turkish Lira (₺)", category: "Currency", scale: .Money, prefix: "₺", suffix: "" }
+    Unit { id: "currencyMYR", label: "Malaysian Ringgit (RM)", category: "Currency", scale: .Money, prefix: "RM", suffix: "" }
+    Unit { id: "currencyXPF", label: "CFP franc (XPF)", category: "Currency", scale: .Money, prefix: "", suffix: " XPF" }
+    Unit { id: "currencyBGN", label: "Bulgarian Lev (BGN)", category: "Currency", scale: .Money, prefix: "", suffix: " BGN" }
+    Unit { id: "currencyPYG", label: "Guaraní (₲)", category: "Currency", scale: .Money, prefix: "₲", suffix: "" }
+    Unit { id: "currencyUYU", label: "Uruguay Peso (UYU)", category: "Currency", scale: .Money, prefix: "UYU ", suffix: "" }
+    Unit { id: "currencyILS", label: "Israeli New Shekels (₪)", category: "Currency", scale: .Money, prefix: "₪", suffix: "" }
+    Unit { id: "bytes", label: "Bytes (IEC)", category: "Data", scale: .Binary { start: 0 }, prefix: "", suffix: "B" }
+    Unit { id: "decbytes", label: "Bytes (SI)", category: "Data", scale: .Decimal { start: 0 }, prefix: "", suffix: "B" }
+    Unit { id: "kbytes", label: "Kibibytes (IEC)", category: "Data", scale: .Binary { start: 1 }, prefix: "", suffix: "B" }
+    Unit { id: "deckbytes", label: "Kilobytes (SI)", category: "Data", scale: .Decimal { start: 1 }, prefix: "", suffix: "B" }
+    Unit { id: "mbytes", label: "Mebibytes (IEC)", category: "Data", scale: .Binary { start: 2 }, prefix: "", suffix: "B" }
+    Unit { id: "decmbytes", label: "Megabytes (SI)", category: "Data", scale: .Decimal { start: 2 }, prefix: "", suffix: "B" }
+    Unit { id: "gbytes", label: "Gibibytes (IEC)", category: "Data", scale: .Binary { start: 3 }, prefix: "", suffix: "B" }
+    Unit { id: "decgbytes", label: "Gigabytes (SI)", category: "Data", scale: .Decimal { start: 3 }, prefix: "", suffix: "B" }
+    Unit { id: "tbytes", label: "Tebibytes (IEC)", category: "Data", scale: .Binary { start: 4 }, prefix: "", suffix: "B" }
+    Unit { id: "dectbytes", label: "Terabytes (SI)", category: "Data", scale: .Decimal { start: 4 }, prefix: "", suffix: "B" }
+    Unit { id: "pbytes", label: "Pebibytes (IEC)", category: "Data", scale: .Binary { start: 5 }, prefix: "", suffix: "B" }
+    Unit { id: "decpbytes", label: "Petabytes (SI)", category: "Data", scale: .Decimal { start: 5 }, prefix: "", suffix: "B" }
+    Unit { id: "bits", label: "Bits (IEC)", category: "Data", scale: .Binary { start: 0 }, prefix: "", suffix: "b" }
+    Unit { id: "decbits", label: "Bits (SI)", category: "Data", scale: .Decimal { start: 0 }, prefix: "", suffix: "b" }
+    Unit { id: "pps", label: "Packets/sec", category: "Data rate", scale: .Decimal { start: 0 }, prefix: "", suffix: "p/s" }
+    Unit { id: "binBps", label: "Bytes/sec (IEC)", category: "Data rate", scale: .Binary { start: 0 }, prefix: "", suffix: "B/s" }
+    Unit { id: "Bps", label: "Bytes/sec (SI)", category: "Data rate", scale: .Decimal { start: 0 }, prefix: "", suffix: "B/s" }
+    Unit { id: "binbps", label: "Bits/sec (IEC)", category: "Data rate", scale: .Binary { start: 0 }, prefix: "", suffix: "b/s" }
+    Unit { id: "bps", label: "Bits/sec (SI)", category: "Data rate", scale: .Decimal { start: 0 }, prefix: "", suffix: "b/s" }
+    Unit { id: "KiBs", label: "Kibibytes/sec", category: "Data rate", scale: .Binary { start: 1 }, prefix: "", suffix: "B/s" }
+    Unit { id: "Kibits", label: "Kibibits/sec", category: "Data rate", scale: .Binary { start: 1 }, prefix: "", suffix: "b/s" }
+    Unit { id: "KBs", label: "Kilobytes/sec", category: "Data rate", scale: .Decimal { start: 1 }, prefix: "", suffix: "B/s" }
+    Unit { id: "Kbits", label: "Kilobits/sec", category: "Data rate", scale: .Decimal { start: 1 }, prefix: "", suffix: "b/s" }
+    Unit { id: "MiBs", label: "Mebibytes/sec", category: "Data rate", scale: .Binary { start: 2 }, prefix: "", suffix: "B/s" }
+    Unit { id: "Mibits", label: "Mebibits/sec", category: "Data rate", scale: .Binary { start: 2 }, prefix: "", suffix: "b/s" }
+    Unit { id: "MBs", label: "Megabytes/sec", category: "Data rate", scale: .Decimal { start: 2 }, prefix: "", suffix: "B/s" }
+    Unit { id: "Mbits", label: "Megabits/sec", category: "Data rate", scale: .Decimal { start: 2 }, prefix: "", suffix: "b/s" }
+    Unit { id: "GiBs", label: "Gibibytes/sec", category: "Data rate", scale: .Binary { start: 3 }, prefix: "", suffix: "B/s" }
+    Unit { id: "Gibits", label: "Gibibits/sec", category: "Data rate", scale: .Binary { start: 3 }, prefix: "", suffix: "b/s" }
+    Unit { id: "GBs", label: "Gigabytes/sec", category: "Data rate", scale: .Decimal { start: 3 }, prefix: "", suffix: "B/s" }
+    Unit { id: "Gbits", label: "Gigabits/sec", category: "Data rate", scale: .Decimal { start: 3 }, prefix: "", suffix: "b/s" }
+    Unit { id: "TiBs", label: "Tebibytes/sec", category: "Data rate", scale: .Binary { start: 4 }, prefix: "", suffix: "B/s" }
+    Unit { id: "Tibits", label: "Tebibits/sec", category: "Data rate", scale: .Binary { start: 4 }, prefix: "", suffix: "b/s" }
+    Unit { id: "TBs", label: "Terabytes/sec", category: "Data rate", scale: .Decimal { start: 4 }, prefix: "", suffix: "B/s" }
+    Unit { id: "Tbits", label: "Terabits/sec", category: "Data rate", scale: .Decimal { start: 4 }, prefix: "", suffix: "b/s" }
+    Unit { id: "PiBs", label: "Pebibytes/sec", category: "Data rate", scale: .Binary { start: 5 }, prefix: "", suffix: "B/s" }
+    Unit { id: "Pibits", label: "Pebibits/sec", category: "Data rate", scale: .Binary { start: 5 }, prefix: "", suffix: "b/s" }
+    Unit { id: "PBs", label: "Petabytes/sec", category: "Data rate", scale: .Decimal { start: 5 }, prefix: "", suffix: "B/s" }
+    Unit { id: "Pbits", label: "Petabits/sec", category: "Data rate", scale: .Decimal { start: 5 }, prefix: "", suffix: "b/s" }
+    Unit { id: "dateTimeAsIso", label: "Datetime ISO", category: "Date and time", scale: .Instant { form: .Iso, short_today: false }, prefix: "", suffix: "" }
+    Unit { id: "dateTimeAsIsoNoDateIfToday", label: "Datetime ISO (No date if today)", category: "Date and time", scale: .Instant { form: .Iso, short_today: true }, prefix: "", suffix: "" }
+    Unit { id: "dateTimeAsUS", label: "Datetime US", category: "Date and time", scale: .Instant { form: .Us, short_today: false }, prefix: "", suffix: "" }
+    Unit { id: "dateTimeAsUSNoDateIfToday", label: "Datetime US (No date if today)", category: "Date and time", scale: .Instant { form: .Us, short_today: true }, prefix: "", suffix: "" }
+    Unit { id: "dateTimeAsLocal", label: "Datetime local", category: "Date and time", scale: .Instant { form: .Iso, short_today: false }, prefix: "", suffix: "" }
+    Unit { id: "dateTimeAsLocalNoDateIfToday", label: "Datetime local (No date if today)", category: "Date and time", scale: .Instant { form: .Iso, short_today: true }, prefix: "", suffix: "" }
+    Unit { id: "dateTimeAsSystem", label: "Datetime default", category: "Date and time", scale: .Instant { form: .Iso, short_today: false }, prefix: "", suffix: "" }
+    Unit { id: "dateTimeFromNow", label: "From now", category: "Date and time", scale: .FromNow, prefix: "", suffix: "" }
+    Unit { id: "watt", label: "Watt (W)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "W" }
+    Unit { id: "kwatt", label: "Kilowatt (kW)", category: "Energy", scale: .Si { start: 1 }, prefix: "", suffix: "W" }
+    Unit { id: "megwatt", label: "Megawatt (MW)", category: "Energy", scale: .Si { start: 2 }, prefix: "", suffix: "W" }
+    Unit { id: "gwatt", label: "Gigawatt (GW)", category: "Energy", scale: .Si { start: 3 }, prefix: "", suffix: "W" }
+    Unit { id: "mwatt", label: "Milliwatt (mW)", category: "Energy", scale: .Si { start: -1 }, prefix: "", suffix: "W" }
+    Unit { id: "Wm2", label: "Watt per square meter (W/m²)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "W/m²" }
+    Unit { id: "voltamp", label: "Volt-Ampere (VA)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "VA" }
+    Unit { id: "kvoltamp", label: "Kilovolt-Ampere (kVA)", category: "Energy", scale: .Si { start: 1 }, prefix: "", suffix: "VA" }
+    Unit { id: "voltampreact", label: "Volt-Ampere reactive (VAr)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "VAr" }
+    Unit { id: "kvoltampreact", label: "Kilovolt-Ampere reactive (kVAr)", category: "Energy", scale: .Si { start: 1 }, prefix: "", suffix: "VAr" }
+    Unit { id: "watth", label: "Watt-hour (Wh)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "Wh" }
+    Unit { id: "watthperkg", label: "Watt-hour per Kilogram (Wh/kg)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "Wh/kg" }
+    Unit { id: "kwatth", label: "Kilowatt-hour (kWh)", category: "Energy", scale: .Si { start: 1 }, prefix: "", suffix: "Wh" }
+    Unit { id: "kwattm", label: "Kilowatt-min (kWm)", category: "Energy", scale: .Si { start: 1 }, prefix: "", suffix: "W-Min" }
+    Unit { id: "mwatth", label: "Megawatt-hour (MWh)", category: "Energy", scale: .Si { start: 2 }, prefix: "", suffix: "Wh" }
+    Unit { id: "amph", label: "Ampere-hour (Ah)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "Ah" }
+    Unit { id: "kamph", label: "Kiloampere-hour (kAh)", category: "Energy", scale: .Si { start: 1 }, prefix: "", suffix: "Ah" }
+    Unit { id: "mamph", label: "Milliampere-hour (mAh)", category: "Energy", scale: .Si { start: -1 }, prefix: "", suffix: "Ah" }
+    Unit { id: "joule", label: "Joule (J)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "J" }
+    Unit { id: "ev", label: "Electron volt (eV)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "eV" }
+    Unit { id: "amp", label: "Ampere (A)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "A" }
+    Unit { id: "kamp", label: "Kiloampere (kA)", category: "Energy", scale: .Si { start: 1 }, prefix: "", suffix: "A" }
+    Unit { id: "mamp", label: "Milliampere (mA)", category: "Energy", scale: .Si { start: -1 }, prefix: "", suffix: "A" }
+    Unit { id: "volt", label: "Volt (V)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "V" }
+    Unit { id: "kvolt", label: "Kilovolt (kV)", category: "Energy", scale: .Si { start: 1 }, prefix: "", suffix: "V" }
+    Unit { id: "mvolt", label: "Millivolt (mV)", category: "Energy", scale: .Si { start: -1 }, prefix: "", suffix: "V" }
+    Unit { id: "ohm", label: "Ohm (Ω)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "Ω" }
+    Unit { id: "kohm", label: "Kiloohm (kΩ)", category: "Energy", scale: .Si { start: 1 }, prefix: "", suffix: "Ω" }
+    Unit { id: "Mohm", label: "Megaohm (MΩ)", category: "Energy", scale: .Si { start: 2 }, prefix: "", suffix: "Ω" }
+    Unit { id: "farad", label: "Farad (F)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "F" }
+    Unit { id: "µfarad", label: "Microfarad (µF)", category: "Energy", scale: .Si { start: -2 }, prefix: "", suffix: "F" }
+    Unit { id: "nfarad", label: "Nanofarad (nF)", category: "Energy", scale: .Si { start: -3 }, prefix: "", suffix: "F" }
+    Unit { id: "pfarad", label: "Picofarad (pF)", category: "Energy", scale: .Si { start: -4 }, prefix: "", suffix: "F" }
+    Unit { id: "ffarad", label: "Femtofarad (fF)", category: "Energy", scale: .Si { start: -5 }, prefix: "", suffix: "F" }
+    Unit { id: "henry", label: "Henry (H)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "H" }
+    Unit { id: "mhenry", label: "Millihenry (mH)", category: "Energy", scale: .Si { start: -1 }, prefix: "", suffix: "H" }
+    Unit { id: "µhenry", label: "Microhenry (µH)", category: "Energy", scale: .Si { start: -2 }, prefix: "", suffix: "H" }
+    Unit { id: "lumens", label: "Lumens (Lm)", category: "Energy", scale: .Si { start: 0 }, prefix: "", suffix: "Lm" }
+    Unit { id: "dBm", label: "Decibel-milliwatt (dBm)", category: "Energy", scale: .Plain, prefix: "", suffix: " dBm" }
+    Unit { id: "flowgpm", label: "Gallons/min (gpm)", category: "Flow", scale: .Plain, prefix: "", suffix: " gpm" }
+    Unit { id: "flowcms", label: "Cubic meters/sec (cms)", category: "Flow", scale: .Plain, prefix: "", suffix: " cms" }
+    Unit { id: "flowcfs", label: "Cubic feet/sec (cfs)", category: "Flow", scale: .Plain, prefix: "", suffix: " cfs" }
+    Unit { id: "flowcfm", label: "Cubic feet/min (cfm)", category: "Flow", scale: .Plain, prefix: "", suffix: " cfm" }
+    Unit { id: "litreh", label: "Litre/hour", category: "Flow", scale: .Plain, prefix: "", suffix: " L/h" }
+    Unit { id: "flowlpm", label: "Litre/min (L/min)", category: "Flow", scale: .Plain, prefix: "", suffix: " L/min" }
+    Unit { id: "flowmlpm", label: "MilliLitre/min (mL/min)", category: "Flow", scale: .Plain, prefix: "", suffix: " mL/min" }
+    Unit { id: "lux", label: "Lux (lx)", category: "Flow", scale: .Plain, prefix: "", suffix: " lx" }
+    Unit { id: "forceNm", label: "Newton-meters (Nm)", category: "Force", scale: .Si { start: 0 }, prefix: "", suffix: "Nm" }
+    Unit { id: "forcekNm", label: "Kilonewton-meters (kNm)", category: "Force", scale: .Si { start: 1 }, prefix: "", suffix: "Nm" }
+    Unit { id: "forceN", label: "Newtons (N)", category: "Force", scale: .Si { start: 0 }, prefix: "", suffix: "N" }
+    Unit { id: "forcekN", label: "Kilonewtons (kN)", category: "Force", scale: .Si { start: 1 }, prefix: "", suffix: "N" }
+    Unit { id: "Hs", label: "Hashes/sec", category: "Hash rate", scale: .Si { start: 0 }, prefix: "", suffix: "H/s" }
+    Unit { id: "KHs", label: "Kilohashes/sec", category: "Hash rate", scale: .Si { start: 1 }, prefix: "", suffix: "H/s" }
+    Unit { id: "MHs", label: "Megahashes/sec", category: "Hash rate", scale: .Si { start: 2 }, prefix: "", suffix: "H/s" }
+    Unit { id: "GHs", label: "Gigahashes/sec", category: "Hash rate", scale: .Si { start: 3 }, prefix: "", suffix: "H/s" }
+    Unit { id: "THs", label: "Terahashes/sec", category: "Hash rate", scale: .Si { start: 4 }, prefix: "", suffix: "H/s" }
+    Unit { id: "PHs", label: "Petahashes/sec", category: "Hash rate", scale: .Si { start: 5 }, prefix: "", suffix: "H/s" }
+    Unit { id: "EHs", label: "Exahashes/sec", category: "Hash rate", scale: .Si { start: 6 }, prefix: "", suffix: "H/s" }
+    Unit { id: "massmg", label: "Milligram (mg)", category: "Mass", scale: .Si { start: -1 }, prefix: "", suffix: "g" }
+    Unit { id: "massg", label: "Gram (g)", category: "Mass", scale: .Si { start: 0 }, prefix: "", suffix: "g" }
+    Unit { id: "masslb", label: "Pound (lb)", category: "Mass", scale: .Plain, prefix: "", suffix: " lb" }
+    Unit { id: "masskg", label: "Kilogram (kg)", category: "Mass", scale: .Si { start: 1 }, prefix: "", suffix: "g" }
+    Unit { id: "masst", label: "Metric ton (t)", category: "Mass", scale: .Plain, prefix: "", suffix: " t" }
+    Unit { id: "lengthmm", label: "Millimeter (mm)", category: "Length", scale: .Si { start: -1 }, prefix: "", suffix: "m" }
+    Unit { id: "lengthin", label: "Inch (in)", category: "Length", scale: .Plain, prefix: "", suffix: " in" }
+    Unit { id: "lengthft", label: "Feet (ft)", category: "Length", scale: .Plain, prefix: "", suffix: " ft" }
+    Unit { id: "lengthm", label: "Meter (m)", category: "Length", scale: .Si { start: 0 }, prefix: "", suffix: "m" }
+    Unit { id: "lengthkm", label: "Kilometer (km)", category: "Length", scale: .Si { start: 1 }, prefix: "", suffix: "m" }
+    Unit { id: "lengthmi", label: "Mile (mi)", category: "Length", scale: .Plain, prefix: "", suffix: " mi" }
+    Unit { id: "pressurembar", label: "Millibars", category: "Pressure", scale: .Si { start: -1 }, prefix: "", suffix: "bar" }
+    Unit { id: "pressurebar", label: "Bars", category: "Pressure", scale: .Si { start: 0 }, prefix: "", suffix: "bar" }
+    Unit { id: "pressurekbar", label: "Kilobars", category: "Pressure", scale: .Si { start: 1 }, prefix: "", suffix: "bar" }
+    Unit { id: "pressurepa", label: "Pascals", category: "Pressure", scale: .Si { start: 0 }, prefix: "", suffix: "Pa" }
+    Unit { id: "pressurehpa", label: "Hectopascals", category: "Pressure", scale: .Plain, prefix: "", suffix: " hPa" }
+    Unit { id: "pressurekpa", label: "Kilopascals", category: "Pressure", scale: .Si { start: 1 }, prefix: "", suffix: "Pa" }
+    Unit { id: "pressurehg", label: "Inches of mercury", category: "Pressure", scale: .Plain, prefix: "", suffix: " \"Hg" }
+    Unit { id: "pressurepsi", label: "PSI", category: "Pressure", scale: .Si { start: 0 }, prefix: "", suffix: "psi" }
+    Unit { id: "radbq", label: "Becquerel (Bq)", category: "Radiation", scale: .Si { start: 0 }, prefix: "", suffix: "Bq" }
+    Unit { id: "radci", label: "Curie (Ci)", category: "Radiation", scale: .Si { start: 0 }, prefix: "", suffix: "Ci" }
+    Unit { id: "radgy", label: "Gray (Gy)", category: "Radiation", scale: .Si { start: 0 }, prefix: "", suffix: "Gy" }
+    Unit { id: "radrad", label: "Rad", category: "Radiation", scale: .Si { start: 0 }, prefix: "", suffix: "rad" }
+    Unit { id: "radsv", label: "Sievert (Sv)", category: "Radiation", scale: .Si { start: 0 }, prefix: "", suffix: "Sv" }
+    Unit { id: "radmsv", label: "MilliSievert (mSv)", category: "Radiation", scale: .Si { start: -1 }, prefix: "", suffix: "Sv" }
+    Unit { id: "radusv", label: "MicroSievert (µSv)", category: "Radiation", scale: .Si { start: -2 }, prefix: "", suffix: "Sv" }
+    Unit { id: "radrem", label: "Rem", category: "Radiation", scale: .Si { start: 0 }, prefix: "", suffix: "rem" }
+    Unit { id: "radexpckg", label: "Exposure (C/kg)", category: "Radiation", scale: .Si { start: 0 }, prefix: "", suffix: "C/kg" }
+    Unit { id: "radr", label: "Roentgen (R)", category: "Radiation", scale: .Si { start: 0 }, prefix: "", suffix: "R" }
+    Unit { id: "radsvh", label: "Sievert/hour (Sv/h)", category: "Radiation", scale: .Si { start: 0 }, prefix: "", suffix: "Sv/h" }
+    Unit { id: "radmsvh", label: "MilliSievert/hour (mSv/h)", category: "Radiation", scale: .Si { start: -1 }, prefix: "", suffix: "Sv/h" }
+    Unit { id: "radusvh", label: "MicroSievert/hour (µSv/h)", category: "Radiation", scale: .Si { start: -2 }, prefix: "", suffix: "Sv/h" }
+    Unit { id: "rotrpm", label: "Revolutions per minute (rpm)", category: "Rotational speed", scale: .Plain, prefix: "", suffix: " rpm" }
+    Unit { id: "rothz", label: "Hertz (Hz)", category: "Rotational speed", scale: .Si { start: 0 }, prefix: "", suffix: "Hz" }
+    Unit { id: "rotrads", label: "Radians per second (rad/s)", category: "Rotational speed", scale: .Plain, prefix: "", suffix: " rad/s" }
+    Unit { id: "rotdegs", label: "Degrees per second (°/s)", category: "Rotational speed", scale: .Plain, prefix: "", suffix: " °/s" }
+    Unit { id: "celsius", label: "Celsius (°C)", category: "Temperature", scale: .Plain, prefix: "", suffix: " °C" }
+    Unit { id: "fahrenheit", label: "Fahrenheit (°F)", category: "Temperature", scale: .Plain, prefix: "", suffix: " °F" }
+    Unit { id: "kelvin", label: "Kelvin (K)", category: "Temperature", scale: .Plain, prefix: "", suffix: " K" }
+    Unit { id: "hertz", label: "Hertz (1/s)", category: "Time", scale: .Si { start: 0 }, prefix: "", suffix: "Hz" }
+    Unit { id: "ns", label: "Nanoseconds (ns)", category: "Time", scale: .Time { ms: 0.000001 }, prefix: "", suffix: "" }
+    Unit { id: "µs", label: "Microseconds (µs)", category: "Time", scale: .Time { ms: 0.001 }, prefix: "", suffix: "" }
+    Unit { id: "ms", label: "Milliseconds (ms)", category: "Time", scale: .Time { ms: 1.0 }, prefix: "", suffix: "" }
+    Unit { id: "s", label: "Seconds (s)", category: "Time", scale: .Time { ms: 1_000.0 }, prefix: "", suffix: "" }
+    Unit { id: "m", label: "Minutes (m)", category: "Time", scale: .Time { ms: 60_000.0 }, prefix: "", suffix: "" }
+    Unit { id: "h", label: "Hours (h)", category: "Time", scale: .Time { ms: 3_600_000.0 }, prefix: "", suffix: "" }
+    Unit { id: "d", label: "Days (d)", category: "Time", scale: .Time { ms: 86_400_000.0 }, prefix: "", suffix: "" }
+    Unit { id: "dtdurationms", label: "Duration (ms)", category: "Time", scale: .Duration { ms: 1.0 }, prefix: "", suffix: "" }
+    Unit { id: "dtdurations", label: "Duration (s)", category: "Time", scale: .Duration { ms: 1_000.0 }, prefix: "", suffix: "" }
+    Unit { id: "dthms", label: "Duration (hh:mm:ss)", category: "Time", scale: .HoursClock, prefix: "", suffix: "" }
+    Unit { id: "dtdhms", label: "Duration (d hh:mm:ss)", category: "Time", scale: .DaysClock, prefix: "", suffix: "" }
+    Unit { id: "timeticks", label: "Timeticks (s/100)", category: "Time", scale: .Time { ms: 10.0 }, prefix: "", suffix: "" }
+    Unit { id: "clockms", label: "Clock (ms)", category: "Time", scale: .Watch { ms: 1.0 }, prefix: "", suffix: "" }
+    Unit { id: "clocks", label: "Clock (s)", category: "Time", scale: .Watch { ms: 1_000.0 }, prefix: "", suffix: "" }
+    Unit { id: "cps", label: "Counts/sec (cps)", category: "Throughput", scale: .Short, prefix: "", suffix: " c/s" }
+    Unit { id: "ops", label: "Ops/sec (ops)", category: "Throughput", scale: .Short, prefix: "", suffix: " ops/s" }
+    Unit { id: "reqps", label: "Requests/sec (rps)", category: "Throughput", scale: .Short, prefix: "", suffix: " req/s" }
+    Unit { id: "rps", label: "Reads/sec (rps)", category: "Throughput", scale: .Short, prefix: "", suffix: " rd/s" }
+    Unit { id: "wps", label: "Writes/sec (wps)", category: "Throughput", scale: .Short, prefix: "", suffix: " wr/s" }
+    Unit { id: "iops", label: "I/O ops/sec (iops)", category: "Throughput", scale: .Short, prefix: "", suffix: " io/s" }
+    Unit { id: "eps", label: "Events/sec (eps)", category: "Throughput", scale: .Short, prefix: "", suffix: " evt/s" }
+    Unit { id: "mps", label: "Messages/sec (mps)", category: "Throughput", scale: .Short, prefix: "", suffix: " msg/s" }
+    Unit { id: "recps", label: "Records/sec (rps)", category: "Throughput", scale: .Short, prefix: "", suffix: " rec/s" }
+    Unit { id: "rowsps", label: "Rows/sec (rps)", category: "Throughput", scale: .Short, prefix: "", suffix: " rows/s" }
+    Unit { id: "cpm", label: "Counts/min (cpm)", category: "Throughput", scale: .Short, prefix: "", suffix: " c/m" }
+    Unit { id: "opm", label: "Ops/min (opm)", category: "Throughput", scale: .Short, prefix: "", suffix: " ops/m" }
+    Unit { id: "reqpm", label: "Requests/min (rpm)", category: "Throughput", scale: .Short, prefix: "", suffix: " req/m" }
+    Unit { id: "rpm", label: "Reads/min (rpm)", category: "Throughput", scale: .Short, prefix: "", suffix: " rd/m" }
+    Unit { id: "wpm", label: "Writes/min (wpm)", category: "Throughput", scale: .Short, prefix: "", suffix: " wr/m" }
+    Unit { id: "epm", label: "Events/min (epm)", category: "Throughput", scale: .Short, prefix: "", suffix: " evts/m" }
+    Unit { id: "mpm", label: "Messages/min (mpm)", category: "Throughput", scale: .Short, prefix: "", suffix: " msgs/m" }
+    Unit { id: "recpm", label: "Records/min (rpm)", category: "Throughput", scale: .Short, prefix: "", suffix: " rec/m" }
+    Unit { id: "rowspm", label: "Rows/min (rpm)", category: "Throughput", scale: .Short, prefix: "", suffix: " rows/m" }
+    Unit { id: "velocityms", label: "Meters/second (m/s)", category: "Velocity", scale: .Plain, prefix: "", suffix: " m/s" }
+    Unit { id: "velocitykmh", label: "Kilometers/hour (km/h)", category: "Velocity", scale: .Plain, prefix: "", suffix: " km/h" }
+    Unit { id: "velocitymph", label: "Miles/hour (mph)", category: "Velocity", scale: .Plain, prefix: "", suffix: " mph" }
+    Unit { id: "velocityknot", label: "Knot (kn)", category: "Velocity", scale: .Plain, prefix: "", suffix: " kn" }
+    Unit { id: "mlitre", label: "Millilitre (mL)", category: "Volume", scale: .Si { start: -1 }, prefix: "", suffix: "L" }
+    Unit { id: "litre", label: "Litre (L)", category: "Volume", scale: .Si { start: 0 }, prefix: "", suffix: "L" }
+    Unit { id: "m3", label: "Cubic meter", category: "Volume", scale: .Plain, prefix: "", suffix: " m³" }
+    Unit { id: "Nm3", label: "Normal cubic meter", category: "Volume", scale: .Plain, prefix: "", suffix: " Nm³" }
+    Unit { id: "dm3", label: "Cubic decimeter", category: "Volume", scale: .Plain, prefix: "", suffix: " dm³" }
+    Unit { id: "gallons", label: "Gallons", category: "Volume", scale: .Plain, prefix: "", suffix: " gal" }
+    Unit { id: "bool", label: "True / False", category: "Boolean", scale: .Truth, prefix: "True", suffix: "False" }
+    Unit { id: "bool_yes_no", label: "Yes / No", category: "Boolean", scale: .Truth, prefix: "Yes", suffix: "No" }
+    Unit { id: "bool_on_off", label: "On / Off", category: "Boolean", scale: .Truth, prefix: "On", suffix: "Off" }
+]

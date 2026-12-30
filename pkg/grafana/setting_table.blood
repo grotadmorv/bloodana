@@ -1,0 +1,485 @@
+namespace grafana
+
+priv const LEGEND_SETTINGS: [Setting; 6] = [
+    Setting { path: "options.legend.placement", key: "legend_place", usual: "bottom", words: "" }
+    Setting { path: "options.legend.calcs", key: "legend_values", usual: "", words: "" }
+    Setting { path: "options.legend.width", key: "legend_width", usual: "", words: "" }
+    Setting { path: "options.legend.overflow", key: "legend_overflow", usual: "ellipsis", words: "" }
+    Setting { path: "options.legend.enableFacetedFilter", key: "", usual: "false", words: "" }
+    Setting { path: "options.legend.limit", key: "legend_limit", usual: "", words: "" }
+]
+
+priv const TOOLTIP_SETTINGS: [Setting; 5] = [
+    Setting { path: "options.tooltip.mode", key: "tooltip", usual: "single", words: "multi>all|none>hidden" }
+    Setting { path: "options.tooltip.sort", key: "tooltip_sort", usual: "none", words: "asc>ascending|desc>descending" }
+    Setting { path: "options.tooltip.hideZeros", key: "tooltip_zeros", usual: "false", words: "true>hide|false>show" }
+    Setting { path: "options.tooltip.maxWidth", key: "tooltip_width", usual: "", words: "" }
+    Setting { path: "options.tooltip.maxHeight", key: "tooltip_height", usual: "", words: "" }
+]
+
+priv const AXIS_SETTINGS: [Setting; 12] = [
+    Setting { path: "custom.axisPlacement", key: "axis", usual: "auto", words: "" }
+    Setting { path: "custom.axisLabel", key: "axis_label", usual: "", words: "" }
+    Setting { path: "custom.axisWidth", key: "axis_width", usual: "", words: "" }
+    Setting { path: "custom.axisSoftMin", key: "soft_min", usual: "", words: "" }
+    Setting { path: "custom.axisSoftMax", key: "soft_max", usual: "", words: "" }
+    Setting { path: "custom.axisColorMode", key: "axis_color", usual: "text", words: "" }
+    Setting { path: "custom.axisBorderShow", key: "axis_border", usual: "false", words: "" }
+    Setting { path: "custom.axisCenteredZero", key: "centered_zero", usual: "false", words: "" }
+    Setting { path: "custom.axisGridShow", key: "grid", usual: "", words: "true>on|false>off" }
+    Setting { path: "custom.scaleDistribution.type", key: "scale", usual: "linear", words: "" }
+    Setting { path: "custom.scaleDistribution.log", key: "log_base", usual: "", words: "" }
+    Setting { path: "custom.scaleDistribution.linearThreshold", key: "linear_threshold", usual: "", words: "" }
+]
+
+priv const LINES_SETTINGS: [Setting; 23] = [
+    Setting { path: "custom.drawStyle", key: "draw", usual: "line", words: "line>lines" }
+    Setting { path: "custom.lineInterpolation", key: "interpolation", usual: "linear", words: "stepBefore>step_before|stepAfter>step_after" }
+    Setting { path: "custom.lineWidth", key: "line_width", usual: "1", words: "" }
+    Setting { path: "custom.fillOpacity", key: "fill", usual: "0", words: "" }
+    Setting { path: "custom.gradientMode", key: "gradient", usual: "none", words: "" }
+    Setting { path: "custom.lineStyle.fill", key: "line_style", usual: "solid", words: "dot>dots|square>dash" }
+    Setting { path: "custom.lineStyle.dash", key: "dash", usual: "", words: "" }
+    Setting { path: "custom.fillBelowTo", key: "", usual: "", words: "" }
+    Setting { path: "custom.spanNulls", key: "connect_nulls", usual: "false", words: "true>always|false>never" }
+    Setting { path: "custom.insertNulls", key: "disconnect", usual: "false", words: "false>never" }
+    Setting { path: "custom.showPoints", key: "points", usual: "auto", words: "" }
+    Setting { path: "custom.pointSize", key: "point_size", usual: "5", words: "" }
+    Setting { path: "custom.barAlignment", key: "bar_align", usual: "0", words: "-1>before|0>center|1>after" }
+    Setting { path: "custom.barWidthFactor", key: "bar_width", usual: "0.6", words: "" }
+    Setting { path: "custom.barMaxWidth", key: "bar_most", usual: "", words: "" }
+    Setting { path: "custom.showValues", key: "values", usual: "false", words: "true>auto|false>never" }
+    Setting { path: "custom.transform", key: "transform", usual: "", words: "negative-Y>negative_y" }
+    Setting { path: "custom.stacking.mode", key: "stacking", usual: "none", words: "" }
+    Setting { path: "custom.stacking.group", key: "stack_group", usual: "A", words: "" }
+    Setting { path: "custom.thresholdsStyle.mode", key: "thresholds", usual: "off", words: "line>lines|line+area>area_lines|dashed+area>area_dashed" }
+    Setting { path: "options.timezone", key: "time_zones", usual: "", words: "" }
+    Setting { path: "options.annotations.clustering", key: "annotation_clusters", usual: "-1", words: "-1>false|0>true" }
+    Setting { path: "options.annotations.multiLane", key: "", usual: "false", words: "" }
+]
+
+priv const REDUCE_SETTINGS: [Setting; 4] = [
+    Setting { path: "options.reduceOptions.values", key: "show", usual: "", words: "false>calculate|true>all" }
+    Setting { path: "options.reduceOptions.calcs", key: "calculation", usual: "", words: "" }
+    Setting { path: "options.reduceOptions.fields", key: "fields", usual: "", words: "" }
+    Setting { path: "options.reduceOptions.limit", key: "limit", usual: "", words: "" }
+]
+
+priv const TEXT_SIZE_SETTINGS: [Setting; 3] = [
+    Setting { path: "options.text.titleSize", key: "title_size", usual: "", words: "" }
+    Setting { path: "options.text.valueSize", key: "value_size", usual: "", words: "" }
+    Setting { path: "options.text.percentSize", key: "percent_size", usual: "", words: "" }
+]
+
+priv const STAT_SETTINGS: [Setting; 8] = [
+    Setting { path: "options.textMode", key: "text", usual: "", words: "" }
+    Setting { path: "options.colorMode", key: "color_mode", usual: "", words: "" }
+    Setting { path: "options.graphMode", key: "graph", usual: "", words: "" }
+    Setting { path: "options.justifyMode", key: "text_align", usual: "", words: "" }
+    Setting { path: "options.orientation", key: "orientation", usual: "", words: "" }
+    Setting { path: "options.showPercentChange", key: "percent_change", usual: "", words: "" }
+    Setting { path: "options.percentChangeColorMode", key: "percent_color", usual: "", words: "" }
+    Setting { path: "options.wideLayout", key: "wide_layout", usual: "", words: "" }
+]
+
+priv const GAUGE_SETTINGS: [Setting; 17] = [
+    Setting { path: "options.orientation", key: "orientation", usual: "", words: "" }
+    Setting { path: "options.showThresholdLabels", key: "threshold_labels", usual: "", words: "" }
+    Setting { path: "options.showThresholdMarkers", key: "threshold_band", usual: "", words: "" }
+    Setting { path: "options.sizing", key: "gauge_size", usual: "", words: "" }
+    Setting { path: "options.minVizWidth", key: "min_width", usual: "", words: "" }
+    Setting { path: "options.minVizHeight", key: "min_height", usual: "", words: "" }
+    Setting { path: "options.shape", key: "style", usual: "", words: "gauge>arc" }
+    Setting { path: "options.barWidthFactor", key: "bar_width", usual: "", words: "" }
+    Setting { path: "options.segmentCount", key: "segments", usual: "", words: "" }
+    Setting { path: "options.segmentSpacing", key: "segment_gap", usual: "", words: "" }
+    Setting { path: "options.barShape", key: "bar_style", usual: "", words: "" }
+    Setting { path: "options.endpointMarker", key: "marker", usual: "", words: "" }
+    Setting { path: "options.sparkline", key: "sparkline", usual: "", words: "" }
+    Setting { path: "options.effects.barGlow", key: "bar_glow", usual: "", words: "" }
+    Setting { path: "options.effects.centerGlow", key: "center_glow", usual: "", words: "" }
+    Setting { path: "options.effects.gradient", key: "gradient_effect", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.neutral", key: "neutral", usual: "", words: "" }
+]
+
+priv const BAR_GAUGE_SETTINGS: [Setting; 9] = [
+    Setting { path: "options.displayMode", key: "display", usual: "", words: "" }
+    Setting { path: "options.valueMode", key: "value_display", usual: "", words: "" }
+    Setting { path: "options.namePlacement", key: "name_placement", usual: "", words: "" }
+    Setting { path: "options.showUnfilled", key: "unfilled", usual: "", words: "" }
+    Setting { path: "options.sizing", key: "bar_size", usual: "", words: "" }
+    Setting { path: "options.minVizWidth", key: "min_width", usual: "", words: "" }
+    Setting { path: "options.minVizHeight", key: "min_height", usual: "", words: "" }
+    Setting { path: "options.maxVizHeight", key: "max_height", usual: "", words: "" }
+    Setting { path: "options.orientation", key: "orientation", usual: "", words: "" }
+]
+
+priv const PIE_SETTINGS: [Setting; 4] = [
+    Setting { path: "options.pieType", key: "type", usual: "", words: "" }
+    Setting { path: "options.displayLabels", key: "labels", usual: "", words: "" }
+    Setting { path: "options.sort", key: "sort", usual: "", words: "desc>descending|asc>ascending" }
+    Setting { path: "options.legend.values", key: "legend_values", usual: "", words: "" }
+]
+
+priv const BAR_CHART_SETTINGS: [Setting; 13] = [
+    Setting { path: "options.orientation", key: "orientation", usual: "", words: "" }
+    Setting { path: "options.xField", key: "x_field", usual: "", words: "" }
+    Setting { path: "options.colorByField", key: "color_field", usual: "", words: "" }
+    Setting { path: "options.showValue", key: "values", usual: "", words: "" }
+    Setting { path: "options.stacking", key: "stacking", usual: "", words: "" }
+    Setting { path: "options.groupWidth", key: "group_width", usual: "", words: "" }
+    Setting { path: "options.barWidth", key: "bar_width", usual: "", words: "" }
+    Setting { path: "options.barRadius", key: "bar_radius", usual: "", words: "" }
+    Setting { path: "options.fullHighlight", key: "highlight", usual: "", words: "" }
+    Setting { path: "options.xTickLabelRotation", key: "label_rotate", usual: "", words: "" }
+    Setting { path: "options.xTickLabelMaxLength", key: "label_length", usual: "", words: "" }
+    Setting { path: "options.xTickLabelSpacing", key: "label_spacing", usual: "", words: "0>none|100>small|200>medium|300>large" }
+    Setting { path: "options.text.valueSize", key: "text_size", usual: "", words: "" }
+]
+
+priv const TIMELINE_SETTINGS: [Setting; 6] = [
+    Setting { path: "options.mergeValues", key: "merge", usual: "", words: "" }
+    Setting { path: "options.showValue", key: "values", usual: "", words: "" }
+    Setting { path: "options.alignValue", key: "align", usual: "", words: "" }
+    Setting { path: "options.rowHeight", key: "row_height", usual: "", words: "" }
+    Setting { path: "options.colWidth", key: "column_width", usual: "", words: "" }
+    Setting { path: "options.perPage", key: "page_size", usual: "", words: "" }
+]
+
+priv const HEATMAP_SETTINGS: [Setting; 30] = [
+    Setting { path: "options.calculate", key: "calculate", usual: "", words: "true>on|false>off" }
+    Setting { path: "options.calculation.yBuckets.scale.type", key: "y_bucket_scale", usual: "", words: "" }
+    Setting { path: "options.calculation.yBuckets.scale.log", key: "log_base", usual: "", words: "" }
+    Setting { path: "options.calculation.yBuckets.scale.linearThreshold", key: "linear_threshold", usual: "", words: "" }
+    Setting { path: "options.calculation.xBuckets.scale.type", key: "", usual: "linear", words: "" }
+    Setting { path: "options.cellGap", key: "cell_gap", usual: "", words: "" }
+    Setting { path: "options.cellRadius", key: "", usual: "0", words: "" }
+    Setting { path: "options.cellValues.unit", key: "cell_unit", usual: "", words: "" }
+    Setting { path: "options.cellValues.decimals", key: "cell_decimals", usual: "", words: "" }
+    Setting { path: "options.color.mode", key: "color_mode", usual: "", words: "" }
+    Setting { path: "options.color.fill", key: "color", usual: "", words: "color" }
+    Setting { path: "options.color.scale", key: "color_scale", usual: "", words: "" }
+    Setting { path: "options.color.exponent", key: "exponent", usual: "", words: "" }
+    Setting { path: "options.color.steps", key: "color_steps", usual: "", words: "" }
+    Setting { path: "options.color.reverse", key: "color_reverse", usual: "", words: "" }
+    Setting { path: "options.color.min", key: "color_min", usual: "", words: "" }
+    Setting { path: "options.color.max", key: "color_max", usual: "", words: "" }
+    Setting { path: "options.filterValues.le", key: "hide_below", usual: "", words: "" }
+    Setting { path: "options.filterValues.ge", key: "hide_above", usual: "", words: "" }
+    Setting { path: "options.rowsFrame.layout", key: "tick_align", usual: "", words: "le>top|ge>bottom|unknown>middle" }
+    Setting { path: "options.rowsFrame.value", key: "value_name", usual: "", words: "" }
+    Setting { path: "options.showValue", key: "", usual: "never", words: "" }
+    Setting { path: "options.exemplars.color", key: "", usual: "rgba(255,0,255,0.7)", words: "" }
+    Setting { path: "options.yAxis.axisPlacement", key: "axis", usual: "", words: "" }
+    Setting { path: "options.yAxis.axisLabel", key: "axis_label", usual: "", words: "" }
+    Setting { path: "options.yAxis.axisWidth", key: "axis_width", usual: "", words: "" }
+    Setting { path: "options.yAxis.reverse", key: "reverse", usual: "", words: "" }
+    Setting { path: "options.tooltip.yHistogram", key: "", usual: "false", words: "" }
+    Setting { path: "options.tooltip.showColorScale", key: "", usual: "false", words: "" }
+    Setting { path: "options.legend.show", key: "legend", usual: "", words: "true>list|false>hidden" }
+]
+
+priv const HISTOGRAM_SETTINGS: [Setting; 4] = [
+    Setting { path: "options.bucketCount", key: "bucket_count", usual: "", words: "" }
+    Setting { path: "options.bucketSize", key: "bucket_size", usual: "", words: "" }
+    Setting { path: "options.bucketOffset", key: "bucket_offset", usual: "", words: "" }
+    Setting { path: "options.combine", key: "combine", usual: "", words: "" }
+]
+
+priv const CANDLES_SETTINGS: [Setting; 12] = [
+    Setting { path: "options.mode", key: "mode", usual: "", words: "candles+volume>both" }
+    Setting { path: "options.candleStyle", key: "candle_style", usual: "", words: "ohlcbars>ohlc" }
+    Setting { path: "options.colorStrategy", key: "color_strategy", usual: "", words: "open-close>since_open|close-close>since_prior_close" }
+    Setting { path: "options.colors.up", key: "up_color", usual: "", words: "color" }
+    Setting { path: "options.colors.down", key: "down_color", usual: "", words: "color" }
+    Setting { path: "options.colors.flat", key: "", usual: "gray", words: "" }
+    Setting { path: "options.fields.open", key: "open_field", usual: "", words: "" }
+    Setting { path: "options.fields.high", key: "high_field", usual: "", words: "" }
+    Setting { path: "options.fields.low", key: "low_field", usual: "", words: "" }
+    Setting { path: "options.fields.close", key: "close_field", usual: "", words: "" }
+    Setting { path: "options.fields.volume", key: "volume_field", usual: "", words: "" }
+    Setting { path: "options.includeAllFields", key: "extra", usual: "", words: "true>include|false>ignore" }
+]
+
+priv const POINTS_SETTINGS: [Setting; 8] = [
+    Setting { path: "options.mapping", key: "mapping", usual: "", words: "" }
+    Setting { path: "options.dims.x", key: "x_field", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.show", key: "show", usual: "", words: "points+lines>both" }
+    Setting { path: "fieldConfig.defaults.custom.pointShape", key: "point_shape", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.pointStrokeWidth", key: "point_stroke", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.pointSize.fixed", key: "point_size", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.pointSize.min", key: "min_point_size", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.pointSize.max", key: "max_point_size", usual: "", words: "" }
+]
+
+priv const TREND_SETTINGS: [Setting; 1] = [
+    Setting { path: "options.xField", key: "x_field", usual: "", words: "" }
+]
+
+priv const LOGS_SETTINGS: [Setting; 17] = [
+    Setting { path: "options.showTime", key: "show_time", usual: "", words: "" }
+    Setting { path: "options.showLabels", key: "unique_labels", usual: "", words: "" }
+    Setting { path: "options.showCommonLabels", key: "", usual: "false", words: "" }
+    Setting { path: "options.wrapLogMessage", key: "wrap_lines", usual: "", words: "" }
+    Setting { path: "options.prettifyLogMessage", key: "prettify_json", usual: "", words: "" }
+    Setting { path: "options.enableLogDetails", key: "details", usual: "", words: "" }
+    Setting { path: "options.dedupStrategy", key: "deduplication", usual: "", words: "" }
+    Setting { path: "options.sortOrder", key: "order", usual: "", words: "Descending>newest|Ascending>oldest" }
+    Setting { path: "options.fontSize", key: "font_size", usual: "", words: "" }
+    Setting { path: "options.showControls", key: "show_controls", usual: "", words: "" }
+    Setting { path: "options.enableInfiniteScrolling", key: "", usual: "false", words: "" }
+    Setting { path: "options.syntaxHighlighting", key: "highlight", usual: "", words: "" }
+    Setting { path: "options.timestampResolution", key: "time_resolution", usual: "", words: "" }
+    Setting { path: "options.displayedFields", key: "displayed_fields", usual: "", words: "" }
+    Setting { path: "options.showLevel", key: "show_level", usual: "", words: "" }
+    Setting { path: "options.detailsMode", key: "", usual: "inline", words: "" }
+    Setting { path: "options.showLogContextToggle", key: "", usual: "false", words: "" }
+]
+
+priv const NEWS_SETTINGS: [Setting; 2] = [
+    Setting { path: "options.feedUrl", key: "feed_url", usual: "", words: "" }
+    Setting { path: "options.showImage", key: "show_image", usual: "", words: "" }
+]
+
+priv const ALERTS_SETTINGS: [Setting; 12] = [
+    Setting { path: "options.viewMode", key: "view", usual: "", words: "" }
+    Setting { path: "options.groupMode", key: "group_mode", usual: "", words: "" }
+    Setting { path: "options.groupBy", key: "group_by", usual: "", words: "" }
+    Setting { path: "options.maxItems", key: "max_items", usual: "", words: "" }
+    Setting { path: "options.sortOrder", key: "sort", usual: "", words: "1>alphabetical_asc|2>alphabetical_desc|3>importance|4>time_asc|5>time_desc" }
+    Setting { path: "options.dashboardAlerts", key: "this_dashboard", usual: "", words: "" }
+    Setting { path: "options.alertName", key: "filter_name", usual: "", words: "" }
+    Setting { path: "options.alertInstanceLabelFilter", key: "filter_labels", usual: "", words: "" }
+    Setting { path: "options.datasource", key: "", usual: "", words: "" }
+    Setting { path: "options.folder.title", key: "folder", usual: "", words: "" }
+    Setting { path: "options.showInactiveAlerts", key: "show_empty", usual: "", words: "" }
+    Setting { path: "options.showInstances", key: "", usual: "false", words: "" }
+]
+
+priv const DASHBOARDS_SETTINGS: [Setting; 11] = [
+    Setting { path: "options.showStarred", key: "show_starred", usual: "", words: "" }
+    Setting { path: "options.showRecentlyViewed", key: "show_recent", usual: "", words: "" }
+    Setting { path: "options.showSearch", key: "show_search", usual: "", words: "" }
+    Setting { path: "options.showHeadings", key: "show_headings", usual: "", words: "" }
+    Setting { path: "options.showFolderNames", key: "show_folders", usual: "", words: "" }
+    Setting { path: "options.maxItems", key: "max_items", usual: "", words: "" }
+    Setting { path: "options.query", key: "query", usual: "", words: "" }
+    Setting { path: "options.tags", key: "tags", usual: "", words: "" }
+    Setting { path: "options.folderUID", key: "folder", usual: "", words: "" }
+    Setting { path: "options.includeVars", key: "keep_variables", usual: "", words: "" }
+    Setting { path: "options.keepTime", key: "keep_time", usual: "", words: "" }
+]
+
+priv const ANNOTATIONS_SETTINGS: [Setting; 10] = [
+    Setting { path: "options.onlyFromThisDashboard", key: "filter", usual: "", words: "true>this_dashboard|false>all" }
+    Setting { path: "options.onlyInTimeRange", key: "time_range", usual: "", words: "true>dashboard|false>none" }
+    Setting { path: "options.tags", key: "tags", usual: "", words: "" }
+    Setting { path: "options.limit", key: "limit", usual: "", words: "" }
+    Setting { path: "options.showUser", key: "show_user", usual: "", words: "" }
+    Setting { path: "options.showTime", key: "show_time", usual: "", words: "" }
+    Setting { path: "options.showTags", key: "show_tags", usual: "", words: "" }
+    Setting { path: "options.navigateBefore", key: "before", usual: "", words: "" }
+    Setting { path: "options.navigateAfter", key: "after", usual: "", words: "" }
+    Setting { path: "options.navigateToPanel", key: "link_target", usual: "", words: "true>panel|false>dashboard" }
+]
+
+priv const TEXT_SETTINGS: [Setting; 5] = [
+    Setting { path: "options.mode", key: "mode", usual: "", words: "" }
+    Setting { path: "options.content", key: "content", usual: "", words: "" }
+    Setting { path: "options.code.language", key: "language", usual: "", words: "" }
+    Setting { path: "options.code.showLineNumbers", key: "show_line_numbers", usual: "", words: "" }
+    Setting { path: "options.code.showMiniMap", key: "", usual: "false", words: "" }
+]
+
+priv const TABLE_SETTINGS: [Setting; 39] = [
+    Setting { path: "options.showHeader", key: "show_header", usual: "", words: "" }
+    Setting { path: "options.cellHeight", key: "cell_height", usual: "", words: "sm>small|md>medium|lg>large" }
+    Setting { path: "options.frameIndex", key: "frame_index", usual: "", words: "" }
+    Setting { path: "options.enablePagination", key: "pagination", usual: "", words: "" }
+    Setting { path: "options.showRowNums", key: "show_row_numbers", usual: "", words: "" }
+    Setting { path: "options.frozenColumns.left", key: "frozen_columns", usual: "", words: "" }
+    Setting { path: "options.maxRowHeight", key: "max_row_height", usual: "", words: "" }
+    Setting { path: "options.disableKeyboardEvents", key: "", usual: "false", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.align", key: "align", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.width", key: "width", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.minWidth", key: "min_width", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.filterable", key: "filterable", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.hidden", key: "hidden", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.inspect", key: "inspect", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.wrapText", key: "wrap_text", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.wrapHeaderText", key: "wrap_header_text", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.footer.reducers", key: "footer", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.tooltip.field", key: "tooltip_field", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.tooltip.placement", key: "tooltip_placement", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.styleField", key: "style_field", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.type", key: "cell", usual: "", words: "color-text>color_text|color-background>color_background|data-links>data_links|json-view>json" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.mode", key: "background_mode", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.applyToRow", key: "apply_to_row", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.wrapText", key: "wrap_text", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.valueDisplayMode", key: "gauge_value", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.alt", key: "alt_text", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.title", key: "title_text", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.drawStyle", key: "draw_style", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.showPoints", key: "show_points", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.hideValue", key: "hide_value", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.spanNulls", key: "connect_nulls", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.gradientMode", key: "gradient_mode", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.lineInterpolation", key: "line_interpolation", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.fillOpacity", key: "fill_opacity", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.lineWidth", key: "line_width", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.pointSize", key: "point_size", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.barAlignment", key: "bar_alignment", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.cellOptions.lineStyle.fill", key: "line_style", usual: "", words: "" }
+    Setting { path: "fieldConfig.defaults.custom.displayMode", key: "cell", usual: "", words: "color-text>color_text|data-links>data_links|json-view>json|color-background>color_background/gradient|color-background-solid>color_background/basic|gradient-gauge>gauge/gradient|lcd-gauge>gauge/lcd|basic>gauge/basic" }
+]
+
+priv const NODES_SETTINGS: [Setting; 6] = [
+    Setting { path: "options.zoomMode", key: "", usual: "cooperative", words: "" }
+    Setting { path: "options.layoutAlgorithm", key: "layout", usual: "", words: "" }
+    Setting { path: "options.nodes.mainStatUnit", key: "main_unit", usual: "", words: "" }
+    Setting { path: "options.nodes.secondaryStatUnit", key: "secondary_unit", usual: "", words: "" }
+    Setting { path: "options.edges.mainStatUnit", key: "", usual: "", words: "" }
+    Setting { path: "options.edges.secondaryStatUnit", key: "", usual: "", words: "" }
+]
+
+priv const TRACES_SETTINGS: [Setting; 2] = [
+    Setting { path: "options.spanFilters.matchesOnly", key: "show_matches_only", usual: "", words: "" }
+    Setting { path: "options.spanFilters.criticalPathOnly", key: "critical_path", usual: "", words: "" }
+]
+
+priv const MAP_SETTINGS: [Setting; 19] = [
+    Setting { path: "options.view.id", key: "view", usual: "", words: "north-america>north_america|south-america>south_america|west-asia>west_asia|south-asia>south_asia|south-east-asia>south_east_asia|east-asia>east_asia" }
+    Setting { path: "options.view.lat", key: "latitude", usual: "", words: "" }
+    Setting { path: "options.view.lon", key: "longitude", usual: "", words: "" }
+    Setting { path: "options.view.zoom", key: "zoom", usual: "", words: "" }
+    Setting { path: "options.view.allLayers", key: "", usual: "true", words: "" }
+    Setting { path: "options.view.lastOnly", key: "", usual: "false", words: "" }
+    Setting { path: "options.view.layer", key: "fit_layer", usual: "", words: "" }
+    Setting { path: "options.view.padding", key: "padding", usual: "", words: "" }
+    Setting { path: "options.view.maxZoom", key: "", usual: "", words: "" }
+    Setting { path: "options.view.shared", key: "", usual: "false", words: "" }
+    Setting { path: "options.view.noRepeat", key: "no_repeat", usual: "", words: "" }
+    Setting { path: "options.controls.showZoom", key: "show_zoom", usual: "", words: "" }
+    Setting { path: "options.controls.mouseWheelZoom", key: "", usual: "true", words: "" }
+    Setting { path: "options.controls.showAttribution", key: "show_attribution", usual: "", words: "" }
+    Setting { path: "options.controls.showScale", key: "show_scale", usual: "", words: "" }
+    Setting { path: "options.controls.showMeasure", key: "", usual: "false", words: "" }
+    Setting { path: "options.controls.showDebug", key: "show_debug", usual: "", words: "" }
+    Setting { path: "options.basemap.type", key: "", usual: "default", words: "" }
+    Setting { path: "options.tooltip.mode", key: "tooltip", usual: "", words: "" }
+]
+
+priv const CANVAS_SETTINGS: [Setting; 7] = [
+    Setting { path: "options.inlineEditing", key: "", usual: "true", words: "" }
+    Setting { path: "options.showAdvancedTypes", key: "", usual: "true", words: "" }
+    Setting { path: "options.panZoom", key: "", usual: "false", words: "" }
+    Setting { path: "options.zoomToContent", key: "", usual: "false", words: "" }
+    Setting { path: "options.infinitePan", key: "", usual: "false", words: "" }
+    Setting { path: "options.tooltip.mode", key: "tooltip", usual: "", words: "none>disabled|single>enabled" }
+    Setting { path: "options.tooltip.disableForOneClick", key: "disable_one_click_tooltip", usual: "", words: "" }
+]
+
+priv const ROOT_BOX_SETTINGS: [Setting; 8] = [
+    Setting { path: "background.color", key: "background", usual: "", words: "paint" }
+    Setting { path: "background.image", key: "background_image", usual: "", words: "dim" }
+    Setting { path: "background.size", key: "image_size", usual: "", words: "" }
+    Setting { path: "border.color", key: "border_color", usual: "", words: "paint" }
+    Setting { path: "border.width", key: "border_width", usual: "", words: "" }
+    Setting { path: "border.radius", key: "border_radius", usual: "", words: "" }
+    Setting { path: "name", key: "", usual: "Element 1", words: "" }
+    Setting { path: "type", key: "", usual: "frame", words: "" }
+]
+
+priv const LAYER_SETTINGS: [Setting; 40] = [
+    Setting { path: "type", key: "type", usual: "", words: "dayNight>night_day" }
+    Setting { path: "name", key: "name", usual: "", words: "" }
+    Setting { path: "location.mode", key: "location", usual: "", words: "" }
+    Setting { path: "location.latitude", key: "latitude_field", usual: "", words: "" }
+    Setting { path: "location.longitude", key: "longitude_field", usual: "", words: "" }
+    Setting { path: "location.geohash", key: "geohash_field", usual: "", words: "" }
+    Setting { path: "location.lookup", key: "lookup_field", usual: "", words: "" }
+    Setting { path: "location.gazetteer", key: "gazetteer", usual: "", words: "public/gazetteer/countries.json>countries|public/gazetteer/usa-states.json>us_states|public/gazetteer/airports.geojson>airports" }
+    Setting { path: "tooltip", key: "show_tooltip", usual: "", words: "" }
+    Setting { path: "opacity", key: "opacity", usual: "", words: "" }
+    Setting { path: "config.showLegend", key: "show_legend", usual: "", words: "" }
+    Setting { path: "config.style.size", key: "size", usual: "", words: "dim" }
+    Setting { path: "config.style.color", key: "color", usual: "", words: "paint" }
+    Setting { path: "config.style.opacity", key: "opacity", usual: "", words: "" }
+    Setting { path: "config.style.symbol", key: "symbol", usual: "", words: "dim" }
+    Setting { path: "config.style.symbolAlign.horizontal", key: "symbol_align_x", usual: "", words: "" }
+    Setting { path: "config.style.symbolAlign.vertical", key: "symbol_align_y", usual: "", words: "" }
+    Setting { path: "config.style.rotation", key: "rotation", usual: "", words: "dim" }
+    Setting { path: "config.style.text", key: "label", usual: "", words: "dim" }
+    Setting { path: "config.style.textConfig.fontSize", key: "", usual: "12", words: "" }
+    Setting { path: "config.style.textConfig.offsetX", key: "", usual: "0", words: "" }
+    Setting { path: "config.style.textConfig.offsetY", key: "", usual: "0", words: "" }
+    Setting { path: "config.style.textConfig.textAlign", key: "", usual: "center", words: "" }
+    Setting { path: "config.style.textConfig.textBaseline", key: "", usual: "middle", words: "" }
+    Setting { path: "config.weight", key: "weight", usual: "", words: "dim" }
+    Setting { path: "config.radius", key: "radius", usual: "", words: "" }
+    Setting { path: "config.blur", key: "blur", usual: "", words: "" }
+    Setting { path: "config.arrow", key: "arrow", usual: "", words: "0>none|1>forward|-1>reverse|2>both" }
+    Setting { path: "config.show", key: "show", usual: "", words: "" }
+    Setting { path: "config.sun", key: "show_sun", usual: "", words: "" }
+    Setting { path: "config.nightColor", key: "color", usual: "", words: "paint" }
+    Setting { path: "config.src", key: "image_field", usual: "", words: "" }
+    Setting { path: "config.crop", key: "crop", usual: "", words: "" }
+    Setting { path: "config.border", key: "border", usual: "", words: "" }
+    Setting { path: "config.color", key: "border_color", usual: "", words: "paint" }
+    Setting { path: "config.shadow", key: "shadow", usual: "", words: "" }
+    Setting { path: "config.kind", key: "kind", usual: "", words: "" }
+    Setting { path: "config.edgeStyle.size", key: "edge_size", usual: "", words: "fixed" }
+    Setting { path: "config.edgeStyle.color", key: "edge_color", usual: "", words: "fixed" }
+    Setting { path: "config.edgeStyle.opacity", key: "edge_opacity", usual: "", words: "" }
+]
+
+priv const ELEMENT_SETTINGS: [Setting; 33] = [
+    Setting { path: "type", key: "type", usual: "", words: "metric-value>metric_value|windTurbine>wind_turbine|droneTop>drone_top|droneFront>drone_front|droneSide>drone_side" }
+    Setting { path: "name", key: "name", usual: "", words: "" }
+    Setting { path: "config.text", key: "text", usual: "", words: "dim" }
+    Setting { path: "config.color", key: "text_color", usual: "", words: "paint" }
+    Setting { path: "config.size", key: "text_size", usual: "", words: "" }
+    Setting { path: "config.align", key: "align", usual: "", words: "" }
+    Setting { path: "config.valign", key: "valign", usual: "", words: "" }
+    Setting { path: "config.path", key: "icon", usual: "", words: "dim" }
+    Setting { path: "config.fill", key: "fill", usual: "", words: "paint" }
+    Setting { path: "config.type", key: "server_type", usual: "", words: "Single>single|Stack>stack|Database>database|Terminal>terminal" }
+    Setting { path: "config.statusColor", key: "status_color", usual: "", words: "paint" }
+    Setting { path: "config.bulbColor", key: "bulb_color", usual: "", words: "paint" }
+    Setting { path: "config.blinkRate", key: "blink_rate", usual: "", words: "dim" }
+    Setting { path: "config.rpm", key: "rpm", usual: "", words: "dim" }
+    Setting { path: "config.yawAngle", key: "angle", usual: "", words: "dim" }
+    Setting { path: "config.rollAngle", key: "angle", usual: "", words: "dim" }
+    Setting { path: "config.pitchAngle", key: "angle", usual: "", words: "dim" }
+    Setting { path: "config.style.variant", key: "variant", usual: "", words: "" }
+    Setting { path: "background.color", key: "background", usual: "", words: "paint" }
+    Setting { path: "background.image", key: "background_image", usual: "", words: "dim" }
+    Setting { path: "background.size", key: "image_size", usual: "", words: "" }
+    Setting { path: "border.color", key: "border_color", usual: "", words: "paint" }
+    Setting { path: "border.width", key: "border_width", usual: "", words: "" }
+    Setting { path: "border.radius", key: "radius", usual: "", words: "" }
+    Setting { path: "constraint.horizontal", key: "horizontal", usual: "", words: "leftright>left_right" }
+    Setting { path: "constraint.vertical", key: "vertical", usual: "", words: "topbottom>top_bottom" }
+    Setting { path: "placement.left", key: "left", usual: "", words: "" }
+    Setting { path: "placement.top", key: "top", usual: "", words: "" }
+    Setting { path: "placement.right", key: "right", usual: "", words: "" }
+    Setting { path: "placement.bottom", key: "bottom", usual: "", words: "" }
+    Setting { path: "placement.width", key: "width", usual: "", words: "" }
+    Setting { path: "placement.height", key: "height", usual: "", words: "" }
+    Setting { path: "placement.rotation", key: "rotation", usual: "", words: "" }
+]
+
+priv const WIRE_SETTINGS: [Setting; 12] = [
+    Setting { path: "targetName", key: "to", usual: "", words: "" }
+    Setting { path: "source.x", key: "from_x", usual: "", words: "" }
+    Setting { path: "source.y", key: "from_y", usual: "", words: "" }
+    Setting { path: "target.x", key: "to_x", usual: "", words: "" }
+    Setting { path: "target.y", key: "to_y", usual: "", words: "" }
+    Setting { path: "color", key: "color", usual: "", words: "paint" }
+    Setting { path: "size", key: "size", usual: "", words: "dim" }
+    Setting { path: "lineStyle.style", key: "style", usual: "", words: "" }
+    Setting { path: "lineStyle.animate", key: "", usual: "false", words: "" }
+    Setting { path: "direction", key: "direction", usual: "", words: "dim" }
+    Setting { path: "radius", key: "radius", usual: "", words: "" }
+    Setting { path: "path", key: "", usual: "straight", words: "" }
+]

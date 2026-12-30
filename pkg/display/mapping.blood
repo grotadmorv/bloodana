@@ -82,7 +82,7 @@ priv fn plain_text(cell: frame.Cell) -> str {
         .Number { value } => show_number(value, .None)
         .Text { value } => value.clone()
         .Truth { value } => if value { "true" } else { "false" }
-        .Time { ms } => show_instant(ms.to_f64())
+        .Time { ms } => show_moment(ms.to_f64(), .Iso, false, Clock.utc())
         .Sparkline { value, .. } => plain_text(frame.Cell.of(value))
         .Nested { .. } => ""
     }

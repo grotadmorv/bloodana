@@ -1,0 +1,193 @@
+namespace grafana
+
+priv const AUTOMATIC: str = "$$__auto"
+priv const MOST_VARIABLES: u64 = 100
+priv const MOST_CHOSEN: u64 = 1_000
+priv const VARIABLE_KINDS: [(str, dashboard.VariableKind); 8] = [
+    ("query", .Query), ("custom", .Custom), ("textbox", .TextBox), ("constant", .Constant), ("datasource", .Datasource)
+    ("interval", .Interval), ("adhoc", .AdHoc), ("switch", .Switch)
+]
+
+priv fn read_variables(mut draft: Draft, root: Node) -> Vec<dashboard.Variable> {
+    let templating = draft.at(root, "templating")
+    draft.ignore(draft.at(templating, "enable"))
+    let list = draft.items(templating, "list", MOST_VARIABLES)
+    for item in list {
+        if draft.text(item, "type") == "datasource" {
+            draft.plugins.insert(draft.text(item, "name"), draft.text(item, "query"))
+        }
+    }
+    let all: Vec<dashboard.Variable> = []
+    for item in list {
+        let name = draft.text(item, "name")
+        if !is_variable_name(name) || all.any({ known => known.name == name }) {
+            draft.note(item, "a variable needs its own name of letters, digits and _, ${quoted(name)} is left out")
+            draft.ignore(item)
+            continue
+        }
+        if read_variable(mut draft, item, name) is .Some(found) { all.push(untangled(mut draft, found, all)) }
+    }
+    all
+}
+
+priv fn read_variable(mut draft: Draft, item: Node, name: str) -> Option<dashboard.Variable> {
+    let written = draft.text(item, "type")
+    let .Some(kind) = variable_kind(written) else {
+        draft.note(item, "the variable $name has the type ${quoted(written)}, which does not exist here")
+        draft.ignore(item)
+        return .None
+    }
+    draft.ignore_all(item, [
+        "refresh", "definition", "error", "tagsQuery", "tagValuesQuery", "useTags", "allFormat", "multiFormat", "index"
+        "queryValue", "refresh_on_load", "id", "valuelabels", "state", "$$$$hashKey"
+    ])
+    draft.expect(item, "regexApplyTo", "value")
+    draft.expect(item, "allowCustomValue", "true")
+    let origin = read_origin(mut draft, draft.at(item, "datasource"), Origin { uid: "", plugin: "" })
+    let current = read_current(mut draft, item)
+    if kind == .Datasource && !current.is_empty() && current != ["default"] {
+        draft.note_as("variable $name", "the chosen source ${quoted(current[0])} is not known here, choose one again")
+        current = []
+    }
+    if kind == .Interval && current.any({ value => value.starts_with(AUTOMATIC) }) { current = ["auto"] }
+    if kind == .AdHoc { current = read_filters(mut draft, item) }
+    let text = variable_text(mut draft, item, kind)
+    draft.ignore_all(item, ["options", "auto", "auto_count", "auto_min"])
+    .Some(dashboard.Variable {
+        name: name.clone()
+        label: draft.text(item, "label")
+        kind
+        source_uid: if kind == .Query || kind == .AdHoc { origin.uid.clone() } else { "" }
+        text
+        pattern: draft.text(item, "regex")
+        sort: read_sort(mut draft, item)
+        multi: draft.flag(item, "multi")
+        includes_all: draft.flag(item, "includeAll")
+        all_value: draft.text(item, "allValue")
+        current
+        hide: read_hide(mut draft, item)
+    })
+}
+
+priv fn is_variable_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || name.starts_with("__") || std.text.is_ascii_digit(name.byte(0)) { return false }
+    for byte in std.bytes.of_str(name) { if !std.text.is_ascii_alnum(byte) && byte != 95 { return false } }
+    true
+}
+
+priv fn untangled(mut draft: Draft, found: dashboard.Variable, others: [dashboard.Variable]) -> dashboard.Variable {
+    let all = others.to_vec()
+    all.push(found.clone())
+    let _ = dashboard.in_dependency_order(all) catch {
+        dashboard.Invalid { reason } => {
+            draft.note_as("variable ${found.name}", "$reason, its query is left out")
+            return dashboard.Variable { source_uid: "", text: "", pattern: "", ..found.clone() }
+        }
+    }
+    found.clone()
+}
+
+priv fn variable_kind(name: str) -> Option<dashboard.VariableKind> {
+    for known in VARIABLE_KINDS { if known.0 == name { return .Some(known.1) } }
+    .None
+}
+
+priv fn read_current(mut draft: Draft, item: Node) -> Vec<str> {
+    let current = draft.at(item, "current")
+    draft.ignore_all(current, ["selected", "text", "tags", "isNone"])
+    let value = draft.at(current, "value")
+    let values: Vec<str> = if draft.tree.value(value) is .List { .. } {
+        [draft.scalar(one) for one in draft.items_of(value, MOST_CHOSEN)]
+    } else {
+        [draft.scalar(value)]
+    }
+    [one.clone() for one in values if !one.is_empty()]
+}
+
+priv fn variable_text(mut draft: Draft, item: Node, kind: dashboard.VariableKind) -> str {
+    let query = draft.at(item, "query")
+    match kind {
+        .Query => read_lookup(mut draft, query)
+        .Datasource => {
+            let plugin = draft.scalar(query)
+            let .Some(known) = kind_of(plugin) else {
+                draft.note(query, "the data source type ${quoted(plugin)} does not exist here")
+                return plugin
+            }
+            known.name()
+        }
+        .Interval => {
+            let steps = draft.scalar(query)
+            let count = draft.whole(item, "auto_count", 1, 100_000) ?? 30
+            let least = draft.text(item, "auto_min")
+            if draft.flag(item, "auto") { "auto $count ${if least.is_empty() { "10s" } else { least }},$steps" } else { steps }
+        }
+        .Custom => {
+            draft.expect(item, "valuesFormat", "csv")
+            let text = draft.scalar(query)
+            if text.is_empty() { option_values(mut draft, item) } else { text }
+        }
+        .Switch => option_values(mut draft, item)
+        .TextBox | .Constant | .AdHoc => draft.scalar(query)
+    }
+}
+
+priv fn read_lookup(mut draft: Draft, query: Node) -> str {
+    if !draft.is_object(query) { return draft.scalar(query) }
+    draft.ignore_all(query, ["refId", "qryType"])
+    if draft.has(query, "query") { return draft.text(query, "query") }
+    let label = draft.text(query, "label")
+    if label.is_empty() {
+        draft.note(query, "this query is not understood: ${quoted(draft.tree.write(query))}")
+        draft.ignore(query)
+        return ""
+    }
+    let stream = draft.text(query, "stream")
+    draft.ignore(draft.at(query, "type"))
+    if stream.is_empty() { "label_values($label)" } else { "label_values($stream, $label)" }
+}
+
+priv fn option_values(mut draft: Draft, item: Node) -> str {
+    let values: Vec<str> = []
+    for option in draft.items(item, "options", MOST_CHOSEN) {
+        let value = draft.text(option, "value")
+        if value != dashboard.ALL { values.push(value) }
+    }
+    std.text.join(values, ",")
+}
+
+priv fn read_filters(mut draft: Draft, item: Node) -> Vec<str> {
+    let filters: Vec<str> = []
+    for filter in draft.items(item, "filters", 100) {
+        draft.ignore(draft.at(filter, "condition"))
+        let label = draft.text(filter, "key")
+        let operator = draft.text(filter, "operator")
+        let written = dashboard.LabelFilter { label, operator, value: draft.text(filter, "value") }.address_value()
+        if dashboard.LabelFilter.parse(written).is_some() {
+            filters.push(written)
+        } else {
+            draft.note(filter, "the filter ${quoted(written)} cannot be used here, it is left out")
+        }
+    }
+    filters
+}
+
+priv fn read_sort(mut draft: Draft, item: Node) -> dashboard.Sort {
+    let found = draft.whole(item, "sort", 0, 8) ?? 0
+    if found > 4 { draft.note(draft.at(item, "sort"), "this order is replaced by the closest one") }
+    match found {
+        1 | 5 | 7 => .Ascending
+        2 | 6 | 8 => .Descending
+        3 => .NumberAscending
+        4 => .NumberDescending
+        _ => .Unsorted
+    }
+}
+
+priv fn read_hide(mut draft: Draft, item: Node) -> dashboard.Hide {
+    match draft.text(item, "hide") {
+        "1" | "hideLabel" => .Label
+        "2" | "hideVariable" | "true" => .Everything
+        _ => .Nothing
+    }
+}

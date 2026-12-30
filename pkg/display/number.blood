@@ -1,0 +1,82 @@
+namespace display
+
+pub fn show_number(value: f64, decimals: Option<u8>) -> str {
+    let places = std.num.min(decimals ?? natural_decimals(value), 15)
+    let text = ""
+    std.text.push_f64(mut text, value, places)
+    if decimals.is_some() || !text.contains(".") { return positive_zero(text) }
+    positive_zero(trim_zeros(text))
+}
+
+priv fn trim_zeros(text: str) -> str {
+    let end = text.len()
+    while end > 1 && text.byte(end - 1) == 48 { end -= 1 }
+    if text.byte(end - 1) == 46 { end -= 1 }
+    text[0..end].clone()
+}
+
+priv fn positive_zero(text: str) -> str {
+    if !text.starts_with("-") { return text.clone() }
+    for at in 1..text.len() {
+        if text.byte(at) != 48 && text.byte(at) != 46 { return text.clone() }
+    }
+    text[1..text.len()].clone()
+}
+
+priv fn natural_decimals(value: f64) -> u8 {
+    let size = std.f64.abs(value)
+    if size == 0.0 || size >= 100.0 { return if size > 0.0 && size < 1000.0 { 1 } else { 0 } }
+    if size >= 1.0 { return 2 }
+    if size >= 0.1 { return 3 }
+    if size >= 0.001 { 5 } else { 9 }
+}
+
+priv fn exact_decimals(value: f64) -> u8 {
+    let text = "$value"
+    if text.contains("e") || text.ends_with(".0") { return 0 }
+    let point = text.find(".") ?? text.len()
+    if point == text.len() { 0 } else { std.num.min(text.len() - point - 1, 15).to_u8() }
+}
+
+priv fn group_digits(text: str) -> str {
+    let sign: u64 = if text.starts_with("-") { 1 } else { 0 }
+    let point = text.find(".") ?? text.len()
+    let out = text[0..sign].clone()
+    for at in sign..point {
+        if at > sign && (point - at) % 3 == 0 { out.push(",") }
+        out.push(text[at..at + 1])
+    }
+    out.push(text[point..text.len()])
+    out
+}
+
+priv fn show_scientific(value: f64, decimals: Option<u8>) -> str {
+    if value == 0.0 { return "${show_number(0.0, decimals)}e+0" }
+    let scaled = value
+    let power: i64 = 0
+    while std.f64.abs(scaled) >= 10.0 {
+        scaled = scaled / 10.0
+        power += 1
+    }
+    while std.f64.abs(scaled) < 1.0 {
+        scaled = scaled * 10.0
+        power -= 1
+    }
+    let places = decimals ?? std.num.min(exact_decimals(scaled), 6)
+    let text = show_number(scaled, .Some(places))
+    let digits = if decimals.is_none() && text.contains(".") { trim_zeros(text) } else { text }
+    if power < 0 { "${digits}e$power" } else { "${digits}e+$power" }
+}
+
+priv fn show_hex(value: f64, prefix: str) -> str {
+    if std.f64.abs(value) > 9_000_000_000_000_000.0 { return show_number(value, .Some(0)) }
+    let rest = std.f64.abs(value).to_u64()
+    let digits = "0123456789ABCDEF"
+    let out = ""
+    while rest > 0 || out.is_empty() {
+        let at = rest % 16
+        out = "${digits[at..at + 1]}$out"
+        rest = rest / 16
+    }
+    if value <= -1.0 { "-$prefix$out" } else { "$prefix$out" }
+}

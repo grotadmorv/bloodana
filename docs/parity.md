@@ -32,4 +32,4 @@ What Bloodana covers, checked against the Grafana documentation. A line is marke
 | Other contact points, images in notifications, YAML provisioning | Not started |
 | Users, roles, teams, service accounts, folder and dashboard permissions, public links | Engine, one organization |
 | Custom roles, LDAP, OAuth | Not started |
-| Grafana dashboard import | Not started |
+| Grafana dashboard import and export, each unsupported setting named in a notice | Engine; the V2 resource model is refused |

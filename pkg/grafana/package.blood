@@ -1,0 +1,16 @@
+Package {
+    name: "grafana"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "chart" }
+        Dep { name: "dashboard" }
+        Dep { name: "display" }
+        Dep { name: "expression" }
+        Dep { name: "frame" }
+        Dep { name: "pattern" }
+        Dep { name: "source" }
+        Dep { name: "transform" }
+        Dep { name: "window" }
+    ]
+}

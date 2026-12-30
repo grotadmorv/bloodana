@@ -1,0 +1,71 @@
+namespace grafana
+
+priv const PARTS: [str; 4] = ["x", "y", "size", "color"]
+
+priv fn read_points(mut draft: Draft, item: Node, mut panel: dashboard.Panel) {
+    let options = draft.at(item, "options")
+    let frame_at = draft.reach(options, "dims.frame")
+    if draft.whole(draft.at(options, "dims"), "frame", 0, 1_000) is .Some(at) {
+        if ref_at(panel, at.to_u64()) is .Some(name) { panel.options.insert("frame", name) } else { draft.note(frame_at, "there is no query at this place") }
+    }
+    let series: Vec<str> = []
+    for one in draft.items(options, "series", 100) {
+        let names = [read_field_name(mut draft, draft.at(one, part)) for part in PARTS]
+        let source = read_frame(mut draft, draft.reach(one, "frame.matcher"), panel)
+        draft.ignore_all(one, ["name", "pointColor"])
+        if names.any({ name => name.contains(":") || name.contains(",") }) {
+            draft.note(one, "a field name with a comma or a colon cannot be chosen in a series")
+            continue
+        }
+        if source.is_empty() || names[0].is_empty() || names[1].is_empty() {
+            for i in 0..PARTS.len() { if !names[i].is_empty() { panel.options.insert("${PARTS[i]}_field", names[i].clone()) } }
+            continue
+        }
+        series.push("$source:${std.text.join(names, ":")}")
+    }
+    if !series.is_empty() { panel.options.insert("series", std.text.join(series, ",")) }
+}
+
+priv fn ref_at(panel: dashboard.Panel, at: u64) -> Option<str> {
+    if at < panel.queries.len() { .Some(panel.queries[at].ref_id.clone()) } else { .None }
+}
+
+priv fn read_field_name(mut draft: Draft, node: Node) -> str {
+    let matcher = draft.at(node, "matcher")
+    if !draft.is_object(matcher) { return draft.text(node, "field") }
+    let id = draft.text(matcher, "id")
+    if id == "byName" { return draft.text(matcher, "options") }
+    draft.note(matcher, "a field is chosen by its name here, not with ${quoted(id)}")
+    draft.ignore(matcher)
+    ""
+}
+
+priv fn read_frame(mut draft: Draft, matcher: Node, panel: dashboard.Panel) -> str {
+    if !draft.is_object(matcher) { return ref_at(panel, 0) ?? "" }
+    if draft.text(matcher, "id") == "byFrameRefID" { return draft.text(matcher, "options") }
+    let at = draft.whole(matcher, "options", 0, 1_000) ?? 0
+    ref_at(panel, at.to_u64()) ?? ""
+}
+
+priv fn write_points(mut sheet: Sheet, panel: dashboard.Panel) {
+    let all: Vec<str> = []
+    let series = panel.option("series", "")
+    for part in series.split(",") {
+        let names = part.trim().split(":")
+        if names.len() < 3 { continue }
+        let fields = [(PARTS[i - 1].clone(), names[i].clone()) for i in 1..std.num.min(names.len(), 5) if !names[i].is_empty()]
+        all.push(written_points(names[0], fields))
+    }
+    if series.trim().is_empty() {
+        let fields = [(part.clone(), panel.option("${part}_field", "")) for part in PARTS if !panel.option("${part}_field", "").is_empty()]
+        if !fields.is_empty() { all.push(written_points("", fields)) }
+    }
+    if !all.is_empty() { sheet.put("options.series", listed(all)) }
+}
+
+priv fn written_points(source: str, fields: [(str, str)]) -> str {
+    let sheet = Sheet.new()
+    if !source.is_empty() { sheet.put("frame.matcher", named([("id", "\"byFrameRefID\""), ("options", std.json.encode(source))])) }
+    for field in fields { sheet.put("${field.0}.matcher", named([("id", "\"byName\""), ("options", std.json.encode(field.1))])) }
+    sheet.close()
+}

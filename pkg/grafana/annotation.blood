@@ -1,0 +1,50 @@
+namespace grafana
+
+priv const MOST_ANNOTATIONS: u64 = 100
+
+priv fn read_annotations(mut draft: Draft, root: Node) -> Vec<dashboard.AnnotationQuery> {
+    let block = draft.at(root, "annotations")
+    draft.ignore(draft.at(block, "enable"))
+    let all: Vec<dashboard.AnnotationQuery> = []
+    for item in draft.items(block, "list", MOST_ANNOTATIONS) {
+        if draft.flag(item, "builtIn") {
+            draft.ignore(item)
+            continue
+        }
+        all.push(read_annotation(mut draft, item, all.len()))
+    }
+    all
+}
+
+priv fn read_annotation(mut draft: Draft, item: Node, place: u64) -> dashboard.AnnotationQuery {
+    let origin = read_origin(mut draft, draft.at(item, "datasource"), Origin { uid: "", plugin: "" })
+    let target = draft.at(item, "target")
+    let name = draft.text(item, "name")
+    draft.ignore_all(item, ["$$$$hashKey", "iconSize", "showIn", "showLine", "lineColor", "tagsField", "textField", "type"])
+    let query = source.Query.new(ref_id_for(mut draft, target, place), origin.uid, "")
+    let nested = draft.text(target, "expr")
+    let direct = draft.text(item, "expr")
+    query.text = if direct.is_empty() { nested } else { direct }
+    if query.text.is_empty() { query.text = draft.text(item, "query") }
+    for pair in ANNOTATION_TEXTS { keep_option(mut query, pair.1, draft.text(item, pair.0)) }
+    if draft.flag(item, "useValueForTime") { query.options.insert("value_is_time", "true") }
+    let tags = draft.texts(target, "tags", 100)
+    for tag in draft.texts(item, "tags", 100) { if !tags.contains(tag) { tags.push(tag.clone()) } }
+    if query.text.is_empty() {
+        query.source_uid = OWN_SOURCE
+        keep_option(mut query, "tags", std.text.join(tags, ","))
+        if draft.flag(target, "matchAny") { query.options.insert("match_any", "true") }
+        keep_option(mut query, "limit", draft.text(target, "limit"))
+    }
+    draft.ignore_all(target, ["type", "limit", "matchAny", "refId", "datasource"])
+    dashboard.AnnotationQuery {
+        name
+        enabled: draft.flag_or(item, "enable", true)
+        color: read_color(mut draft, draft.at(item, "iconColor")) ?? .Blue
+        query
+    }
+}
+
+priv const ANNOTATION_TEXTS: [(str, str); 5] = [
+    ("step", "step"), ("titleFormat", "title"), ("textFormat", "text"), ("tagKeys", "tag_labels"), ("limit", "limit")
+]

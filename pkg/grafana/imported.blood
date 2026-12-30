@@ -1,0 +1,40 @@
+namespace grafana
+
+@derive(Eq, Show)
+pub struct Invalid { pub reason: str }
+
+@derive(Eq, Show)
+pub struct Notice {
+    pub panel: str
+    pub setting: str
+    pub reason: str
+}
+
+pub fn Notice.text(notice: Notice) -> str {
+    let place = if notice.panel.is_empty() { "Dashboard" } else { notice.panel.clone() }
+    if notice.setting.is_empty() { "$place: ${notice.reason}" } else { "$place, ${notice.setting}: ${notice.reason}" }
+}
+
+@derive(Eq, Show)
+pub struct SourceNeed {
+    pub uid: str
+    pub label: str
+    pub plugin: str
+    pub kind: Option<source.Kind>
+}
+
+@derive(Eq, Show)
+pub struct ConstantNeed {
+    pub name: str
+    pub label: str
+    pub value: str
+}
+
+@derive(Eq, Show)
+pub struct Imported {
+    pub dashboard: dashboard.Dashboard
+    pub library_panels: Vec<dashboard.Panel>
+    pub sources: Vec<SourceNeed>
+    pub constants: Vec<ConstantNeed>
+    pub notices: Vec<Notice>
+}

@@ -1,0 +1,265 @@
+namespace grafana
+
+test "the modern model is read without a notice" {
+    let found = imported_from(MODERN)?
+    same(std.text.join([notice.text() for notice in found.notices], "\n"), "")
+    let board = found.dashboard
+    same("${board.uid} ${board.title} ${board.from} ${board.to} ${board.refresh_ms} ${board.tags.len()}", "shop Shop now-3h now 30000 2")
+    assert board.links[0].tags == ["shop"] && board.links[0].keeps_time && board.links[0].keeps_variables
+    same(found.constants[0].name, "VAR_ZONE")
+    same(std.text.join([need.uid.clone() for need in found.sources], " "), "$${DS_METRICS} logs test")
+    assert found.sources[0].kind == .Some(.Prometheus) && found.sources[1].kind == .Some(.Loki)
+}
+
+test "every kind of variable is read" {
+    let variables = imported_from(MODERN)?.dashboard.variables
+    same(std.text.join([variable.text.clone() for variable in variables], ";"), "label_values(up, app);small,large;abc;$${VAR_ZONE};loki;auto 20 5s,1m,5m,1h;;on,off")
+    let app = variables[0]
+    assert app.multi && app.includes_all && app.current == [dashboard.ALL] && app.sort == .Ascending && app.all_value == ".*"
+    assert variables[1].hide == .Label && variables[3].hide == .Everything
+    same(variables[6].current[0], "job|=|api")
+    same(variables[7].current[0], "off")
+}
+
+test "annotations keep their source and their tags" {
+    let annotations = imported_from(MODERN)?.dashboard.annotations
+    same(annotations.len(), 2)
+    assert annotations[0].query.text.starts_with("changes") && annotations[0].enabled && annotations[0].color == .Orange
+    same(pairs_of(annotations[0].query.options, ["step", "title", "tag_labels"]), "60s Deploy app")
+    assert annotations[1].query.source_uid == OWN_SOURCE && !annotations[1].enabled
+    same(pairs_of(annotations[1].query.options, ["tags", "match_any", "limit"]), "note true 50")
+}
+
+test "queries and expressions are read" {
+    let queries = imported_from(MODERN)?.dashboard.panels[0].queries
+    same(queries[0].legend, "{{app}}")
+    same(pairs_of(queries[0].options, ["min_step"]), "1m")
+    assert queries[1].instant && queries[1].hidden && queries[1].format == .Table
+    assert queries[2].operation == .Some(.Math { formula: "$$A * 2" })
+    assert queries[3].operation == .Some(.Reduce { input: "A", reducer: .Mean, mode: .DropNonNumeric })
+    assert queries[4].operation == .Some(.Resample { input: "A", step_ms: 60_000, down: .Max, up: .Backfill })
+    assert queries[5].operation == .Some(.Threshold { input: "D", condition: .Above { limit: 5.0 } })
+}
+
+test "the field settings and the options of a graph are read" {
+    let panel = imported_from(MODERN)?.dashboard.panels[0]
+    let style = panel.style
+    assert style.unit == "reqps" && style.decimals == .Some(1) && style.low == .Some(0.0) && style.high == .Some(100.0) && style.no_value == "none"
+    assert style.thresholds.mode == .Percentage && style.thresholds.steps[0].color == .Red
+    same(style.mappings.len(), 5)
+    same(
+        pairs_of(panel.options, ["draw", "interpolation", "line_width", "fill", "gradient", "points", "point_size", "connect_nulls", "disconnect"])
+        "lines step_after 2 25 opacity never 7 always never"
+    )
+    same(
+        pairs_of(panel.options, ["line_style", "dash", "stacking", "stack_group", "axis", "axis_label", "soft_max", "scale", "log_base"])
+        "dash 10,5 normal A left rate 50 log 2"
+    )
+    same(
+        pairs_of(panel.options, ["hide_in", "thresholds", "bar_align", "legend", "legend_place", "legend_values", "tooltip", "tooltip_sort"])
+        "legend area_lines before table right mean,max all descending"
+    )
+    same(pairs_of(panel.options, ["color_scheme", "display_name", "link.1.title", "max_points", "min_interval"]), "palette Orders Trace 300 15s")
+    assert panel.repeat == .Some(dashboard.Repeat { variable: "app", direction: .Horizontal, most_per_row: 3 })
+    assert panel.time_from == "1h" && panel.time_shift == "1d" && panel.links[0].new_tab
+}
+
+test "overrides become named settings" {
+    let rules = imported_from(MODERN)?.dashboard.panels[0].overrides
+    assert rules[0].when == .Named { name: "errors" } && rules[1].when == .Like { pattern: "^lat.*" }
+    assert rules[2].when == .OfKind { kind: .Number } && rules[3].when == .FromQuery { ref_id: "B" }
+    same(
+        pairs_of(rules[0].settings, ["unit", "color", "line_width", "line_style", "dash", "axis", "threshold_steps", "threshold_mode", "hide_in"])
+        "percent red 4 dash 2,2 right blue,5:red absolute tooltip,viz"
+    )
+    same(pairs_of(rules[0].settings, ["link.1.url", "link.1.new_tab"]), "/go true")
+    let style = dashboard.restyled(display.Style.plain(), rules[0].settings)
+    assert style.mappings == [display.Mapping { when: .Value { text: "7" }, text: .Some("Seven"), color: .Some(.Green) }]
+}
+
+test "the settings of a table and of its cells are read" {
+    let panel = imported_from(MODERN)?.dashboard.panels[2]
+    same(
+        pairs_of(panel.options, ["cell", "gauge_mode", "gauge_value", "align", "inspect", "cell_height", "footer", "pagination", "sort_by"])
+        "gauge lcd text center true medium sum true -b"
+    )
+    same(pairs_of(panel.overrides[0].settings, ["cell", "background_mode", "apply_to_row", "width"]), "color_background basic true 120")
+    assert panel.queries[0].instant
+}
+
+test "a library panel is found in the file" {
+    let found = imported_from(MODERN)?
+    let panel = found.dashboard.panels[1]
+    assert panel.library_uid == "lib-load" && panel.style.unit == "percent" && panel.queries[0].text == "load"
+    same(pairs_of(panel.options, ["graph", "calculation", "show"]), "none mean calculate")
+    assert found.library_panels.len() == 1 && found.library_panels[0].library_uid == "lib-load"
+}
+
+test "the panels of a closed row follow it and push the others down" {
+    let panels = imported_from(MODERN)?.dashboard.panels
+    same(std.text.join(["${panel.id}:${panel.place.y}" for panel in panels], " "), "1:0 2:0 3:0 10:8 11:9 12:9 20:15 21:16")
+    assert panels[3].collapsed && !panels[6].collapsed
+    same(pairs_of(panels[7].options, ["order", "show_time", "wrap_lines", "deduplication"]), "oldest true true numbers")
+    same(pairs_of(panels[5].queries[0].options, ["scenario", "series"]), "random_walk 2")
+}
+
+test "transformations are read" {
+    let transforms = imported_from(MODERN)?.dashboard.panels[0].transforms
+    assert transforms[0] == .Organize { order: ["a", "b"], hidden: ["job"], renames: [transform.Rename { field: "a", to: "First" }] }
+    assert transforms[3] == .GroupBy { keys: ["app"], aggregates: [transform.Aggregate { field: "value.max", calculations: [.Max] }] }
+    same(transforms.len(), 5)
+}
+
+test "the old rows and panels are read" {
+    let found = imported_from(OLD)?
+    let panels = found.dashboard.panels
+    same(
+        std.text.join(["${panel.visual.name()}:${panel.place.x},${panel.place.y},${panel.place.w},${panel.place.h}" for panel in panels], " ")
+        "row:0,0,24,1 timeseries:0,1,12,10 stat:12,1,12,10 gauge:0,11,24,10 row:0,21,24,1 table:0,22,24,9 text:0,31,24,9"
+    )
+    let graph = panels[1]
+    same(
+        pairs_of(graph.options, ["draw", "line_width", "fill", "stacking", "interpolation", "connect_nulls", "legend", "legend_place", "legend_values", "scale", "axis_label"])
+        "lines 2 30 normal step_after always table right mean,lastNotNull log in"
+    )
+    assert graph.style.unit == "bytes" && graph.style.thresholds.steps[0].start == 90.0
+    same(pairs_of(graph.options, ["thresholds", "tooltip", "tooltip_sort"]), "lines all descending")
+    assert graph.overrides[1].when == .Like { pattern: "cpu" }
+    same(pairs_of(graph.overrides[1].settings, ["axis", "draw", "unit", "max"]), "right bars percent 100")
+    let stat = panels[2]
+    same(pairs_of(stat.options, ["calculation", "color_mode", "graph"]), "mean value area")
+    assert stat.style.thresholds.base == .Red && stat.style.thresholds.steps.len() == 2 && stat.style.mappings.len() == 1
+    assert panels[3].style.high == .Some(200.0) && panels[4].collapsed
+    let table = panels[5]
+    same(pairs_of(table.overrides[0].settings, ["unit", "decimals", "cell", "threshold_steps"]), "percent 1 color_background green,50:orange,80:red")
+    assert table.transforms == [.Reduce { calculations: [.Mean], keep_shape: false }]
+    same(pairs_of(panels[6].options, ["mode", "content"]), "html <b>x</b>")
+    let told = std.text.join([notice.text() for notice in found.notices], "\n")
+    for part in ["Traffic, alert", "intervalFactor", "timezone"] { same("$part ${told.contains(part)}", "$part true") }
+}
+
+test "whatever is not understood is told with its panel" {
+    same(
+        reasons_with(r#"{"type":"timeseries","title":"P","gridPos":{"x":0,"y":0,"w":1,"h":1},"options":{"later":{"a":1}}}"#)?
+        "P, options: Bloodana has no such setting, it was {\"later\":{\"a\":1}}"
+    )
+    assert reasons_with(r#"{"type":"acme-thing","title":"P","targets":[{"refId":"A","expr":"x"}]}"#)?.contains("the visualization \"acme-thing\" does not exist here")
+    assert reasons_with(r#"{"type":"stat","title":"P","transformations":[{"id":"acme","options":{}}]}"#)?.contains("the transformation \"acme\"")
+    assert reasons_with(r#"{"type":"stat","title":"P","datasource":{"type":"mysql","uid":"m"},"targets":[{"refId":"A","rawSql":"select 1"}]}"#)?.contains("\"mysql\"")
+    assert reasons_with(r#"{"type":"stat","title":"P","fieldConfig":{"defaults":{},"overrides":[{"matcher":{"id":"byValue","options":{}},"properties":[]}]}}"#)?.contains("byValue")
+}
+
+test "a file wrapped by an API or a resource is opened" {
+    same(import(r#"{"meta":{},"dashboard":{"title":"in","panels":[]}}"#)?.dashboard.title, "in")
+    let resource = import(r#"{"apiVersion":"dashboard.grafana.app/v1beta1","kind":"Dashboard","metadata":{"name":"abc"},"spec":{"title":"r","panels":[]}}"#)?.dashboard
+    same("${resource.uid} ${resource.title}", "abc r")
+}
+
+test "sources and constants are chosen after the reading" {
+    let found = imported_from(MODERN)?
+    let sources: Map<str, str> = Map.new()
+    sources.insert("$${DS_METRICS}", "main")
+    let constants: Map<str, str> = Map.new()
+    constants.insert("VAR_ZONE", "south")
+    let board = found.connect(sources, constants)
+    assert board.panels[0].queries[0].source_uid == "main" && board.panels[2].queries[0].source_uid == "logs"
+    assert board.annotations[0].query.source_uid == "main" && board.variables[0].source_uid == "main"
+    same(board.variables[3].text, "south")
+    same(found.connect(Map.new(), Map.new()).variables[3].text, "north")
+}
+
+test "the recent transformations are read from their own words" {
+    let text = r#"{"title":"t","timezone":"utc","panels":[{"type":"table","id":1,"title":"P","transformations":[
+        {"id":"configFromData","options":{"configRefId":"B","applyTo":{"id":"byName","options":"v"},"mappings":[{"fieldName":"top","handlerKey":"max","reducerId":"max"}]}},
+        {"id":"convertFieldType","options":{"conversions":[{"targetField":"e","destinationType":"enum","enumConfig":{"text":["low","high"]}},{"targetField":"j","destinationType":"other"}]}},
+        {"id":"heatmap","options":{"xBuckets":{"mode":"count","value":"12"},"yBuckets":{"scale":{"type":"log","log":10}}}},
+        {"id":"formatString","options":{"stringField":"s","outputFormat":"Kebab Case"}},
+        {"id":"groupToNestedTable","options":{"fields":{"k":{"operation":"groupby","aggregations":[]}},"showSubframeHeaders":false}},
+        {"id":"prepareTimeSeries","options":{"format":"many"}},
+        {"id":"smoothing","options":{"algorithm":"asap","resolution":40}},
+        {"id":"merge","disabled":true,"filter":{"id":"byRefId","options":"A"},"options":{}},
+        {"id":"spatial","options":{"action":"calculate","calculate":{"calc":"distance"},"source":{"mode":"geohash","geohash":"h"}}},
+        {"id":"spatial","options":{"action":"acme"}}]}]}"#
+    let read = import(text)?
+    let wanted: Vec<transform.Transform> = [
+        .ConfigFromQuery { source: "B", target: .Named { name: "v" }, mappings: [transform.ConfigMapping { field: "top", use_as: .Max, select: .One { calculation: .Max } }] }
+        .ConvertToEnum { field: "e", names: ["low", "high"] }
+        .ConvertToJson { field: "j" }
+        .CreateHeatmap { x: .Count { elements: 12 }, y: .Log { base: .Ten } }
+        .FormatText { field: "s", style: .Kebab }
+        .GroupToNested { keys: ["k"], aggregates: [], headers: false }
+        .PrepareSeries { shape: .Multi }
+        .Smooth { resolution: 40 }
+        .Configured { step: .Merge, disabled: true, only: "A" }
+        .Spatial { action: .Distance { from: .Geohash { field: "h" }, to: .None } }
+    ]
+    same("${read.dashboard.panels[0].transforms}", "$wanted")
+    same(std.text.join([notice.text() for notice in read.notices], " "), "P, transformations.9.options: the spatial operation \"acme\" does not exist here")
+}
+
+test "what a visual does not read is told" {
+    let text = r#"{"title":"t","timezone":"utc","panels":[
+        {"type":"traces","id":1,"title":"T","options":{"spanFilters":{"serviceName":"api","serviceNameOperator":"=","from":"10ms","matchesOnly":true,"tags":[{"id":"x","key":"status","operator":"!=","value":"ok"},{"id":"y","key":"a","operator":"=","value":"1,2"}]}}},
+        {"type":"timeseries","id":2,"title":"Z","options":{"timezone":["browser","utc","Etc/GMT-2","Europe/Paris"]}},
+        {"type":"histogram","id":3,"title":"H","fieldConfig":{"defaults":{"custom":{"lineInterpolation":"smooth","lineWidth":1}}}},
+        {"type":"geomap","id":4,"title":"M","options":{"view":{"id":"zero"}}}]}"#
+    let read = import(text)?
+    let panels = read.dashboard.panels
+    same(pairs_of(panels[0].options, ["filters", "show_matches_only"]), "service.name=api, duration>10ms, status!=ok true")
+    same(pairs_of(panels[1].options, ["time_zones"]), "UTC,+02:00")
+    assert !panels[2].options.contains("interpolation")
+    same(pairs_of(panels[3].options, ["view"]), "zero")
+    let told = std.text.join([notice.text() for notice in read.notices], "\n")
+    for part in ["T, options.spanFilters.tags.1", "\"Europe/Paris\"", "H, fieldConfig.defaults.custom.lineInterpolation"] { assert told.contains(part) }
+    same(read.notices.len(), 3)
+    same_boards(read.dashboard, import(export(read.dashboard))?.dashboard)
+}
+
+test "an old panel tells what its visual does not read" {
+    let text = r#"{"title":"t","timezone":"utc","panels":[
+        {"type":"graph","id":1,"title":"G","lines":true,"linewidth":1,"xaxis":{"mode":"time"},"seriesOverrides":[{"alias":"low","fillBelowTo":"high"}]},
+        {"type":"graph","id":2,"title":"H","bars":true,"lines":false,"steppedLine":true,"xaxis":{"mode":"histogram"}}]}"#
+    let told = std.text.join([notice.text() for notice in import(text)?.notices], "\n")
+    same(told, "G, seriesOverrides.0: this visual does not read fillBelowTo \"high\"\nH, type: this visual does not read lineInterpolation \"stepAfter\"")
+}
+
+test "the layers of a map are read" {
+    let text = r#"{"title":"t","timezone":"utc","panels":[{"type":"geomap","id":1,"title":"M","options":{
+        "basemap":{"config":{},"name":"Layer 0","type":"default"},"controls":{"mouseWheelZoom":true,"showAttribution":false,"showZoom":true},"tooltip":{"mode":"none"},
+        "view":{"allLayers":false,"id":"south-asia","lastOnly":false,"layer":"Layer 1","zoom":2.5},
+        "layers":[{"type":"heatmap","name":"Layer 1","opacity":0.9,"tooltip":true,"filterData":{"id":"byRefId","options":"A"},"location":{"mode":"lookup","lookup":"country"},"config":{"blur":14,"radius":13,"weight":{"field":"hits","fixed":1,"max":1,"min":0}}},
+            {"type":"markers","name":"Pins","location":{"mode":"auto"},"config":{"showLegend":true,"style":{"color":{"fixed":"dark-green"},"size":{"fixed":5,"min":2,"max":15},"symbol":{"mode":"fixed","fixed":"img/icons/marker/x-mark.svg"},"textConfig":{"fontSize":12}}}},
+            {"type":"geojson","name":"Shape"}]}}]}"#
+    let read = import(text)?
+    let options = read.dashboard.panels[0].options
+    same(pairs_of(options, ["view", "zoom", "fit_data", "fit_layer", "tooltip", "show_attribution"]), "south_asia 2.5 layer Layer 1 none false")
+    same(pairs_of(options, ["layer.1.type", "layer.1.data", "layer.1.lookup_field", "layer.1.weight_field", "layer.1.weight_max", "layer.1.radius"]), "heatmap A country hits 1 13")
+    same(pairs_of(options, ["layer.2.color", "layer.2.size", "layer.2.symbol"]), "green 5 x")
+    let told = std.text.join([notice.text() for notice in read.notices], "\n")
+    assert told.contains("the layer type \"geojson\"") && read.notices.len() == 2
+    same_boards(read.dashboard, import(export(read.dashboard))?.dashboard)
+}
+
+test "the elements of a canvas are read" {
+    let text = r##"{"title":"t","timezone":"utc","panels":[{"type":"canvas","id":1,"title":"C","options":{"inlineEditing":true,"root":{"type":"frame","name":"Element 1","background":{"color":{"fixed":"transparent"}},"elements":[
+        {"type":"metric-value","name":"CPU","config":{"align":"center","size":20,"text":{"mode":"field","field":"cpu","fixed":""},"color":{"fixed":"#ff0000"}},"background":{"color":{"field":"cpu","fixed":"blue"}},"border":{"color":{"fixed":"red"},"width":2,"radius":4},
+            "constraint":{"horizontal":"leftright","vertical":"top"},"placement":{"left":10,"top":20,"right":30,"height":40,"rotation":5},
+            "links":[{"title":"Go","url":"/go","targetBlank":true,"oneClick":true}],
+            "connections":[{"targetName":"Box","source":{"x":1,"y":0},"target":{"x":-1,"y":0},"path":"straight","color":{"fixed":"orange"},"size":{"fixed":3,"min":1,"max":10},"vertices":[{"x":0.5,"y":0.25}]}]},
+        {"type":"server","name":"Box","config":{"type":"Stack","blinkRate":{"field":"rate","fixed":0}}},
+        {"type":"icon","name":"I","config":{"path":{"mode":"fixed","fixed":"img/icons/unicons/cloud.svg"},"fill":{"fixed":"green"}}}]}}}]}"##
+    let read = import(text)?
+    let options = read.dashboard.panels[0].options
+    same(std.text.join([notice.text() for notice in read.notices], "\n"), "")
+    same(pairs_of(options, ["element.1.type", "element.1.text_field", "element.1.text_color", "element.1.background_field", "element.1.horizontal", "element.1.rotation"]), "metric_value cpu #ff0000 cpu left_right 5")
+    same(pairs_of(options, ["element.1.link.1.url", "element.1.link.1.one_click", "element.2.server_type", "element.3.icon"]), "/go true stack cloud")
+    same(pairs_of(options, ["connection.1.from", "connection.1.to", "connection.1.from_x", "connection.1.bends", "connection.1.size"]), "1 Box 1 0.5,0.25 3")
+    same_boards(read.dashboard, import(export(read.dashboard))?.dashboard)
+}
+
+test "a huge canvas stays small enough to be saved" {
+    let element = "{\"type\":\"text\",\"name\":\"e\",\"placement\":{\"left\":1,\"top\":2,\"width\":3,\"height\":4,\"rotation\":5,\"right\":6}}"
+    let read = import("{\"title\":\"t\",\"panels\":[{\"type\":\"canvas\",\"title\":\"C\",\"options\":{\"root\":{\"elements\":[${std.text.join([element.clone() for _ in 0..200], ",")}]}}}]}")?
+    assert read.dashboard.panels[0].options.len() < 1_000
+    assert std.text.join([notice.text() for notice in read.notices], " ").contains("are left out")
+}

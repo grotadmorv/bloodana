@@ -1,0 +1,195 @@
+namespace grafana
+
+priv const SCHEMES: [(str, str); 18] = [
+    ("palette-classic", "palette"), ("palette-classic-by-name", "palette_by_name"), ("thresholds", "thresholds")
+    ("fixed", "fixed"), ("shades", "shades"), ("continuous-GrYlRd", "green-yellow-red"), ("continuous-RdYlGr", "red-yellow-green")
+    ("continuous-BlYlRd", "blue-yellow-red"), ("continuous-YlRd", "yellow-red"), ("continuous-BlPu", "blue-purple")
+    ("continuous-YlBl", "yellow-blue"), ("continuous-blues", "blues"), ("continuous-reds", "reds")
+    ("continuous-greens", "greens"), ("continuous-purples", "purples"), ("continuous-oranges", "oranges")
+    ("continuous-viridis", "blue-purple"), ("continuous-plasma", "blue-purple")
+]
+priv const PLACES: [str; 3] = ["legend", "tooltip", "viz"]
+
+priv fn read_color_mode(mut draft: Draft, color: Node, mut changes: Map<str, str>) {
+    let mode = draft.text(color, "mode")
+    let by = draft.text(color, "seriesBy")
+    if !by.is_empty() { changes.insert("color_by", by) }
+    if draft.has(color, "fixedColor") {
+        let node = draft.at(color, "fixedColor")
+        if mode == "fixed" || mode == "shades" {
+            if read_color(mut draft, node) is .Some(found) { changes.insert("color", found.name()) }
+        }
+        draft.ignore(node)
+    }
+    if mode.is_empty() { return }
+    for known in SCHEMES {
+        if known.0 != mode { continue }
+        if mode == "continuous-viridis" || mode == "continuous-plasma" {
+            draft.note(draft.at(color, "mode"), "the scheme ${quoted(mode)} becomes ${known.1}")
+        }
+        changes.insert("color_scheme", known.1.clone())
+        return
+    }
+    draft.note(draft.at(color, "mode"), "the color scheme ${quoted(mode)} is not known")
+}
+
+priv fn read_hidden_places(mut draft: Draft, node: Node, mut changes: Map<str, str>) {
+    draft.ignore(draft.at(node, "graph"))
+    let places = [place.clone() for place in PLACES if draft.flag(node, place)]
+    changes.insert("hide_in", std.text.join(places, ","))
+}
+
+priv fn read_shared(mut draft: Draft, id: str, value: Node, mut changes: Map<str, str>) -> bool {
+    if id == "custom.hideFrom" {
+        read_hidden_places(mut draft, value, mut changes)
+        return true
+    }
+    if id == "custom.hideFrom.viz" || id == "custom.hideFrom.legend" || id == "custom.hideFrom.tooltip" {
+        if draft.scalar(value) != "true" { return true }
+        let already = changes.lookup("hide_in") ?? ""
+        let place = id[16..id.len()].clone()
+        changes.insert("hide_in", if already.is_empty() { place } else { "$already,$place" })
+        return true
+    }
+    false
+}
+
+priv fn read_combined(mut draft: Draft, item: Node, mut panel: dashboard.Panel) {
+    let defaults = draft.reach(item, "fieldConfig.defaults")
+    let options: Map<str, str> = Map.new()
+    read_color_mode(mut draft, draft.at(defaults, "color"), mut options)
+    let hidden = draft.reach(defaults, "custom.hideFrom")
+    if draft.is_object(hidden) { read_hidden_places(mut draft, hidden, mut options) }
+    let name = draft.text(defaults, "displayName")
+    if !name.is_empty() { options.insert("display_name", name) }
+    if draft.has(defaults, "links") {
+        write_links([read_link(mut draft, link) for link in draft.items(defaults, "links", MOST_LINKS)], mut options)
+    }
+    draft.ignore_all(defaults, ["nullValueMode", "unitScale", "writeable", "filterable", "path"])
+    let legend = draft.reach(item, "options.legend")
+    if draft.is_object(legend) { read_legend(mut draft, legend, mut options) }
+    if panel.visual == .Gauge || panel.visual == .Stat { let _ = options.remove("legend") }
+    let sorts = [read_sorting(mut draft, sort) for sort in draft.items(draft.at(item, "options"), "sortBy", 5)]
+    if !sorts.is_empty() { options.insert("sort_by", pack_names(sorts)) }
+    if panel.visual == .Table { read_old_footer(mut draft, draft.reach(item, "options.footer"), mut options) }
+    if panel.visual == .AlertList { read_states(mut draft, draft.reach(item, "options.stateFilter"), mut options) }
+    settle_cell(mut panel.options)
+    draft.ignore_all(draft.at(item, "options"), ["dataLinks", "graph"])
+    draft.expect(draft.at(item, "options"), "alertThreshold", "true")
+    for entry in options.entries() { panel.options.insert(entry.0.clone(), entry.1.clone()) }
+}
+
+priv fn read_old_footer(mut draft: Draft, footer: Node, mut options: Map<str, str>) {
+    if !draft.is_object(footer) { return }
+    if draft.flag(footer, "enablePagination") { options.insert("pagination", "true") }
+    let reducers: Vec<str> = if draft.flag(footer, "countRows") { ["count"] } else { draft.texts(footer, "reducer", 20) }
+    if draft.flag(footer, "show") {
+        options.insert("footer", std.text.join(reducers, ","))
+        return
+    }
+    draft.ignore(footer)
+}
+
+priv fn read_time_zones(mut draft: Draft, item: Node, written: str) -> str {
+    let zones: Vec<str> = []
+    for zone in written.split(",") {
+        match zone {
+            "" | "browser" => {}
+            "utc" | "UTC" | "Etc/UTC" => zones.push("UTC")
+            _ => if clock_offset(zone) is .Some(offset) { zones.push(offset) } else {
+                draft.note(draft.reach(item, "options.timezone"), "the time zone ${quoted(zone)} is not kept, write its offset as +02:00")
+            }
+        }
+    }
+    std.text.join(zones, ",")
+}
+
+priv fn clock_offset(zone: str) -> Option<str> {
+    if zone.len() == 6 && zone.is_ascii() && (zone.starts_with("+") || zone.starts_with("-")) && zone[3..4] == ":" { return .Some(zone.clone()) }
+    let .Some(minutes) = fixed_offset(zone) else { return .None }
+    let hours = std.num.max(minutes, -minutes) / 60
+    .Some("${if minutes < 0 { "-" } else { "+" }}${if hours < 10 { "0" } else { "" }}$hours:00")
+}
+
+priv fn read_arcs(mut draft: Draft, item: Node, mut panel: dashboard.Panel) {
+    let names: Vec<str> = []
+    for arc in draft.items(draft.reach(item, "options.nodes"), "arcs", 50) {
+        let name = draft.text(arc, "field")
+        if read_color(mut draft, draft.at(arc, "color")) is .Some(color) {
+            let settings: Map<str, str> = Map.new()
+            fix_color(mut settings, color)
+            panel.overrides.push(dashboard.Override { when: .Named { name: name.clone() }, settings })
+        }
+        names.push(name)
+    }
+    if !names.is_empty() { panel.options.insert("arc_sections", pack_names(names)) }
+}
+
+priv fn read_states(mut draft: Draft, filter: Node, mut options: Map<str, str>) {
+    let states = [std.text.lower(member.0) for member in draft.members(filter) if draft.scalar(member.1) == "true"]
+    if !states.is_empty() { options.insert("states", std.text.join(states, ",")) }
+}
+
+priv fn settle_cell(mut options: Map<str, str>) {
+    let cell = options.lookup("cell") ?? ""
+    let parts = cell.split("/")
+    if parts.len() == 2 {
+        options.insert("background_mode", parts[1].clone())
+        options.insert("cell", parts[0].clone())
+    }
+    if !(options.lookup("cell") ?? "").starts_with("gauge") { return }
+    if options.lookup("background_mode") is .Some(mode) { options.insert("gauge_mode", mode) }
+    let _ = options.remove("background_mode")
+}
+
+priv fn read_legend(mut draft: Draft, legend: Node, mut options: Map<str, str>) {
+    draft.ignore_all(legend, ["isVisible", "asTable"])
+    if draft.has(legend, "show") && !draft.has(legend, "showLegend") {
+        options.insert("legend", if draft.flag(legend, "show") { "list" } else { "hidden" })
+        return
+    }
+    let mode = draft.text(legend, "displayMode")
+    let shown = draft.flag_or(legend, "showLegend", true) && mode != "hidden"
+    options.insert("legend", if !shown { "hidden" } else if mode == "table" { "table" } else { "list" })
+}
+
+priv fn read_sorting(mut draft: Draft, sort: Node) -> str {
+    let name = draft.text(sort, "displayName")
+    if draft.flag(sort, "desc") { "-$name" } else { name }
+}
+
+priv fn pack_names(names: Vec<str>) -> str {
+    if names.is_empty() { return "" }
+    if names.len() == 1 && !names[0].contains(",") { return names[0].clone() }
+    "${std.text.join(names, "\n")}\n"
+}
+
+priv fn write_thresholds(thresholds: display.Thresholds, mut changes: Map<str, str>) {
+    let steps: Vec<str> = [thresholds.base.name()]
+    for step in thresholds.steps { steps.push("${plain_number(step.start)}:${step.color.name()}") }
+    changes.insert("threshold_steps", std.text.join(steps, ","))
+    changes.insert("threshold_mode", if thresholds.mode == .Percentage { "percentage" } else { "absolute" })
+}
+
+priv fn write_mappings(mappings: Vec<display.Mapping>, mut changes: Map<str, str>) {
+    if !mappings.is_empty() { changes.insert("mappings", dashboard.encode(mappings)) }
+}
+
+priv fn write_links(links: Vec<dashboard.Link>, mut changes: Map<str, str>) {
+    for i in 0..links.len() {
+        changes.insert("link.${i + 1}.title", links[i].title.clone())
+        changes.insert("link.${i + 1}.url", links[i].url.clone())
+        changes.insert("link.${i + 1}.new_tab", if links[i].new_tab { "true" } else { "false" })
+    }
+}
+
+priv fn special_name(kind: display.Special) -> str {
+    match kind {
+        .Null => "null"
+        .NaN => "nan"
+        .NullOrNaN => "null+nan"
+        .True => "true"
+        .False => "false"
+        .Empty => "empty"
+    }
+}

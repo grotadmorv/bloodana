@@ -1,0 +1,207 @@
+namespace grafana
+
+priv const MOST_NOTICES: u64 = 2_000
+priv const LONGEST_NOTE: u64 = 240
+priv const MOST_SHADES: u64 = 8
+priv const LARGEST_WHOLE: f64 = 9_007_199_254_740_991.0
+priv const UNKNOWN: str = "Bloodana has no such setting"
+
+pub struct Draft {
+    priv tree: Tree
+    priv used: Vec<bool>
+    priv place: str
+    priv base: Node
+    priv notices: Vec<Notice>
+    priv told: Set<str>
+    priv missed: u64
+    priv shades: Vec<str>
+    priv sources: Vec<SourceNeed>
+    priv constants: Vec<ConstantNeed>
+    priv plugins: Map<str, str>
+}
+
+pub fn Draft.new(move tree: Tree) -> Draft {
+    let used = Vec.filled<bool>(tree.branches.len(), false)
+    Draft {
+        tree, used, place: "", base: ROOT, notices: [], told: Set.new(), missed: 0, shades: [], sources: [], constants: []
+        plugins: Map.new()
+    }
+}
+
+pub fn Draft.note(mut draft: Draft, node: Node, reason: str) {
+    let setting = draft.tree.path(node, draft.base)
+    draft.note_as(setting, reason)
+}
+
+pub fn Draft.note_as(mut draft: Draft, setting: str, reason: str) {
+    let notice = Notice { panel: draft.place.clone(), setting: clip(setting), reason: clip(reason) }
+    if !draft.told.insert(notice.text()) { return }
+    if draft.notices.len() < MOST_NOTICES { draft.notices.push(notice) } else { draft.missed += 1 }
+}
+
+pub fn Draft.enter(mut draft: Draft, node: Node, title: str) {
+    draft.place = clip(title)
+    draft.base = node
+}
+
+pub fn Draft.leave(mut draft: Draft) {
+    let count = draft.shades.len()
+    if count > 0 {
+        let first = std.text.join([draft.shades[i].clone() for i in 0..std.num.min(count, MOST_SHADES)], ", ")
+        let rest = if count > MOST_SHADES { " and ${count - MOST_SHADES} more" } else { "" }
+        draft.shades = []
+        draft.note_as("colors", "eight colors exist here: $first$rest")
+    }
+    draft.place = ""
+    draft.base = ROOT
+}
+
+pub fn Draft.shade(mut draft: Draft, written: str, color: display.Color) {
+    let told = "$written is ${color.name()}"
+    if draft.shades.len() < 200 && !draft.shades.contains(told) { draft.shades.push(told) }
+}
+
+pub fn Draft.at(draft: Draft, node: Node, name: str) -> Node { draft.tree.child(node, name) }
+
+pub fn Draft.reach(draft: Draft, node: Node, path: str) -> Node {
+    let at = node
+    for name in path.split(".") { at = draft.tree.child(at, name) }
+    at
+}
+
+pub fn Draft.has(draft: Draft, node: Node, name: str) -> bool {
+    !(draft.tree.value(draft.at(node, name)) is .Nothing)
+}
+
+pub fn Draft.is_object(draft: Draft, node: Node) -> bool { draft.tree.value(node) is .Object { .. } }
+
+pub fn Draft.name_of(draft: Draft, node: Node) -> str { draft.tree.branches[node.at].name.clone() }
+
+pub fn Draft.scalar(mut draft: Draft, node: Node) -> str {
+    draft.used[node.at] = true
+    match draft.tree.value(node) {
+        .Text { value } => value.clone()
+        .Number { value } => plain_number(value)
+        .Truth { value } => if value { "true" } else { "false" }
+        .Nothing => ""
+        .List { .. } | .Object { .. } => {
+            draft.note(node, "a text was expected")
+            ""
+        }
+    }
+}
+
+pub fn Draft.text(mut draft: Draft, node: Node, name: str) -> str { draft.scalar(draft.at(node, name)) }
+
+pub fn Draft.number_at(mut draft: Draft, node: Node) -> Option<f64> {
+    let text = draft.scalar(node).trim().clone()
+    if text.is_empty() { return .None }
+    let number = std.num.parse_f64(text) catch { std.Malformed { .. } => std.f64.NAN }
+    if std.f64.is_finite(number) { return .Some(number) }
+    draft.note(node, "a number was expected, not ${quoted(text)}")
+    .None
+}
+
+pub fn Draft.number(mut draft: Draft, node: Node, name: str) -> Option<f64> { draft.number_at(draft.at(node, name)) }
+
+pub fn Draft.whole(mut draft: Draft, node: Node, name: str, least: i64, most: i64) -> Option<i64> {
+    let .Some(number) = draft.number(node, name) else { return .None }
+    let rounded = std.f64.round(std.f64.clamp(number, -LARGEST_WHOLE, LARGEST_WHOLE)).to_i64()
+    let kept = std.num.clamp(rounded, least, most)
+    if kept.to_f64() != number { draft.note(draft.at(node, name), "${plain_number(number)} became $kept") }
+    .Some(kept)
+}
+
+pub fn Draft.flag(mut draft: Draft, node: Node, name: str) -> bool { draft.flag_or(node, name, false) }
+
+pub fn Draft.flag_or(mut draft: Draft, node: Node, name: str, otherwise: bool) -> bool {
+    let found = draft.at(node, name)
+    match draft.scalar(found) {
+        "true" | "1" => true
+        "false" | "0" => false
+        "" => otherwise
+        other => {
+            draft.note(found, "a yes or no was expected, not ${quoted(other)}")
+            otherwise
+        }
+    }
+}
+
+pub fn Draft.items(mut draft: Draft, node: Node, name: str, most: u64) -> Vec<Node> {
+    draft.items_of(draft.at(node, name), most)
+}
+
+pub fn Draft.items_of(mut draft: Draft, list: Node, most: u64) -> Vec<Node> {
+    match draft.tree.value(list) {
+        .List { items } => {
+            let kept = [item for item in items]
+            draft.used[list.at] = true
+            if kept.len() > most {
+                draft.note(list, "only the first $most of ${kept.len()} are kept")
+                for item in kept { draft.ignore(item) }
+                kept.truncate(most)
+            }
+            kept
+        }
+        .Nothing => []
+        _ => {
+            if !draft.tree.is_blank(list) { draft.note(list, "a list was expected") }
+            draft.ignore(list)
+            []
+        }
+    }
+}
+
+pub fn Draft.texts(mut draft: Draft, node: Node, name: str, most: u64) -> Vec<str> {
+    [draft.scalar(item) for item in draft.items(node, name, most)]
+}
+
+pub fn Draft.members(draft: Draft, node: Node) -> Vec<(str, Node)> {
+    if draft.tree.value(node) is .Object { names, items } {
+        return [(names[i].clone(), items[i]) for i in 0..names.len()]
+    }
+    []
+}
+
+pub fn Draft.ignore(mut draft: Draft, node: Node) {
+    draft.used[node.at] = true
+    for child in draft.tree.children(node) { draft.ignore(child) }
+}
+
+pub fn Draft.ignore_all(mut draft: Draft, node: Node, names: [str]) {
+    for name in names { draft.ignore(draft.at(node, name)) }
+}
+
+pub fn Draft.expect(mut draft: Draft, node: Node, name: str, usual: str) {
+    let found = draft.at(node, name)
+    if draft.tree.is_blank(found) || draft.scalar(found) == usual { draft.ignore(found) } else { draft.refuse(found) }
+}
+
+pub fn Draft.refuse(mut draft: Draft, node: Node) {
+    draft.note(node, "$UNKNOWN, it was ${clip_to(draft.tree.write(node), 60)}")
+    draft.ignore(node)
+}
+
+pub fn Draft.leftovers(mut draft: Draft, node: Node) {
+    if draft.tree.is_blank(node) { return }
+    if !draft.is_touched(node) {
+        draft.refuse(node)
+        return
+    }
+    for child in draft.tree.children(node) { draft.leftovers(child) }
+}
+
+pub fn Draft.is_touched(draft: Draft, node: Node) -> bool {
+    draft.used[node.at] || draft.tree.children(node).any { child => draft.is_touched(child) }
+}
+
+priv fn quoted(text: str) -> str { "\"${clip_to(text, 60)}\"" }
+
+priv fn clip(text: str) -> str { clip_to(text, LONGEST_NOTE) }
+
+priv fn clip_to(text: str, most: u64) -> str {
+    if text.len() <= most { return text.clone() }
+    let end = most
+    while end > 0 && text.byte(end) >= 128 && text.byte(end) < 192 { end -= 1 }
+    "${text[0..end]}…"
+}

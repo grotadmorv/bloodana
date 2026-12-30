@@ -9,6 +9,7 @@ plan(every);
 const on = (name, run, target = document) => target.addEventListener(name, run);
 on("pointermove", pull);
 on("pointerdown", press);
+on("mousedown", event => { if (chartOf(event.target)) event.preventDefault(); });
 on("pointerup", release);
 on("pointercancel", () => { drag = undefined; showBand(); leave(); });
 on("pointerleave", () => { if (spot?.time == null && !spot?.touch) leave(); }, root);

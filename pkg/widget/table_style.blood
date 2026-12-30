@@ -13,7 +13,10 @@ priv const TABLE_STYLE: str = r#"
 .wd-table tfoot tr:first-child td{border-top:1px solid var(--line)}
 .wd-table tfoot:has(tr+tr) td{position:static}
 .wd-calc{display:flex;white-space:nowrap;justify-content:space-between;gap:8px}
+:is(th,td):nth-child(-n+2):not(:last-child) .wd-pop{left:0;right:auto}
 .wd-frozen{position:sticky;z-index:2;background:var(--surface)}
+tr:has(.wd-frozen)>.wd-row-number{position:sticky;left:0;z-index:2;background:var(--surface)}
+:is(thead,tfoot) tr:has(.wd-frozen)>.wd-row-number{z-index:5}
 .wd-table thead th.wd-frozen{z-index:5}.wd-table tfoot td.wd-frozen{position:sticky;z-index:4}
 .wd-row-number{color:var(--muted);text-align:right;font-variant-numeric:tabular-nums;font-size:.75rem}
 .wd-table td.wd-row-number{padding:0 10px 0 4px;text-align:right}

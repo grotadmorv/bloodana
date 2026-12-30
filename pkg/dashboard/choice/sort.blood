@@ -1,0 +1,28 @@
+namespace dashboard
+
+priv const LONGEST_NUMBER: u64 = 15
+
+priv fn sorted(choices: Vec<Choice>, order: Sort) -> Vec<Choice> {
+    let all = choices.clone()
+    match order {
+        .Unsorted => ()
+        .Ascending | .Descending => all.sort_by({ (a: Choice, b: Choice) -> std.Ordering => a.text.cmp(b.text) })
+        .NumberAscending | .NumberDescending => {
+            let numbered = [(first_number(choice.text), choice.clone()) for choice in all]
+            numbered.sort_by({ (a: (i64, Choice), b: (i64, Choice)) -> std.Ordering =>
+                if a.0 == b.0 { a.1.text.cmp(b.1.text) } else { a.0.cmp(b.0) }
+            })
+            all = [pair.1.clone() for pair in numbered]
+        }
+    }
+    if order == .Descending || order == .NumberDescending { all.reverse() }
+    all
+}
+
+priv fn first_number(text: str) -> i64 {
+    let start: u64 = 0
+    while start < text.len() && !std.text.is_ascii_digit(text.byte(start)) { start += 1 }
+    let end = start
+    while end < text.len() && end - start < LONGEST_NUMBER && std.text.is_ascii_digit(text.byte(end)) { end += 1 }
+    std.num.parse_i64(text[start..end]) ?? -1
+}

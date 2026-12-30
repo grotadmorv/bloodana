@@ -1,0 +1,60 @@
+namespace dashboard
+
+@derive(Eq, Show)
+pub struct Bindings {
+    priv listed: variable.Scope
+    priv plain: variable.Scope
+}
+
+pub fn Bindings.empty() -> Bindings { Bindings { listed: variable.Scope.empty(), plain: variable.Scope.empty() } }
+
+pub fn Bindings.at(range: window.TimeRange, interval_ms: i64, scrape_ms: i64) -> Bindings {
+    let bindings = Bindings.empty()
+    bindings.bind_time(range, interval_ms, scrape_ms)
+    bindings
+}
+
+pub fn Bindings.bind_time(mut bindings: Bindings, range: window.TimeRange, interval_ms: i64, scrape_ms: i64) {
+    bindings.plain.bind_time(range, interval_ms, scrape_ms)
+}
+
+pub fn Bindings.bind_text(mut bindings: Bindings, name: str, value: str) {
+    bindings.plain.bind(variable.Binding.one(name, value))
+}
+
+pub fn Bindings.bind(mut bindings: Bindings, chosen: Chosen) {
+    let binding = variable.Binding { name: chosen.asked.name.clone(), values: chosen.values(), text: chosen.text() }
+    if (chosen.asked.multi || chosen.asked.includes_all) && !has_custom_all(chosen) && chosen.asked.kind != .AdHoc {
+        bindings.listed.bind(binding)
+    } else {
+        bindings.plain.bind(binding)
+    }
+}
+
+pub fn Bindings.narrowed(bindings: Bindings, name: str, choice: Choice) -> Bindings {
+    let narrow = bindings.clone()
+    narrow.plain.bindings.retain({ known => known.name != name })
+    narrow.listed.bind(variable.Binding { name: name.clone(), values: [choice.value.clone()], text: choice.text.clone() })
+    narrow
+}
+
+pub fn Bindings.fill(bindings: Bindings, text: str, list_shape: str) -> str {
+    bindings.plain.fill(bindings.listed.fill(text, list_shape), "raw")
+}
+
+pub fn Bindings.fill_title(bindings: Bindings, title: str) -> str {
+    let titles = variable.Scope.empty()
+    for scope in [bindings.listed.clone(), bindings.plain.clone()] {
+        for known in scope.bindings {
+            if !title.contains("$${${known.name}:") { titles.bind(variable.Binding.one(known.name, known.text)) }
+        }
+    }
+    bindings.fill(titles.fill(title, "raw"), "text")
+}
+
+pub fn list_shape_of(kind: source.Kind) -> str {
+    match kind {
+        .Prometheus | .Loki => "regex"
+        _ => "glob"
+    }
+}

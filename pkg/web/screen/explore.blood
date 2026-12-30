@@ -32,8 +32,9 @@ priv fn explore(visit: Visit) -> http.Response needs { Reach } {
     let pairs: Vec<(str, str)> = if is_split { [("split", "1")] } else { [] }
     for side in sides { for pair in side.pairs() { pairs.push(pair.clone()) } }
     let path = address("/explore", pairs)
-    let fields = [side_fields(side, configs, is_split) for side in sides]
-    let answers = [side_answer(visit, side, scene, is_split) for side in sides]
+    let shelves = [shelf_of(visit, side, configs) for side in sides]
+    let fields = [side_fields(sides[at], configs, is_split, metric_links(visit, shelves[at], sides[at])) for at in 0..sides.len()]
+    let answers = [side_answer(visit, sides[at], scene, is_split, shelves[at]) for at in 0..sides.len()]
     let split = if is_split { hidden("split", "1") } else { html.Html.empty() }
     let toggle = if is_split { link_button("Close split", address("/explore", sides[0].pairs())) } else { link_button("Split", address(path, [("split", "1"), ("b.source", sides[0].source_uid.clone()), ("b.q", sides[0].text.clone())])) }
     let form = html"""
@@ -46,19 +47,20 @@ priv fn explore(visit: Visit) -> http.Response needs { Reach } {
     page(visit, live_frame(Frame.of(.Explore, "Explore"), lens, path, visit.now_ms), html"$form<div class='split'>$answers</div>")
 }
 
-priv fn side_fields(side: Side, configs: [source.Config], is_split: bool) -> html.Html {
+priv fn side_fields(side: Side, configs: [source.Config], is_split: bool, metrics: html.Html) -> html.Html {
     let title = if !is_split { "Query" } else if side.prefix.is_empty() { "Left query" } else { "Right query" }
     html"""
         <fieldset class="stack"><legend class="skip">$title</legend>
         <div class="row">${select("Source", "${side.prefix}source", source_choices(configs, side.source_uid), side.source_uid)}
         ${select("Read as", "${side.prefix}format", pairs_to_choices(FORMATS), format_name(side.format))}</div>
         ${area(title, "${side.prefix}q", side.text, 3, help: query_help(configs, side.source_uid))}
+        $metrics
         <details class="fold"><summary>More settings</summary>${area("Settings", "${side.prefix}options", side.options, 3, help: "One per line, name = value")}</details>
         </fieldset>
         """
 }
 
-priv fn side_answer(visit: Visit, side: Side, scene: dashboard.Scene, is_split: bool) -> html.Html needs { Reach } {
+priv fn side_answer(visit: Visit, side: Side, scene: dashboard.Scene, is_split: bool, shelf: Shelf) -> html.Html needs { Reach } {
     if side.text.trim().is_empty() && side.options.trim().is_empty() {
         return html"<section class='empty'><h2>Ask a question</h2><p>Write a query and press Run. Each run has its own address: use the back button to return to an earlier one, or bookmark it.</p></section>"
     }
@@ -75,7 +77,8 @@ priv fn side_answer(visit: Visit, side: Side, scene: dashboard.Scene, is_split: 
     let picture = html"<div class='preview'>${panel_card(visit, drawn, scene, site, "", mark, draw(visit, drawn, [], Placing { path: "/explore", serial: if side.prefix.is_empty() { 0 } else { 1 }, width: if is_split { halved(visit) } else { wide(visit) }, height: 420.0 }))}</div>"
     let tables = [html"<section class='section'><h3>${table_name(drawn.tables[at])}</h3>${table_of(drawn.tables[at], drawn.panel.style, 100)}</section>" for at in 0..std.num.min(drawn.tables.len(), 20)]
     let detail = if side.format == .Series && !tables.is_empty() { html"<details class='fold'><summary>Table</summary>$tables</details>" } else { html.Html.empty() }
-    html"<section class='section'>$picture$detail${explore_keep(visit, side)}</section>"
+    let hint = if drawn.raw.is_empty() && drawn.troubles.is_empty() { name_notice(visit, side, shelf) } else { html.Html.empty() }
+    html"<section class='section'>$hint$picture$detail${explore_keep(visit, side)}</section>"
 }
 
 priv fn explore_keep(visit: Visit, side: Side) -> html.Html needs { dashboard.Store } {

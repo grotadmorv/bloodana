@@ -1,0 +1,48 @@
+namespace web
+
+priv fn some_metrics() -> Vec<Known> {
+    [known_from(.Host, line) for line in ["cpu_usage_percent (percent): Busy time of each core", "memory_used_bytes (bytes): Memory in use", "load_average (short): Tasks waiting"]]
+}
+
+priv fn guess(name: str) -> str { if closest(some_metrics(), name) is .Some(item) { item.name.clone() } else { "" } }
+
+test "a metric is read with its description, and a wrong name finds the closest one" {
+    let first = some_metrics()[0].clone()
+    assert first.name == "cpu_usage_percent" && first.summary == "Busy time of each core"
+    assert guess("cpu") == "cpu_usage_percent"
+    assert guess("used") == "memory_used_bytes"
+    assert guess("laod_average") == "load_average"
+    assert guess("zebra") == ""
+    assert unknown_text("cpu", closest(some_metrics(), "cpu")) == "No metric is called \"cpu\". Did you mean cpu_usage_percent?"
+}
+
+test "only a plain metric name is judged" {
+    assert asked_name(" cpu ") == "cpu"
+    assert asked_name("cpu{core=\"1\"}") == "cpu"
+    for text in ["", "rate(cpu[5m])", "a + b", "12", "{job=\"api\"}", "é"] { assert asked_name(text) == "" }
+}
+
+test "explore lists what a source knows, and corrects a wrong name" {
+    provide { House } {
+        let boss = admin()?
+        assert body_of(see(boss, "/explore?source=main&q=speed")).contains("List what can be asked")
+        let listed = body_of(see(boss, "/explore?source=main&q=speed&list=1"))
+        assert listed.contains("What can be asked (2)") && listed.contains("q=north")
+        let wrong = body_of(see(boss, "/explore?source=main&q=nort"))
+        assert wrong.contains("No metric is called &quot;nort&quot;") && wrong.contains("Use north")
+        assert !body_of(see(boss, "/explore?source=main&q=speed")).contains("No metric is called")
+    }
+}
+
+test "the panel editor lists metrics and takes the chosen one without losing the rest" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        let path = "/d/one/panels/1/edit"
+        let listed = body_of(send(boss, path, [("title", "Half done"), ("q0.list", "1")]))
+        assert listed.contains("name='q0.pick' value='north'") && listed.contains("Half done")
+        let taken = body_of(send(boss, path, [("title", "Half done"), ("q0.pick", "north")]))
+        assert taken.contains("north</textarea>") && taken.contains("Half done")
+        assert dashboard.Store.dashboard("one")?.panels[0].title != "Half done"
+    }
+}

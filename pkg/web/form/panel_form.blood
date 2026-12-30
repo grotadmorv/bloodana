@@ -83,7 +83,7 @@ priv fn next_start(thresholds: display.Thresholds) -> f64 {
     if count == 0 { 80.0 } else { thresholds.steps[count - 1].start + 10.0 }
 }
 
-priv fn panel_fields(panel: dashboard.Panel, configs: [source.Config], variables: [dashboard.Variable]) -> html.Html {
+priv fn panel_fields(panel: dashboard.Panel, configs: [source.Config], variables: [dashboard.Variable], menus: Vec<Menu> = []) -> html.Html {
     let names: Vec<Choice> = [choice("", "Do not repeat")]
     for item in variables { names.push(choice(item.name, item.name)) }
     let (repeated, direction, most): (str, str, i64) = if panel.repeat is .Some(repeat) {
@@ -91,7 +91,7 @@ priv fn panel_fields(panel: dashboard.Panel, configs: [source.Config], variables
     } else { ("", "horizontal", 4) }
     html"""
         <div class="editor"><div class="stack">
-        <fieldset class="stack"><legend>Queries</legend>${query_rows(panel.queries, configs)}
+        <fieldset class="stack"><legend>Queries</legend>${query_rows(panel.queries, configs, menus)}
         <div class="row">${submit("Add a query", "add-q-0")}
         ${select("Expression", "new_operation", pairs_to_choices(OPERATIONS), "math")}${submit("Add an expression", "add-e-0")}</div>
         </fieldset>

@@ -157,7 +157,7 @@ priv fn rule_fields(visit: Visit, draft: Draft, preview: html.Html) -> html.Html
     html"""
         ${hidden("uid", rule.uid)}${hidden("board", rule.annotations.get(alerting.DASHBOARD_UID) ?? "")}${hidden("panel", rule.annotations.get(alerting.PANEL_ID) ?? "")}
         <div class="stack narrow">${input("Name", "name", rule.name, required: true)}</div>
-        <fieldset class="stack"><legend>1. What to watch</legend>${query_rows(queries, configs)}
+        <fieldset class="stack"><legend>1. What to watch</legend>${query_rows(queries, configs, menus_for(visit, queries, configs))}
         <div class="row">${submit("Add a query", "add-q-0")}${select("Expression", "new_operation", pairs_to_choices(OPERATIONS), "threshold")}${submit("Add an expression", "add-e-0")}</div>
         <div class="row">${select("Fire when this is not zero", "condition", [choice(query.ref_id, query.ref_id) for query in queries], rule.condition)}
         ${input("Look at the last", "look_back", window.show_duration(look_back(rule)), help: "For example 10m or 1h")}</div>

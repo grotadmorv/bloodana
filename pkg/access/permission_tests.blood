@@ -1,0 +1,279 @@
+namespace access
+
+priv const ADMIN: u64 = 1
+priv const EDITOR: u64 = 2
+priv const VIEWER: u64 = 3
+priv const NOBODY: u64 = 4
+priv const SERVER: u64 = 5
+
+priv fn person(id: u64, login: str, role: Role) -> User {
+    User {
+        id, login: login.clone(), name: "", email: "", role, server_admin: false, disabled: false, password_hash: ""
+        created_ms: 0
+    }
+}
+
+priv fn staff() -> Directory {
+    Directory {
+        next_id: 100
+        users: [
+            person(ADMIN, "ada", .Admin), person(EDITOR, "eve", .Editor), person(VIEWER, "vic", .Viewer)
+            person(NOBODY, "nil", .NoBasicRole), User { server_admin: true, ..person(SERVER, "sam", .NoBasicRole) }
+        ]
+        teams: [Team {
+            id: 10, name: "ops", email: ""
+            members: [Member { user_id: VIEWER, admin: false }, Member { user_id: NOBODY, admin: true }]
+        }]
+        accounts: [Account { id: 20, name: "robot", role: .Viewer, disabled: false, tokens: [] }]
+        ..Directory.new()
+    }
+}
+
+priv fn with_rules(move directory: Directory, move place: Place, move rules: Vec<Rule>) -> Directory {
+    directory.places.push(PlaceRules { place, rules })
+    directory
+}
+
+priv struct Row {
+    what: str
+    actions: Vec<Action>
+    target: Target
+    admin: bool
+    editor: bool
+    viewer: bool
+    nobody: bool
+    server: bool
+}
+
+priv fn row(what: str, move actions: Vec<Action>, move target: Target, allowed: str) -> Row {
+    Row {
+        what: what.clone(), actions, target, admin: allowed.contains("A"), editor: allowed.contains("E")
+        viewer: allowed.contains("V"), nobody: allowed.contains("N"), server: allowed.contains("S")
+    }
+}
+
+priv fn change_actions() -> Vec<Action> { [.Create, .Edit, .Delete] }
+
+priv fn root_dashboard() -> Target { .Dashboard { uid: "d", within: [] } }
+
+priv fn root_folder() -> Target { .Folder { uid: "f", within: [] } }
+
+priv fn documented_matrix() -> Vec<Row> {
+    [
+        row("view dashboards", [.View], root_dashboard(), "AEV")
+        row("change dashboards", change_actions(), root_dashboard(), "AE")
+        row("dashboard permissions", [.Permissions, .Share], root_dashboard(), "A")
+        row("view folders", [.View], root_folder(), "AEV")
+        row("change folders", change_actions(), root_folder(), "AE")
+        row("folder permissions", [.Permissions], root_folder(), "A")
+        row("view playlists", [.View], .Playlists, "AEV")
+        row("change playlists", change_actions(), .Playlists, "AE")
+        row("view library panels", [.View], .LibraryPanels, "AEV")
+        row("change library panels", change_actions(), .LibraryPanels, "AE")
+        row("view annotations", [.View], .Annotations, "AEV")
+        row("change annotations", change_actions(), .Annotations, "AE")
+        row("view snapshots", [.View], .Snapshots, "AEV")
+        row("change snapshots", change_actions(), .Snapshots, "AE")
+        row("view alerting", [.View], .Alerting, "AEV")
+        row("change alerting", change_actions(), .Alerting, "AE")
+        row("view alert rules", [.View], .AlertRule { within: ["f"] }, "AEV")
+        row("change alert rules", change_actions(), .AlertRule { within: ["f"] }, "AE")
+        row("explore", [.View], .Explore, "AE")
+        row("query sources", [.Query], .Source { uid: "s" }, "AEV")
+        row("change sources", [.View, .Create, .Edit, .Delete, .Permissions], .Source { uid: "s" }, "A")
+        row("users", [.View, .Create, .Edit, .Delete], .Users, "AS")
+        row("teams", [.View, .Create, .Edit, .Delete], .Teams, "A")
+        row("view organization", [.View], .Organization, "AEV")
+        row("change organization", [.Edit], .Organization, "A")
+        row("plugins", [.View, .Create, .Edit, .Delete], .Plugins, "A")
+        row("accounts", [.View, .Create, .Edit, .Delete], .Accounts, "A")
+        row("one account", [.View, .Edit, .Delete, .Permissions], .Account { id: 20 }, "A")
+        row("audit", [.View], .Audit, "AS")
+        row("server", [.View, .Create, .Edit, .Delete], .Server, "S")
+    ]
+}
+
+test "every cell of the role matrix" {
+    let directory = staff()
+    let wrong: Vec<str> = []
+    for line in documented_matrix() {
+        let cells: Vec<(u64, bool)> = [
+            (ADMIN, line.admin), (EDITOR, line.editor), (VIEWER, line.viewer), (NOBODY, line.nobody), (SERVER, line.server)
+        ]
+        for action in line.actions {
+            for cell in cells {
+                if directory.can(.User { id: cell.0 }, action, line.target) != cell.1 {
+                    wrong.push("${line.what}, $action, user ${cell.0}")
+                }
+            }
+        }
+    }
+    assert wrong == []
+}
+
+test "an action outside the matrix is refused, even to an administrator" {
+    let directory = staff()
+    let ada = Actor.User { id: ADMIN }
+    assert !directory.can(ada, .Query, .Explore)
+    assert !directory.can(ada, .Share, root_folder())
+    assert !directory.can(ada, .Permissions, .Playlists)
+    assert !directory.can(ada, .Delete, .Organization)
+    assert !directory.can(ada, .Delete, .Audit)
+    assert !directory.can(ada, .Edit, .Team { id: 999 })
+    assert !directory.can(ada, .Edit, .Account { id: 999 })
+}
+
+test "strangers and disabled users get nothing" {
+    let directory = staff()
+    directory.users[0].disabled = true
+    directory.accounts[0].disabled = true
+    for line in documented_matrix() {
+        for action in Action.all() {
+            assert !directory.can(.Nobody, action, line.target)
+            assert !directory.can(.Anonymous, action, line.target)
+            assert !directory.can(.User { id: 999 }, action, line.target)
+            assert !directory.can(.User { id: ADMIN }, action, line.target)
+            assert !directory.can(.Account { id: 20 }, action, line.target)
+        }
+    }
+}
+
+test "the anonymous option gives exactly the viewer role" {
+    let directory = staff()
+    directory.settings.anonymous_viewer = true
+    for line in documented_matrix() {
+        for action in line.actions { assert directory.can(.Anonymous, action, line.target) == line.viewer }
+    }
+}
+
+test "a service account follows its role" {
+    let directory = staff()
+    for line in documented_matrix() {
+        for action in line.actions { assert directory.can(.Account { id: 20 }, action, line.target) == line.viewer }
+    }
+}
+
+priv fn level_matches(directory: Directory, id: u64, target: Target, held: Option<Level>) -> bool {
+    let actor = Actor.User { id }
+    directory.can(actor, .View, target) == at_least(held, .View)
+        && directory.can(actor, .Edit, target) == at_least(held, .Edit)
+        && directory.can(actor, .Delete, target) == at_least(held, .Edit)
+        && directory.can(actor, .Permissions, target) == at_least(held, .Admin)
+}
+
+test "each level given to a role, a team or a user gives that level" {
+    let holders: Vec<Grantee> = [.Role { role: .Viewer }, .Team { id: 10 }, .User { id: VIEWER }]
+    for to in holders {
+        for level in Level.all() {
+            let directory = with_rules(staff(), .Folder { uid: "f" }, [Rule { to, level }])
+            assert level_matches(directory, VIEWER, root_folder(), .Some(level))
+            assert level_matches(directory, VIEWER, .Dashboard { uid: "d", within: ["f"] }, .Some(level))
+            assert level_matches(directory, VIEWER, .Dashboard { uid: "d", within: ["deep", "mid", "f"] }, .Some(level))
+            assert level_matches(directory, EDITOR, root_folder(), .None)
+            assert level_matches(directory, ADMIN, root_folder(), .Some(.Admin))
+        }
+    }
+}
+
+test "the highest permission wins and a child cannot lower it" {
+    let view = with_rules(staff(), .Folder { uid: "f" }, [
+        Rule { to: .Role { role: .Viewer }, level: .View }, Rule { to: .Team { id: 10 }, level: .Edit }
+    ])
+    assert level_matches(view, VIEWER, root_folder(), .Some(.Edit))
+    let child = with_rules(move view, .Folder { uid: "sub" }, [Rule { to: .User { id: VIEWER }, level: .View }])
+    assert level_matches(child, VIEWER, .Folder { uid: "sub", within: ["f"] }, .Some(.Edit))
+}
+
+test "a permission on a child does not reach its parent or its siblings" {
+    let directory = with_rules(staff(), .Folder { uid: "f" }, [])
+    let given = with_rules(move directory, .Folder { uid: "sub" }, [Rule { to: .User { id: VIEWER }, level: .Admin }])
+    assert level_matches(given, VIEWER, .Folder { uid: "sub", within: ["f"] }, .Some(.Admin))
+    assert level_matches(given, VIEWER, .Dashboard { uid: "d", within: ["sub", "f"] }, .Some(.Admin))
+    assert level_matches(given, VIEWER, root_folder(), .None)
+    assert level_matches(given, VIEWER, .Folder { uid: "other", within: ["f"] }, .None)
+}
+
+test "creating needs edit on the folder that receives" {
+    let directory = with_rules(staff(), .Folder { uid: "f" }, [Rule { to: .User { id: VIEWER }, level: .Edit }])
+    let inside = Target.Dashboard { uid: "", within: ["f"] }
+    assert directory.can(.User { id: VIEWER }, .Create, inside)
+    assert !directory.can(.User { id: EDITOR }, .Create, inside)
+    assert !directory.can(.User { id: VIEWER }, .Create, root_dashboard())
+    assert directory.can_move(.User { id: ADMIN }, root_dashboard(), inside)
+    assert !directory.can_move(.User { id: EDITOR }, root_dashboard(), inside)
+}
+
+test "a dashboard uid is not a folder uid" {
+    let directory = with_rules(staff(), .Folder { uid: "x" }, [Rule { to: .User { id: NOBODY }, level: .Admin }])
+    assert !directory.can(.User { id: NOBODY }, .View, .Dashboard { uid: "x", within: [] })
+}
+
+test "a folder path that is too deep, broken or circular gives no path" {
+    let parents: Map<str, str> = Map.new()
+    parents.insert("a", "")
+    parents.insert("b", "a")
+    parents.insert("c", "b")
+    parents.insert("d", "c")
+    parents.insert("e", "d")
+    parents.insert("lost", "gone")
+    parents.insert("loop", "loop")
+    let deepest: Vec<str> = ["d", "c", "b", "a"]
+    assert folder_path(parents, "d") == .Some(deepest)
+    assert folder_path(parents, "") == .Some([])
+    assert folder_path(parents, "e") == .None
+    assert folder_path(parents, "lost") == .None
+    assert folder_path(parents, "loop") == .None
+    assert !staff().can(.User { id: EDITOR }, .View, .Dashboard { uid: "x", within: ["e", "d", "c", "b", "a"] })
+}
+
+test "data source rules replace the defaults and never lock an administrator out" {
+    let source = Target.Source { uid: "s" }
+    for level in Level.all() {
+        let directory = with_rules(staff(), .Source { uid: "s" }, [Rule { to: .Team { id: 10 }, level }])
+        let vic = Actor.User { id: VIEWER }
+        assert directory.can(vic, .Query, source)
+        assert directory.can(vic, .Edit, source) == level.reaches(.Edit)
+        assert directory.can(vic, .Permissions, source) == level.reaches(.Admin)
+        assert !directory.can(vic, .Create, source)
+        assert !directory.can(.User { id: EDITOR }, .Query, source)
+        assert directory.can(.User { id: ADMIN }, .Permissions, source)
+    }
+}
+
+test "a team administrator edits that team only and cannot delete it" {
+    let directory = staff()
+    let lead = Actor.User { id: NOBODY }
+    let team = Target.Team { id: 10 }
+    assert directory.can(lead, .View, team)
+    assert directory.can(lead, .Edit, team)
+    assert !directory.can(lead, .Delete, team)
+    assert !directory.can(lead, .Create, .Teams)
+    assert directory.can(.User { id: VIEWER }, .View, team)
+    assert !directory.can(.User { id: VIEWER }, .Edit, team)
+    assert !directory.can(.User { id: EDITOR }, .View, team)
+}
+
+test "a permission on a service account" {
+    for level in Level.all() {
+        let directory = with_rules(staff(), .Account { id: 20 }, [Rule { to: .User { id: EDITOR }, level }])
+        let eve = Actor.User { id: EDITOR }
+        assert directory.can(eve, .View, .Account { id: 20 })
+        assert directory.can(eve, .Edit, .Account { id: 20 }) == level.reaches(.Edit)
+        assert directory.can(eve, .Delete, .Account { id: 20 }) == level.reaches(.Admin)
+        assert !directory.can(eve, .View, .Accounts)
+    }
+}
+
+test "a public link opens one dashboard to read and nothing else" {
+    let directory = staff()
+    directory.links.push(PublicLink { dashboard_uid: "d", token: "t0k", paused: false, picks_time: false, shows_annotations: false })
+    let guest = Actor.Link { token: "t0k" }
+    assert directory.can(guest, .View, root_dashboard())
+    assert !directory.can(guest, .Edit, root_dashboard())
+    assert !directory.can(guest, .View, .Dashboard { uid: "other", within: [] })
+    assert !directory.can(guest, .View, .Folder { uid: "d", within: [] })
+    assert !directory.can(guest, .Query, .Source { uid: "s" })
+    assert !directory.can(.Link { token: "" }, .View, root_dashboard())
+    directory.links[0].paused = true
+    assert !directory.can(guest, .View, root_dashboard())
+}

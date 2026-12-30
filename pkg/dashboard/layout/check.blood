@@ -1,0 +1,105 @@
+namespace dashboard
+
+priv const TALLEST: i64 = 500
+priv const DEEPEST_ROW: i64 = 100_000
+priv const MOST_PANELS: u64 = 500
+priv const MOST_VARIABLES: u64 = 100
+priv const MOST_QUERIES: u64 = 50
+priv const MOST_TAGS: u64 = 50
+priv const LONGEST_UID: u64 = 64
+priv const LONGEST_TITLE: u64 = 500
+priv const WIDEST_OFFSET: i64 = 840
+priv const LONGEST_REFRESH: i64 = 86_400_000
+priv const LONGEST_INSTANT: u64 = 100
+priv const SAMPLE_NOW: i64 = 1_700_000_000_000
+
+@derive(Eq, Show)
+pub struct Invalid { pub reason: str }
+
+pub fn is_safe_uid(uid: str) -> bool {
+    if uid.is_empty() || uid.len() > LONGEST_UID { return false }
+    for byte in std.bytes.of_str(uid) { if !std.text.is_ascii_alnum(byte) && byte != 45 && byte != 95 { return false } }
+    true
+}
+
+pub fn Dashboard.check(board: Dashboard) fails { Invalid } {
+    check_uid(board.uid)?
+    check_title(board.title)?
+    if !board.folder_uid.is_empty() { check_uid(board.folder_uid)? }
+    if board.tags.len() > MOST_TAGS { fail Invalid { reason: "a dashboard has at most $MOST_TAGS tags" } }
+    if board.refresh_ms < 0 || board.refresh_ms > LONGEST_REFRESH { fail Invalid { reason: "the refresh interval is out of range" } }
+    if board.offset_minutes < -WIDEST_OFFSET || board.offset_minutes > WIDEST_OFFSET { fail Invalid { reason: "the time zone offset is out of range" } }
+    if board.from.len() > LONGEST_INSTANT || board.to.len() > LONGEST_INSTANT { fail Invalid { reason: "the time range is too long to read" } }
+    window.TimeRange.parse(board.from, board.to, SAMPLE_NOW) catch {
+        std.Malformed { .. } => fail Invalid { reason: "the time range ${board.from} to ${board.to} cannot be read" }
+    }
+    check_variables(board.variables)?
+    check_layout(board.panels)?
+}
+
+pub fn check_layout(panels: [Panel]) fails { Invalid } {
+    if panels.len() > MOST_PANELS { fail Invalid { reason: "a dashboard has at most $MOST_PANELS panels" } }
+    let ids: Set<u64> = Set.new()
+    for panel in panels {
+        if panel.id == 0 { fail Invalid { reason: "a panel needs an id above zero" } }
+        if !ids.insert(panel.id) { fail Invalid { reason: "two panels have the id ${panel.id}" } }
+        if panel.title.len() > LONGEST_TITLE { fail Invalid { reason: "the title of panel ${panel.id} is too long" } }
+        if panel.queries.len() > MOST_QUERIES { fail Invalid { reason: "panel ${panel.id} has more than $MOST_QUERIES queries" } }
+        if !panel.place.fits() { fail Invalid { reason: "panel ${panel.id} does not fit in $COLUMNS columns" } }
+        check_refs(panel)?
+    }
+    for i in 0..panels.len() {
+        for j in i + 1..panels.len() {
+            if panels[i].place.overlaps(panels[j].place) {
+                fail Invalid { reason: "panels ${panels[i].id} and ${panels[j].id} overlap" }
+            }
+        }
+    }
+}
+
+priv fn Place.fits(place: Place) -> bool {
+    place.x >= 0 && place.w >= 1 && place.x < COLUMNS && place.w <= COLUMNS - place.x
+        && place.y >= 0 && place.y <= DEEPEST_ROW && place.h >= 1 && place.h <= TALLEST
+}
+
+priv fn check_refs(panel: Panel) fails { Invalid } {
+    let refs: Set<str> = Set.new()
+    for query in panel.queries {
+        if !refs.insert(query.ref_id.clone()) { fail Invalid { reason: "panel ${panel.id} has two queries named ${query.ref_id}" } }
+    }
+}
+
+priv fn check_variables(variables: [Variable]) fails { Invalid } {
+    if variables.len() > MOST_VARIABLES { fail Invalid { reason: "a dashboard has at most $MOST_VARIABLES variables" } }
+    let names: Set<str> = Set.new()
+    for one in variables {
+        if !is_name(one.name) { fail Invalid { reason: "a variable name holds letters, digits and _ only" } }
+        if !names.insert(one.name.clone()) { fail Invalid { reason: "two variables are named ${one.name}" } }
+    }
+    let _ = in_dependency_order(variables)?
+}
+
+priv fn is_name(name: str) -> bool {
+    if name.is_empty() || name.len() > LONGEST_UID || name.starts_with("__") || std.text.is_ascii_digit(name.byte(0)) { return false }
+    for byte in std.bytes.of_str(name) { if !std.text.is_ascii_alnum(byte) && byte != 95 { return false } }
+    true
+}
+
+priv fn check_uid(uid: str) fails { Invalid } {
+    if !is_safe_uid(uid) { fail Invalid { reason: "a uid holds up to $LONGEST_UID letters, digits, - and _" } }
+}
+
+priv fn check_title(title: str) fails { Invalid } {
+    if title.trim().is_empty() || title.len() > LONGEST_TITLE { fail Invalid { reason: "a title of up to $LONGEST_TITLE bytes is needed" } }
+}
+
+pub fn Folder.check(folder: Folder) fails { Invalid } {
+    check_uid(folder.uid)?
+    check_title(folder.title)?
+}
+
+pub fn Playlist.check(playlist: Playlist) fails { Invalid } {
+    check_uid(playlist.uid)?
+    check_title(playlist.name)?
+    if playlist.every_ms < window.SECOND || playlist.every_ms > window.DAY { fail Invalid { reason: "a playlist moves on every second to every day" } }
+}

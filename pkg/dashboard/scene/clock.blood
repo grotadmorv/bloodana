@@ -1,0 +1,54 @@
+namespace dashboard
+
+@derive(Eq, Show)
+pub struct PanelTime {
+    pub range: window.TimeRange
+    pub note: str
+}
+
+pub fn read_range(from: str, to: str, now_ms: i64, offset_minutes: i64) -> window.TimeRange fails { std.Malformed } {
+    let from_ms = read_edge(from, now_ms, offset_minutes, .Start)?
+    let to_ms = read_edge(to, now_ms, offset_minutes, .End)?
+    if from_ms >= to_ms { fail std.Malformed { at: 0 } }
+    window.TimeRange { from_ms, to_ms }
+}
+
+pub fn is_relative(from: str, to: str) -> bool { from.trim().starts_with("now") && to.trim().starts_with("now") }
+
+pub fn Panel.time(panel: Panel, range: window.TimeRange, relative: bool, now_ms: i64, offset_minutes: i64) -> PanelTime {
+    if !relative { return PanelTime { range, note: "" } }
+    let notes: Vec<str> = []
+    let own = range
+    if !panel.time_from.is_empty() {
+        own = own_range(panel.time_from, now_ms, offset_minutes) catch {
+            std.Malformed { .. } => return PanelTime { range, note: "the panel time ${panel.time_from} cannot be read" }
+        }
+        notes.push("Last ${panel.time_from}")
+    }
+    if !panel.time_shift.is_empty() {
+        own = shifted_range(own, panel.time_shift, offset_minutes) catch {
+            std.Malformed { .. } => return PanelTime { range, note: "the time shift ${panel.time_shift} cannot be read" }
+        }
+        notes.push("shifted by -${panel.time_shift}")
+    }
+    PanelTime { range: own, note: std.text.join(notes, ", ") }
+}
+
+priv fn own_range(length: str, now_ms: i64, offset_minutes: i64) -> window.TimeRange fails { std.Malformed } {
+    let from = if length.starts_with("now") { length.clone() } else { "now-$length" }
+    read_range(from, "now", now_ms, offset_minutes)?
+}
+
+priv fn shifted_range(range: window.TimeRange, shift: str, offset_minutes: i64) -> window.TimeRange fails { std.Malformed } {
+    let from_ms = read_edge("now-$shift", range.from_ms, offset_minutes, .Start)?
+    let to_ms = read_edge("now-$shift", range.to_ms, offset_minutes, .End)?
+    if from_ms >= to_ms { fail std.Malformed { at: 0 } }
+    window.TimeRange { from_ms, to_ms }
+}
+
+priv fn read_edge(text: str, now_ms: i64, offset_minutes: i64, edge: window.Edge) -> i64 fails { std.Malformed } {
+    if text.len() > LONGEST_INSTANT { fail std.Malformed { at: LONGEST_INSTANT } }
+    if !text.trim().starts_with("now") { return window.parse_instant(text, now_ms, edge)? }
+    let offset = std.num.clamp(offset_minutes, -WIDEST_OFFSET, WIDEST_OFFSET) * window.MINUTE
+    window.parse_instant(text, now_ms + offset, edge)? - offset
+}

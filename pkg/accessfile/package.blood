@@ -1,0 +1,7 @@
+Package {
+    name: "accessfile"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Random]
+    deps: [Dep { name: "access" }]
+}

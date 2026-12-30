@@ -1,0 +1,123 @@
+namespace dashboard
+
+priv const MOST_DASHBOARDS: u64 = 5_000
+priv const MOST_FOLDERS: u64 = 1_000
+priv const MOST_SHARED: u64 = 1_000
+
+pub struct Shelf {
+    pub dashboards: Vec<Dashboard>
+    pub folders: Vec<Folder>
+    pub library: Vec<Panel>
+    pub playlists: Vec<Playlist>
+    pub annotations: Vec<Annotation>
+    pub fixed: Vec<str>
+}
+
+pub fn Shelf.empty() -> Shelf {
+    Shelf { dashboards: [], folders: [], library: [], playlists: [], annotations: [], fixed: [] }
+}
+
+pub fn Shelf.dashboard(shelf: Shelf, uid: str) -> Dashboard fails { StoreFailure } {
+    shelf.find_dashboard(uid) ?? fail StoreFailure.Missing { uid: uid.clone() }
+}
+
+pub fn Shelf.find_dashboard(shelf: Shelf, uid: str) -> Option<Dashboard> {
+    for board in shelf.dashboards { if board.uid == uid { return .Some(board.clone()) } }
+    .None
+}
+
+pub fn Shelf.plan_save(shelf: Shelf, board: Dashboard, based_on: u64) -> Dashboard fails { StoreFailure } {
+    board.check() catch { Invalid { reason } => fail refused(reason) }
+    refuse_fixed(shelf, board.uid)?
+    if !board.folder_uid.is_empty() && find_folder(shelf.folders, board.folder_uid).is_none() { fail refused("the folder does not exist") }
+    let known = shelf.find_dashboard(board.uid)
+    let version: u64 = if known is .Some(old) { old.version } else { 0 }
+    if version == 0 && based_on > 0 { fail StoreFailure.Missing { uid: board.uid.clone() } }
+    if version != based_on { fail StoreFailure.Conflict { version } }
+    if version == 0 && shelf.dashboards.len() >= MOST_DASHBOARDS { fail refused("there are already $MOST_DASHBOARDS dashboards") }
+    Dashboard { version: version + 1, ..board.clone() }
+}
+
+pub fn Shelf.put_dashboard(mut shelf: Shelf, board: Dashboard) {
+    if shelf.dashboards.find_index({ known => known.uid == board.uid }) is .Some(at) {
+        shelf.dashboards[at] = board.clone()
+    } else {
+        shelf.dashboards.push(board.clone())
+    }
+}
+
+pub fn Shelf.plan_delete(shelf: Shelf, uid: str) fails { StoreFailure } {
+    let _ = shelf.dashboard(uid)?
+    refuse_fixed(shelf, uid)?
+}
+
+pub fn Shelf.drop_dashboard(mut shelf: Shelf, uid: str) { shelf.dashboards.retain({ known => known.uid != uid }) }
+
+pub fn Shelf.plan_folder(shelf: Shelf, folder: Folder) fails { StoreFailure } {
+    folder.check() catch { Invalid { reason } => fail refused(reason) }
+    refuse_fixed(shelf, folder.uid)?
+    let next = Shelf { folders: shelf.folders.clone(), ..Shelf.empty() }
+    next.put_folder(folder)
+    if next.folders.len() > MOST_FOLDERS { fail refused("there are already $MOST_FOLDERS folders") }
+    if folder.parent_uid.is_empty() { return deep_enough(next.folders)? }
+    if find_folder(shelf.folders, folder.parent_uid).is_none() && folder.parent_uid != folder.uid { fail refused("the parent folder does not exist") }
+    for above in folder_line(next.folders, folder.parent_uid) {
+        if above.uid == folder.uid { fail refused("a folder cannot be inside itself") }
+    }
+    deep_enough(next.folders)?
+}
+
+pub fn Shelf.put_folder(mut shelf: Shelf, folder: Folder) {
+    shelf.folders.retain({ known => known.uid != folder.uid })
+    shelf.folders.push(folder.clone())
+}
+
+pub fn Shelf.plan_delete_folder(shelf: Shelf, uid: str) fails { StoreFailure } {
+    if find_folder(shelf.folders, uid).is_none() { fail StoreFailure.Missing { uid: uid.clone() } }
+    refuse_fixed(shelf, uid)?
+    for board in shelf.dashboards { if board.folder_uid == uid { fail refused("the folder still holds dashboards") } }
+    for folder in shelf.folders { if folder.parent_uid == uid { fail refused("the folder still holds folders") } }
+}
+
+pub fn Shelf.drop_folder(mut shelf: Shelf, uid: str) { shelf.folders.retain({ known => known.uid != uid }) }
+
+pub fn Shelf.plan_library_panel(shelf: Shelf, panel: Panel) fails { StoreFailure } {
+    if !is_safe_uid(panel.library_uid) { fail refused("a library panel needs a uid of letters, digits, - and _") }
+    if panel.title.trim().is_empty() { fail refused("a library panel needs a title") }
+    check_layout([Panel { id: 1, ..panel.clone() }]) catch { Invalid { reason } => fail refused(reason) }
+    let is_new = shelf.library.find_index({ known => known.library_uid == panel.library_uid }).is_none()
+    if is_new && shelf.library.len() >= MOST_SHARED { fail refused("there are already $MOST_SHARED library panels") }
+}
+
+pub fn Shelf.put_library_panel(mut shelf: Shelf, panel: Panel) {
+    shelf.library.retain({ known => known.library_uid != panel.library_uid })
+    shelf.library.push(panel.clone())
+}
+
+pub fn Shelf.plan_playlist(shelf: Shelf, playlist: Playlist) fails { StoreFailure } {
+    playlist.check() catch { Invalid { reason } => fail refused(reason) }
+    let is_new = shelf.playlists.find_index({ known => known.uid == playlist.uid }).is_none()
+    if is_new && shelf.playlists.len() >= MOST_SHARED { fail refused("there are already $MOST_SHARED playlists") }
+}
+
+pub fn Shelf.put_playlist(mut shelf: Shelf, playlist: Playlist) {
+    shelf.playlists.retain({ known => known.uid != playlist.uid })
+    shelf.playlists.push(playlist.clone())
+}
+
+pub fn Snapshot.check(snapshot: Snapshot) fails { StoreFailure } {
+    if !is_safe_uid(snapshot.key) { fail refused("a snapshot needs a key of letters, digits, - and _") }
+    snapshot.dashboard.check() catch { Invalid { reason } => fail refused(reason) }
+}
+
+priv fn deep_enough(folders: [Folder]) fails { StoreFailure } {
+    for folder in folders {
+        if folder_line(folders, folder.uid).len() > DEEPEST_FOLDER { fail refused("folders nest up to $DEEPEST_FOLDER levels") }
+    }
+}
+
+priv fn refuse_fixed(shelf: Shelf, uid: str) fails { StoreFailure } {
+    if shelf.fixed.contains(uid) { fail refused("$uid comes from the provisioning files") }
+}
+
+priv fn refused(reason: str) -> StoreFailure { .Refused { reason: reason.clone() } }

@@ -1,0 +1,42 @@
+namespace dashboard
+
+priv const MOST_ANNOTATIONS: u64 = 20_000
+priv const LONGEST_NOTE: u64 = 10_000
+
+pub fn Shelf.plan_annotation(shelf: Shelf, one: Annotation) -> Annotation fails { StoreFailure } {
+    if !one.dashboard_uid.is_empty() && !is_safe_uid(one.dashboard_uid) { fail refused("the dashboard uid is not valid") }
+    if one.text.len() > LONGEST_NOTE || one.tags.len() > MOST_TAGS { fail refused("the annotation is too long") }
+    if one.to_ms < one.from_ms { fail refused("the annotation ends before it starts") }
+    if one.id == 0 {
+        let last: u64 = 0
+        for known in shelf.annotations { last = std.num.max(last, known.id) }
+        return Annotation { id: last + 1, ..one.clone() }
+    }
+    refuse_unknown_note(shelf, one.id)?
+    one.clone()
+}
+
+pub fn Shelf.put_annotation(mut shelf: Shelf, one: Annotation) -> Option<u64> {
+    if shelf.annotations.find_index({ known => known.id == one.id }) is .Some(at) {
+        shelf.annotations[at] = one.clone()
+        return .None
+    }
+    shelf.annotations.push(one.clone())
+    if shelf.annotations.len() <= MOST_ANNOTATIONS { return .None }
+    let oldest = shelf.annotations[0].id
+    for known in shelf.annotations { oldest = std.num.min(oldest, known.id) }
+    shelf.drop_annotation(oldest)
+    .Some(oldest)
+}
+
+pub fn Shelf.plan_delete_annotation(shelf: Shelf, id: u64) fails { StoreFailure } { refuse_unknown_note(shelf, id)? }
+
+pub fn Shelf.drop_annotation(mut shelf: Shelf, id: u64) { shelf.annotations.retain({ known => known.id != id }) }
+
+pub fn Shelf.annotations_in(shelf: Shelf, range: window.TimeRange) -> Vec<Annotation> {
+    [one.clone() for one in shelf.annotations if one.touches(range)]
+}
+
+priv fn refuse_unknown_note(shelf: Shelf, id: u64) fails { StoreFailure } {
+    if shelf.annotations.find_index({ known => known.id == id }).is_none() { fail StoreFailure.Missing { uid: "$id" } }
+}

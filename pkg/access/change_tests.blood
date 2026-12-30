@@ -1,0 +1,163 @@
+namespace access
+
+priv fn as_user(id: u64) -> Actor { .User { id } }
+
+priv fn after(directory: Directory, id: u64, move change: Change) -> Directory fails { Refusal } {
+    directory.apply(as_user(id), change, 1000)?.directory
+}
+
+priv fn refusal(directory: Directory, actor: Actor, move change: Change) -> Option<Refusal> {
+    (try directory.apply(actor, change, 1000)).err()
+}
+
+priv fn is_invalid(refused: Option<Refusal>) -> bool { refused is .Some(.Invalid { .. }) }
+
+priv fn found<T>(move value: Option<T>) -> T fails { Refusal } {
+    match move value {
+        .Some(held) => held
+        .None => fail Refusal.Missing
+    }
+}
+
+priv fn new_user(login: str) -> Change {
+    .AddUser { login: login.clone(), name: "", email: "", role: .Viewer, password_hash: "h" }
+}
+
+test "only the documented roles may change people" {
+    let directory = staff()
+    for id in [EDITOR, VIEWER, NOBODY] {
+        assert refusal(directory, as_user(id), new_user("zoe")) == .Some(.Denied)
+        assert refusal(directory, as_user(id), .SetRole { id, role: .Admin }) == .Some(.Denied)
+        assert refusal(directory, as_user(id), .AddTeam { name: "x", email: "" }) == .Some(.Denied)
+        assert refusal(directory, as_user(id), .SetSettings { settings: directory.settings.clone() }) == .Some(.Denied)
+    }
+    assert refusal(directory, .Anonymous, new_user("zoe")) == .Some(.Denied)
+    let added = after(directory, ADMIN, new_user("zoe"))?
+    assert added.user_named("ZOE").is_some()
+    assert added.version == directory.version + 1
+}
+
+test "an organization administrator is not a server administrator" {
+    let directory = staff()
+    assert refusal(directory, as_user(ADMIN), .SetServerAdmin { id: ADMIN, on: true }) == .Some(.Denied)
+    assert refusal(directory, as_user(ADMIN), .SetPassword { id: SERVER, password_hash: "x" }) == .Some(.Denied)
+    assert refusal(directory, as_user(ADMIN), .RemoveUser { id: SERVER }) == .Some(.Denied)
+    assert refusal(directory, as_user(ADMIN), .SetDisabled { id: SERVER, on: true }) == .Some(.Denied)
+}
+
+test "the last administrator stays" {
+    let directory = staff()
+    assert refusal(directory, as_user(ADMIN), .SetRole { id: ADMIN, role: .Viewer }) == .Some(.LastAdmin)
+    assert refusal(directory, as_user(SERVER), .SetDisabled { id: ADMIN, on: true }) == .Some(.LastAdmin)
+    assert refusal(directory, as_user(SERVER), .RemoveUser { id: ADMIN }) == .Some(.LastAdmin)
+    assert refusal(directory, as_user(SERVER), .RemoveUser { id: SERVER }) == .Some(.LastAdmin)
+    assert refusal(directory, as_user(SERVER), .SetServerAdmin { id: SERVER, on: false }) == .Some(.LastAdmin)
+    let two = after(directory, ADMIN, .SetRole { id: EDITOR, role: .Admin })?
+    assert found(after(two, ADMIN, .SetRole { id: ADMIN, role: .Viewer })?.user(ADMIN))?.role is .Viewer
+}
+
+test "a disabled administrator does not count" {
+    let directory = after(staff(), ADMIN, .SetRole { id: EDITOR, role: .Admin })?
+    let disabled = after(directory, SERVER, .SetDisabled { id: EDITOR, on: true })?
+    assert refusal(disabled, as_user(ADMIN), .SetRole { id: ADMIN, role: .Editor }) == .Some(.LastAdmin)
+}
+
+test "logins and emails are unique across each other" {
+    let directory = after(staff(), SERVER, .EditUser { id: ADMIN, login: "ada", name: "Ada", email: "ada@example.org" })?
+    assert is_invalid(refusal(directory, as_user(ADMIN), new_user("ADA")))
+    assert is_invalid(refusal(directory, as_user(ADMIN), new_user("Ada@Example.org")))
+    for bad in ["", " ", "a b", "a\nb", "é", std.text.repeat("a", 191)] {
+        assert is_invalid(refusal(directory, as_user(ADMIN), new_user(bad)))
+    }
+    assert refusal(directory, as_user(VIEWER), .EditUser { id: ADMIN, login: "x", name: "", email: "" }) == .Some(.Denied)
+    assert found(after(directory, VIEWER, .EditUser { id: VIEWER, login: "vic", name: "Vic", email: "" })?.user(VIEWER))?.name == "Vic"
+}
+
+test "removing a user or a team removes what it held" {
+    let rules: Vec<Rule> = [Rule { to: .User { id: VIEWER }, level: .Edit }, Rule { to: .Team { id: 10 }, level: .Admin }]
+    let directory = after(staff(), ADMIN, .SetRules { target: root_folder(), rules })?
+    let gone = after(directory, SERVER, .RemoveUser { id: VIEWER })?
+    assert found(gone.team(10))?.members.len() == 1
+    let left: Vec<Rule> = [Rule { to: .Team { id: 10 }, level: .Admin }]
+    assert gone.rules(.Folder { uid: "f" }) == .Some(left)
+    assert after(gone, ADMIN, .RemoveTeam { id: 10 })?.rules(.Folder { uid: "f" }) == .Some([])
+    let fresh = gone.apply(as_user(ADMIN), new_user("new"), 1)?
+    assert fresh.id == 100
+    assert gone.next_id == 100
+}
+
+test "a team administrator manages the members" {
+    let directory = staff()
+    let lead = as_user(NOBODY)
+    let grown = directory.apply(lead, .SetMember { team_id: 10, user_id: EDITOR, admin: false }, 1)?.directory
+    assert grown.can(as_user(EDITOR), .View, .Team { id: 10 })
+    assert !grown.apply(lead, .DropMember { team_id: 10, user_id: EDITOR }, 1)?.directory.can(as_user(EDITOR), .View, .Team { id: 10 })
+    assert refusal(directory, lead, .SetMember { team_id: 10, user_id: 999, admin: false }) == .Some(.Missing)
+    assert refusal(directory, lead, .RemoveTeam { id: 10 }) == .Some(.Denied)
+    assert refusal(directory, as_user(VIEWER), .SetMember { team_id: 10, user_id: VIEWER, admin: true }) == .Some(.Denied)
+}
+
+test "permissions need the admin level on the place" {
+    let rules: Vec<Rule> = [Rule { to: .User { id: VIEWER }, level: .Admin }]
+    let directory = staff()
+    assert refusal(directory, as_user(EDITOR), .SetRules { target: root_folder(), rules: rules.clone() }) == .Some(.Denied)
+    let given = after(directory, ADMIN, .SetRules { target: root_folder(), rules: rules.clone() })?
+    assert !given.can(as_user(EDITOR), .View, root_folder())
+    let back = after(given, VIEWER, .ResetRules { target: root_folder() })?
+    assert back.can(as_user(EDITOR), .Edit, root_folder())
+}
+
+test "badly formed permissions are refused" {
+    let directory = staff()
+    let twice: Vec<Rule> = [Rule { to: .User { id: VIEWER }, level: .View }, Rule { to: .User { id: VIEWER }, level: .Admin }]
+    assert is_invalid(refusal(directory, as_user(ADMIN), .SetRules { target: root_folder(), rules: twice }))
+    let unknown: Vec<Rule> = [Rule { to: .Team { id: 999 }, level: .View }]
+    assert refusal(directory, as_user(ADMIN), .SetRules { target: root_folder(), rules: unknown }) == .Some(.Missing)
+    let nobody: Vec<Rule> = [Rule { to: .Role { role: .NoBasicRole }, level: .View }]
+    assert is_invalid(refusal(directory, as_user(ADMIN), .SetRules { target: root_folder(), rules: nobody }))
+    let to_role: Vec<Rule> = [Rule { to: .Role { role: .Editor }, level: .Edit }]
+    assert is_invalid(refusal(directory, as_user(ADMIN), .SetRules { target: .Account { id: 20 }, rules: to_role }))
+}
+
+test "a creator owns what is made at the top level only" {
+    let directory = after(staff(), EDITOR, .Created { target: root_dashboard() })?
+    assert directory.can(as_user(EDITOR), .Permissions, root_dashboard())
+    assert directory.can(as_user(VIEWER), .View, root_dashboard())
+    assert !directory.can(as_user(VIEWER), .Edit, root_dashboard())
+    let nested = Target.Dashboard { uid: "n", within: ["f"] }
+    assert !after(staff(), EDITOR, .Created { target: nested.clone() })?.can(as_user(EDITOR), .Permissions, nested)
+    assert is_invalid(refusal(directory, as_user(EDITOR), .Created { target: root_dashboard() }))
+    assert refusal(directory, as_user(VIEWER), .Created { target: .Folder { uid: "g", within: [] } }) == .Some(.Denied)
+}
+
+test "only an administrator shares, and a new link replaces the old one" {
+    let directory = staff()
+    assert refusal(directory, as_user(EDITOR), .Share { target: root_dashboard(), token: "one" }) == .Some(.Denied)
+    let first = after(directory, ADMIN, .Share { target: root_dashboard(), token: "one" })?
+    let second = after(first, ADMIN, .Share { target: root_dashboard(), token: "two" })?
+    assert second.link("one").is_none()
+    assert second.link("two").is_some()
+    let paused = after(second, ADMIN, .EditLink { target: root_dashboard(), paused: true, picks_time: true, shows_annotations: false })?
+    assert paused.link("two").is_none()
+    assert found(paused.link_for("d"))?.token == "two"
+    assert after(second, EDITOR, .Forget { target: root_dashboard() })?.link("two").is_none()
+}
+
+test "a delegate cannot raise a service account above his own role" {
+    let rules: Vec<Rule> = [Rule { to: .User { id: EDITOR }, level: .Edit }]
+    let directory = after(staff(), ADMIN, .SetRules { target: .Account { id: 20 }, rules })?
+    assert refusal(directory, as_user(EDITOR), .EditAccount { id: 20, name: "robot", role: .Admin, disabled: false }) == .Some(.Denied)
+    let edited = after(directory, EDITOR, .EditAccount { id: 20, name: "robot", role: .Editor, disabled: true })?
+    assert found(edited.account(20))?.disabled
+    assert refusal(directory, as_user(EDITOR), .RemoveAccount { id: 20 }) == .Some(.Denied)
+    let expired = Change.AddToken { account_id: 20, name: "t", hash: "h", expires_ms: .Some(1000) }
+    assert is_invalid(refusal(directory, as_user(EDITOR), move expired))
+}
+
+test "the trail names who did what, stays bounded and holds no secret" {
+    let directory = after(staff(), SERVER, .SetPassword { id: VIEWER, password_hash: "secret-hash" })?
+    let expected: Vec<Event> = [Event { at_ms: 1000, actor: "sam", what: "reset password", about: "user 3" }]
+    assert directory.changes == expected
+    for _ in 0..MOST_EVENTS + 10 { remember(mut directory.changes, Event { at_ms: 1, actor: "", what: "", about: "" }) }
+    assert directory.changes.len() == MOST_EVENTS
+}

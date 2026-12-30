@@ -1,5 +1,7 @@
 # Bloodana
 
+<picture><source media="(max-width: 600px)" srcset="docs/banner-phone.svg"><img src="docs/banner.svg" alt="A red graph scrolls in ASCII characters, crosses its threshold, and its alert goes from normal to firing and back." width="100%"></picture>
+
 The monitoring and observability platform, written in [Blood](https://blood-lang.org).
 
 The goal: query, visualize and alert on your metrics, wherever they are stored. Bloodana takes the concepts of [Grafana](https://github.com/grafana/grafana) and rebuilds them from scratch as one small native program.

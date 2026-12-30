@@ -1,0 +1,59 @@
+namespace loki
+
+priv const SCANNED: u64 = 2_000
+
+@derive(Copy, Eq, Show)
+pub enum Level { Critical, Error, Warning, Info, Debug, Trace, Unknown }
+
+pub fn Level.name(level: Level) -> str {
+    match level {
+        .Critical => "critical"
+        .Error => "error"
+        .Warning => "warning"
+        .Info => "info"
+        .Debug => "debug"
+        .Trace => "trace"
+        .Unknown => "unknown"
+    }
+}
+
+pub fn Level.from_word(word: str) -> Option<Level> {
+    match word.lower() {
+        "critical" | "crit" | "fatal" | "panic" | "alert" | "emerg" | "emergency" => .Some(.Critical)
+        "error" | "err" | "eror" => .Some(.Error)
+        "warning" | "warn" => .Some(.Warning)
+        "info" | "information" | "informational" | "notice" => .Some(.Info)
+        "debug" | "dbug" => .Some(.Debug)
+        "trace" => .Some(.Trace)
+        _ => .None
+    }
+}
+
+pub fn detect_level(labels: frame.Labels, line: str) -> Level {
+    let known: Vec<str> = ["detected_level", "level", "lvl", "severity", "severity_text"]
+    for name in known {
+        if labels.get(name) is .Some(word) { if Level.from_word(word) is .Some(level) { return level } }
+    }
+    let start = line[0..line.floor_char_boundary(std.num.min(line.len(), SCANNED))].clone()
+    let words = words_of(start)
+    for i in 0..words.len() {
+        if i + 1 < words.len() && known.contains(words[i].lower()) {
+            if Level.from_word(words[i + 1]) is .Some(level) { return level }
+        }
+    }
+    for word in words { if Level.from_word(word) is .Some(level) { return level } }
+    .Unknown
+}
+
+priv fn words_of(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let start: u64 = 0
+    for at in 0..text.len() {
+        let byte = text.byte(at)
+        if std.text.is_ascii_alnum(byte) || byte == 95 || byte > 127 { continue }
+        if at > start { words.push(text[start..at].clone()) }
+        start = at + 1
+    }
+    if start < text.len() { words.push(text[start..text.len()].clone()) }
+    words
+}

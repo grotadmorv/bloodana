@@ -1,0 +1,55 @@
+namespace expression
+
+priv const MOST_POINTS: i64 = 50_000
+
+@derive(Copy, Eq, Show)
+pub enum Upsample { Pad, Backfill, FillNan }
+
+@derive(Copy, Eq, Show)
+pub struct Resample {
+    pub from_ms: i64
+    pub to_ms: i64
+    pub step_ms: i64
+    pub down: Reducer
+    pub up: Upsample
+}
+
+pub fn Resample.apply(resample: Resample, items: [Item]) -> Vec<Item> fails { Invalid } {
+    if resample.step_ms <= 0 || resample.to_ms < resample.from_ms { fail Invalid { reason: "the resample window is empty" } }
+    if (resample.to_ms - resample.from_ms) / resample.step_ms > MOST_POINTS {
+        fail Invalid { reason: "the resample step is too short for this time range" }
+    }
+    let resampled: Vec<Item> = []
+    for item in items {
+        let .Points { points } = item.body else { fail Invalid { reason: "only series can be resampled" } }
+        resampled.push(Item { labels: item.labels.clone(), body: .Points { points: spread(resample, points) } })
+    }
+    resampled
+}
+
+priv fn spread(resample: Resample, points: [frame.Point]) -> Vec<frame.Point> {
+    let spaced: Vec<frame.Point> = []
+    let next: u64 = 0
+    let known: Option<f64> = .None
+    let at = resample.from_ms
+    while at <= resample.to_ms {
+        let inside: Vec<Option<f64>> = []
+        while next < points.len() && points[next].at_ms <= at {
+            inside.push(points[next].value)
+            known = points[next].value
+            next += 1
+        }
+        let value: Option<f64> = if !inside.is_empty() {
+            .Some(resample.down.apply(inside, .Strict))
+        } else {
+            match resample.up {
+                .Pad => known
+                .Backfill => if next < points.len() { points[next].value } else { .None }
+                .FillNan => .Some(std.f64.NAN)
+            }
+        }
+        spaced.push(frame.Point { at_ms: at, value })
+        at = at + resample.step_ms
+    }
+    spaced
+}

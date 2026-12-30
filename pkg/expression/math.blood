@@ -1,0 +1,141 @@
+namespace expression
+
+pub fn Formula.evaluate(formula: Formula, inputs: Map<str, Vec<Item>>) -> Vec<Item> fails { Invalid } {
+    evaluate(formula.root, inputs)?
+}
+
+priv fn evaluate(node: Node, inputs: Map<str, Vec<Item>>) -> Vec<Item> fails { Invalid } {
+    match node {
+        .Constant { value } => [Item.number(frame.Labels.empty(), value)]
+        .Reference { name } => inputs.get(name) catch { _ => fail Invalid { reason: "$name does not exist" } }
+        .Negate { inner } => {
+            let items = evaluate(inner.view(), inputs)?
+            [each(item, { x => -x }) for item in items]
+        }
+        .Invert { inner } => {
+            let items = evaluate(inner.view(), inputs)?
+            [each(item, { x => truth(x == 0.0) }) for item in items]
+        }
+        .Call { function, inner } => {
+            let items = evaluate(inner.view(), inputs)?
+            [call(function, item) for item in items]
+        }
+        .Binary { operator, left, right } => {
+            let lefts = evaluate(left.view(), inputs)?
+            let rights = evaluate(right.view(), inputs)?
+            join(operator, lefts, rights)
+        }
+    }
+}
+
+priv fn join(operator: Operator, lefts: [Item], rights: [Item]) -> Vec<Item> {
+    let joined: Vec<Item> = []
+    let alone = lefts.len() == 1 && rights.len() == 1
+    for left in lefts {
+        for right in rights {
+            if !alone && !can_join(left.labels, right.labels) { continue }
+            let labels = if left.labels.len() >= right.labels.len() { left.labels } else { right.labels }
+            joined.push(Item { labels: labels.clone(), body: combine(operator, left.body, right.body) })
+        }
+    }
+    joined
+}
+
+priv fn can_join(left: frame.Labels, right: frame.Labels) -> bool {
+    left.is_subset_of(right) || right.is_subset_of(left)
+}
+
+priv fn combine(operator: Operator, left: Body, right: Body) -> Body {
+    match left {
+        .Number { value: a } => match right {
+            .Number { value: b } => .Number { value: compute(operator, a, b) }
+            .Points { points } => .Points {
+                points: [frame.Point { at_ms: p.at_ms, value: compute(operator, a, p.value) } for p in points]
+            }
+        }
+        .Points { points } => match right {
+            .Number { value: b } => .Points {
+                points: [frame.Point { at_ms: p.at_ms, value: compute(operator, p.value, b) } for p in points]
+            }
+            .Points { points: others } => .Points { points: at_shared_times(operator, points, others) }
+        }
+    }
+}
+
+priv fn at_shared_times(operator: Operator, lefts: [frame.Point], rights: [frame.Point]) -> Vec<frame.Point> {
+    let shared: Vec<frame.Point> = []
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < lefts.len() && j < rights.len() {
+        let left = lefts[i]
+        let right = rights[j]
+        if left.at_ms == right.at_ms {
+            shared.push(frame.Point { at_ms: left.at_ms, value: compute(operator, left.value, right.value) })
+        }
+        if left.at_ms <= right.at_ms { i += 1 }
+        if right.at_ms <= left.at_ms { j += 1 }
+    }
+    shared
+}
+
+priv fn compute(operator: Operator, left: Option<f64>, right: Option<f64>) -> Option<f64> {
+    let .Some(a) = left else { return .None }
+    let .Some(b) = right else { return .None }
+    if std.f64.is_nan(a) || std.f64.is_nan(b) { return .Some(std.f64.NAN) }
+    .Some(match operator {
+        .Add => a + b
+        .Subtract => a - b
+        .Multiply => a * b
+        .Divide => a / b
+        .Remainder => remainder(a, b)
+        .Power => std.f64.pow(a, b)
+        .Equal => truth(a == b)
+        .NotEqual => truth(a != b)
+        .Greater => truth(a > b)
+        .GreaterOrEqual => truth(a >= b)
+        .Less => truth(a < b)
+        .LessOrEqual => truth(a <= b)
+        .And => truth(a != 0.0 && b != 0.0)
+        .Or => truth(a != 0.0 || b != 0.0)
+        .Not => truth(a == 0.0)
+    })
+}
+
+priv fn remainder(a: f64, b: f64) -> f64 {
+    if b == 0.0 { return std.f64.NAN }
+    let positive = std.f64.rem_euclid(std.f64.abs(a), std.f64.abs(b))
+    if a < 0.0 { -positive } else { positive }
+}
+
+priv fn call(function: Function, item: Item) -> Item {
+    match function {
+        .Abs => each(item, { x => std.f64.abs(x) })
+        .Log => each(item, { x => if x < 0.0 { std.f64.NAN } else { std.f64.ln(x) } })
+        .Round => each(item, { x => std.f64.round(x) })
+        .Ceil => each(item, { x => std.f64.ceil(x) })
+        .Floor => each(item, { x => std.f64.floor(x) })
+        .IsInf => each_cell(item, { x => .Some(truth(std.f64.is_infinite(x ?? 0.0))) })
+        .IsNan => each_cell(item, { x => .Some(truth(std.f64.is_nan(x ?? 0.0))) })
+        .IsNull => each_cell(item, { x => .Some(truth(x.is_none())) })
+        .IsNumber => each_cell(item, { x => .Some(truth(std.f64.is_finite(x ?? std.f64.NAN))) })
+    }
+}
+
+priv fn each(item: Item, change: f64 -> f64) -> Item {
+    each_cell(item, { value => match value {
+        .Some(x) => Option.Some(change(x))
+        .None => Option.None
+    } })
+}
+
+priv fn each_cell(item: Item, change: Option<f64> -> Option<f64>) -> Item {
+    let body: Body = match item.body {
+        .Number { value } => .Number { value: change(value) }
+        .Points { points } => .Points {
+            points: [frame.Point { at_ms: point.at_ms, value: change(point.value) } for point in points]
+        }
+    }
+    Item { labels: item.labels.clone(), body }
+}
+
+priv fn truth(yes: bool) -> f64 { if yes { 1.0 } else { 0.0 } }

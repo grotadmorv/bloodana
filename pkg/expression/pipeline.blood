@@ -1,0 +1,77 @@
+namespace expression
+
+@derive(Eq, Show)
+pub enum Operation {
+    Math { formula: str }
+    Reduce { input: str, reducer: Reducer, mode: ReduceMode }
+    Resample { input: str, step_ms: i64, down: Reducer, up: Upsample }
+    Threshold { input: str, condition: Condition }
+}
+
+@derive(Eq, Show)
+pub struct Step {
+    pub id: str
+    pub operation: Operation
+}
+
+pub fn run(steps: [Step], queries: Map<str, Vec<Item>>, from_ms: i64, to_ms: i64) -> Map<str, Vec<Item>> fails { Invalid } {
+    let results = queries.clone()
+    let ids: Set<str> = Set.new()
+    for step in steps {
+        if results.contains(step.id) || !ids.insert(step.id.clone()) {
+            fail Invalid { reason: "${step.id} is used twice" }
+        }
+    }
+    let waiting = steps.to_vec()
+    while !waiting.is_empty() {
+        let blocked: Vec<Step> = []
+        for step in waiting {
+            if is_ready(step, results)? {
+                results.insert(step.id.clone(), perform(step, results, from_ms, to_ms)?)
+            } else {
+                blocked.push(step.clone())
+            }
+        }
+        if blocked.len() == waiting.len() { fail blocked_failure(blocked, results) }
+        waiting = blocked
+    }
+    results
+}
+
+pub fn Operation.inputs(operation: Operation) -> Vec<str> fails { Invalid } {
+    match operation {
+        .Math { formula } => Formula.parse(formula)?.references().to_vec()
+        .Reduce { input, .. } | .Resample { input, .. } | .Threshold { input, .. } => [input.clone()]
+    }
+}
+
+priv fn items_of(results: Map<str, Vec<Item>>, input: str) -> Vec<Item> {
+    results.lookup(input) ?? []
+}
+
+priv fn is_ready(step: Step, results: Map<str, Vec<Item>>) -> bool fails { Invalid } {
+    for input in step.operation.inputs()? { if !results.contains(input) { return false } }
+    true
+}
+
+priv fn blocked_failure(blocked: [Step], results: Map<str, Vec<Item>>) -> Invalid {
+    let ids = [step.id.clone() for step in blocked]
+    for step in blocked {
+        for input in step.operation.inputs() ?? [] {
+            if !results.contains(input) && !ids.contains(input) { return Invalid { reason: "$input does not exist" } }
+        }
+    }
+    Invalid { reason: "${std.text.join(ids, ", ")} depend on each other" }
+}
+
+priv fn perform(step: Step, results: Map<str, Vec<Item>>, from_ms: i64, to_ms: i64) -> Vec<Item> fails { Invalid } {
+    match step.operation {
+        .Math { formula } => Formula.parse(formula)?.evaluate(results)?
+        .Reduce { input, reducer, mode } => reduce(items_of(results, input), reducer, mode)
+        .Resample { input, step_ms, down, up } => {
+            let resample = Resample { from_ms, to_ms, step_ms, down, up }
+            resample.apply(items_of(results, input))?
+        }
+        .Threshold { input, condition } => condition.apply(items_of(results, input))
+    }
+}

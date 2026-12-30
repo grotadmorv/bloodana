@@ -1,0 +1,156 @@
+namespace expression
+
+@derive(Eq, Show)
+pub struct Invalid { pub reason: str }
+
+@derive(Copy, Eq, Show)
+priv enum Operator {
+    Or, And
+    Equal, NotEqual, Greater, GreaterOrEqual, Less, LessOrEqual
+    Add, Subtract, Multiply, Divide, Remainder, Power
+    Not
+}
+
+priv const TIGHTEST: u8 = 6
+
+priv fn precedence_of(operator: Operator) -> u8 {
+    match operator {
+        .Or => 1
+        .And => 2
+        .Equal | .NotEqual | .Greater | .GreaterOrEqual | .Less | .LessOrEqual => 3
+        .Add | .Subtract => 4
+        .Multiply | .Divide | .Remainder => 5
+        .Power => TIGHTEST
+        .Not => 0
+    }
+}
+
+@derive(Eq, Show)
+priv enum Token {
+    Number { value: f64 }
+    Reference { name: str }
+    Name { text: str }
+    Operator { operator: Operator }
+    Open
+    Close
+}
+
+priv fn tokenize(text: str) -> Vec<Token> fails { Invalid } {
+    let tokens: Vec<Token> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let byte = text.byte(at)
+        if is_space(byte) {
+            at += 1
+        } else if is_digit(byte) || byte == 46 {
+            let end = number_end(text, at)
+            tokens.push(.Number { value: read_number(text[at..end])? })
+            at = end
+        } else if byte == 36 {
+            let (name, end) = read_reference(text, at)?
+            tokens.push(.Reference { name })
+            at = end
+        } else if is_letter(byte) {
+            let end = name_end(text, at)
+            tokens.push(.Name { text: text[at..end].clone() })
+            at = end
+        } else if byte == 40 {
+            tokens.push(.Open)
+            at += 1
+        } else if byte == 41 {
+            tokens.push(.Close)
+            at += 1
+        } else {
+            let (operator, width) = read_operator(text, at)?
+            tokens.push(.Operator { operator })
+            at += width
+        }
+    }
+    tokens
+}
+
+priv fn read_operator(text: str, at: u64) -> (Operator, u64) fails { Invalid } {
+    let second: u8 = if at + 1 < text.len() { text.byte(at + 1) } else { 32 }
+    match (text.byte(at), second) {
+        (124, 124) => (.Or, 2)
+        (38, 38) => (.And, 2)
+        (61, 61) => (.Equal, 2)
+        (33, 61) => (.NotEqual, 2)
+        (62, 61) => (.GreaterOrEqual, 2)
+        (60, 61) => (.LessOrEqual, 2)
+        (42, 42) => (.Power, 2)
+        (62, _) => (.Greater, 1)
+        (60, _) => (.Less, 1)
+        (43, _) => (.Add, 1)
+        (45, _) => (.Subtract, 1)
+        (42, _) => (.Multiply, 1)
+        (47, _) => (.Divide, 1)
+        (37, _) => (.Remainder, 1)
+        (33, _) => (.Not, 1)
+        _ => fail Invalid { reason: "unexpected character at position ${at + 1}" }
+    }
+}
+
+priv fn read_reference(text: str, at: u64) -> (str, u64) fails { Invalid } {
+    if at + 1 < text.len() && text.byte(at + 1) == 123 {
+        let close = text.find_from("}", at) catch { _ => fail Invalid { reason: "a reference is not closed" } }
+        if close == at + 2 { fail Invalid { reason: "a reference has no name" } }
+        return (text[at + 2..close].clone(), close + 1)
+    }
+    let end = name_end(text, at + 1)
+    if end == at + 1 { fail Invalid { reason: "a reference has no name" } }
+    (text[at + 1..end].clone(), end)
+}
+
+priv fn read_number(text: str) -> f64 fails { Invalid } {
+    if text.starts_with("0x") || text.starts_with("0X") { return read_digits(text[2..text.len()], 16)? }
+    let is_octal = text.len() > 1 && text.starts_with("0") && !text.contains(".") && !text.contains("e") && !text.contains("E")
+    if is_octal { return read_digits(text[1..text.len()], 8)? }
+    std.num.parse_f64(text) catch { _ => fail Invalid { reason: "$text is not a number" } }
+}
+
+priv fn read_digits(text: str, base: u64) -> f64 fails { Invalid } {
+    let digits = "0123456789abcdef"
+    let value = 0.0
+    if text.is_empty() { fail Invalid { reason: "a number has no digits" } }
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        let lower: u8 = if byte >= 65 && byte <= 70 { byte + 32 } else { byte }
+        let digit = position(digits, lower)
+        if digit >= base { fail Invalid { reason: "$text is not a number in base $base" } }
+        value = value * base.to_f64() + digit.to_f64()
+    }
+    value
+}
+
+priv fn position(digits: str, byte: u8) -> u64 {
+    for i in 0..digits.len() { if digits.byte(i) == byte { return i } }
+    digits.len()
+}
+
+priv fn number_end(text: str, start: u64) -> u64 {
+    let end = start
+    let hex = text.len() > start + 1 && text.byte(start) == 48 && (text.byte(start + 1) == 120 || text.byte(start + 1) == 88)
+    while end < text.len() {
+        let byte = text.byte(end)
+        let after_exponent = end > start && (text.byte(end - 1) == 101 || text.byte(end - 1) == 69)
+        let signed = !hex && after_exponent && (byte == 43 || byte == 45)
+        if !is_digit(byte) && !is_letter(byte) && byte != 46 && !signed { break }
+        end += 1
+    }
+    end
+}
+
+priv fn name_end(text: str, start: u64) -> u64 {
+    let end = start
+    while end < text.len() && (is_letter(text.byte(end)) || is_digit(text.byte(end))) { end += 1 }
+    end
+}
+
+priv fn is_space(byte: u8) -> bool { byte == 32 || byte == 9 || byte == 10 || byte == 13 }
+
+priv fn is_digit(byte: u8) -> bool { byte >= 48 && byte <= 57 }
+
+priv fn is_letter(byte: u8) -> bool {
+    (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95
+}

@@ -1,0 +1,149 @@
+namespace expression
+
+priv fn item(host: str, value: f64) -> Item {
+    Item.number(frame.Labels.from_pairs([("host", host.clone())]), .Some(value))
+}
+
+priv fn points(values: [(i64, f64)]) -> Item {
+    Item {
+        labels: frame.Labels.empty()
+        body: .Points { points: [frame.Point { at_ms: pair.0, value: .Some(pair.1) } for pair in values] }
+    }
+}
+
+priv fn number(text: str) -> f64 fails { Invalid } {
+    let items = Formula.parse(text)?.evaluate(Map.new())?
+    match items[0].body {
+        .Number { value } => value ?? -999.0
+        .Points { .. } => -998.0
+    }
+}
+
+priv fn refused(text: str) -> bool { (try Formula.parse(text)).is_err() }
+
+test "arithmetic follows the usual priorities" {
+    let cases: Vec<(str, f64)> = [
+        ("1 + 2 * 3", 7.0), ("(1 + 2) * 3", 9.0), ("10 - 4 - 3", 3.0), ("100 / 10 / 5", 2.0)
+        ("2 ** 3 ** 2", 512.0), ("-2 ** 2", -4.0), ("2 * -3", -6.0), ("-7 % 3", -1.0)
+        ("1 < 2 && 3 > 4", 0.0), ("1 < 2 || 3 > 4", 1.0), ("!0", 1.0), ("!5 + 1", 1.0)
+        ("1 == 1", 1.0), ("1 != 1", 0.0), ("2 >= 2", 1.0), ("2 <= 1", 0.0)
+    ]
+    for pair in cases { assert number(pair.0)? == pair.1 }
+}
+
+test "number notations" {
+    assert number("2.24")? == 2.24
+    assert number("072")? == 58.0
+    assert number("0x2A")? == 42.0
+    assert number("-0.8e-2")? == -0.008
+    assert number("1e3")? == 1000.0
+}
+
+test "functions" {
+    let cases: Vec<(str, f64)> = [
+        ("abs(-1)", 1.0), ("round(3.123)", 3.0), ("ceil(3.123)", 4.0), ("floor(3.9)", 3.0), ("log(1)", 0.0)
+        ("is_inf(infn())", 1.0), ("is_inf(1)", 0.0), ("is_nan(nan())", 1.0), ("is_nan(log(-1))", 1.0)
+        ("is_null(null())", 1.0), ("is_null(nan())", 0.0), ("is_number(1)", 1.0), ("is_number(inf())", 0.0)
+        ("1 / 0 == inf()", 1.0)
+    ]
+    for pair in cases { assert number(pair.0)? == pair.1 }
+}
+
+test "broken formulas are refused" {
+    for text in ["", "1 +", "(1", "1)", "foo(1)", "abs 1", "$$", "$${", "$${}", "1 2", "0xZZ", "09", "1 & 2", "é", "1..2"] {
+        assert refused(text)
+    }
+    let deep = ""
+    for _ in 0..500 { deep.push("(") }
+    assert refused(deep)
+}
+
+test "a number applies to every point of a series" {
+    let inputs: Map<str, Vec<Item>> = Map.new()
+    inputs.insert("A", [points([(1, 2.0), (2, 4.0)])])
+    assert Formula.parse("$$A * 10")?.evaluate(inputs)? == [points([(1, 20.0), (2, 40.0)])]
+    assert Formula.parse("$${A} > 3")?.evaluate(inputs)? == [points([(1, 0.0), (2, 1.0)])]
+}
+
+test "two series meet at the times they share" {
+    let inputs: Map<str, Vec<Item>> = Map.new()
+    inputs.insert("A", [points([(1, 1.0), (2, 2.0), (4, 4.0)])])
+    inputs.insert("B", [points([(2, 10.0), (3, 20.0), (4, 30.0)])])
+    assert Formula.parse("$$A + $$B")?.evaluate(inputs)? == [points([(2, 12.0), (4, 34.0)])]
+}
+
+test "items join by their labels" {
+    let wide = frame.Labels.from_pairs([("host", "a"), ("dc", "MIA")])
+    let inputs: Map<str, Vec<Item>> = Map.new()
+    inputs.insert("A", [item("a", 1.0), item("b", 2.0)])
+    inputs.insert("B", [item("b", 20.0), item("a", 10.0)])
+    inputs.insert("C", [Item.number(wide, .Some(5.0)), item("z", 9.0)])
+    inputs.insert("D", [item("other", 100.0)])
+    assert Formula.parse("$$A + $$B")?.evaluate(inputs)? == [item("a", 11.0), item("b", 22.0)]
+    assert Formula.parse("$$A + $$C")?.evaluate(inputs)? == [Item.number(wide, .Some(6.0))]
+    assert Formula.parse("$$A + 1")?.evaluate(inputs)?.len() == 2
+    assert Formula.parse("$$A + $$D")?.evaluate(inputs)?.is_empty()
+    inputs.insert("E", [item("solo", 1.0)])
+    assert Formula.parse("$$D + $$E")?.evaluate(inputs)?.len() == 1
+    assert (try Formula.parse("$$Z")?.evaluate(inputs)).is_err()
+}
+
+test "nulls stay null" {
+    let inputs: Map<str, Vec<Item>> = Map.new()
+    inputs.insert("A", [Item.number(frame.Labels.empty(), .None)])
+    assert Formula.parse("$$A + 1")?.evaluate(inputs)? == [Item.number(frame.Labels.empty(), .None)]
+}
+
+test "reduction modes" {
+    let values: Vec<Option<f64>> = [.Some(1.0), .None, .Some(3.0)]
+    assert std.f64.is_nan(Reducer.Mean.apply(values, .Strict))
+    assert std.f64.is_nan(Reducer.Sum.apply(values, .Strict))
+    assert Reducer.Count.apply(values, .Strict) == 3.0
+    assert Reducer.Mean.apply(values, .DropNonNumeric) == 2.0
+    assert Reducer.Count.apply(values, .DropNonNumeric) == 2.0
+    assert Reducer.Sum.apply(values, .ReplaceNonNumeric { value: 10.0 }) == 14.0
+    assert Reducer.Sum.apply([], .Strict) == 0.0
+    assert Reducer.Count.apply([], .Strict) == 0.0
+    assert std.f64.is_nan(Reducer.Last.apply([], .Strict))
+    assert Reducer.Median.apply([.Some(4.0), .Some(1.0), .Some(2.0), .Some(3.0)], .Strict) == 2.5
+}
+
+test "resampling fills the empty windows" {
+    let sparse = points([(0, 1.0), (10, 2.0), (12, 4.0), (40, 8.0)])
+    let resample = Resample { from_ms: 0, to_ms: 40, step_ms: 20, down: .Mean, up: .Pad }
+    assert resample.apply([sparse.clone()])? == [points([(0, 1.0), (20, 3.0), (40, 8.0)])]
+    let gap = points([(0, 1.0), (40, 8.0)])
+    assert resample.apply([gap.clone()])? == [points([(0, 1.0), (20, 1.0), (40, 8.0)])]
+    assert Resample { up: .Backfill, ..resample }.apply([gap.clone()])? == [points([(0, 1.0), (20, 8.0), (40, 8.0)])]
+    assert (try Resample { step_ms: 0, ..resample }.apply([gap.clone()])).is_err()
+    assert (try Resample { to_ms: 100_000_000, step_ms: 1, ..resample }.apply([gap.clone()])).is_err()
+}
+
+test "conditions" {
+    assert Condition.Above { limit: 5.0 }.holds(6.0) && !Condition.Above { limit: 5.0 }.holds(5.0)
+    assert Condition.AtLeast { limit: 5.0 }.holds(5.0)
+    assert Condition.Within { low: 1.0, high: 3.0 }.holds(2.0) && !Condition.Within { low: 1.0, high: 3.0 }.holds(3.0)
+    assert Condition.Outside { low: 1.0, high: 3.0 }.holds(4.0) && !Condition.Outside { low: 1.0, high: 3.0 }.holds(3.0)
+}
+
+test "steps run in the order of their dependencies" {
+    let queries: Map<str, Vec<Item>> = Map.new()
+    queries.insert("A", [points([(1, 50.0), (2, 90.0)])])
+    let steps: Vec<Step> = [
+        Step { id: "D", operation: .Threshold { input: "C", condition: .Above { limit: 0.8 } } }
+        Step { id: "C", operation: .Math { formula: "$$B / 100" } }
+        Step { id: "B", operation: .Reduce { input: "A", reducer: .Last, mode: .Strict } }
+    ]
+    let results = run(steps, queries, 0, 10)?
+    assert results.get("D")? == [Item.number(frame.Labels.empty(), .Some(1.0))]
+}
+
+priv fn math(id: str, formula: str) -> Step {
+    Step { id: id.clone(), operation: .Math { formula: formula.clone() } }
+}
+
+test "loops, unknown inputs and repeated ids are refused" {
+    assert (try run([math("A", "$$B"), math("B", "$$A")], Map.new(), 0, 1)) == .Err(Invalid { reason: "A, B depend on each other" })
+    assert (try run([math("A", "$$Z")], Map.new(), 0, 1)) == .Err(Invalid { reason: "Z does not exist" })
+    assert (try run([math("A", "1"), math("A", "2")], Map.new(), 0, 1)).is_err()
+}

@@ -1,0 +1,30 @@
+namespace expression
+
+@derive(Copy, Eq, Show)
+pub enum Condition {
+    Above { limit: f64 }
+    Below { limit: f64 }
+    AtLeast { limit: f64 }
+    AtMost { limit: f64 }
+    EqualTo { limit: f64 }
+    DifferentFrom { limit: f64 }
+    Within { low: f64, high: f64 }
+    Outside { low: f64, high: f64 }
+}
+
+pub fn Condition.holds(condition: Condition, value: f64) -> bool {
+    match condition {
+        .Above { limit } => value > limit
+        .Below { limit } => value < limit
+        .AtLeast { limit } => value >= limit
+        .AtMost { limit } => value <= limit
+        .EqualTo { limit } => value == limit
+        .DifferentFrom { limit } => value != limit
+        .Within { low, high } => value > low && value < high
+        .Outside { low, high } => value < low || value > high
+    }
+}
+
+pub fn Condition.apply(condition: Condition, items: [Item]) -> Vec<Item> {
+    [each(item, { x => if std.f64.is_nan(x) { x } else { truth(condition.holds(x)) } }) for item in items]
+}

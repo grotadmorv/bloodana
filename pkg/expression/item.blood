@@ -1,0 +1,28 @@
+namespace expression
+
+@derive(Eq, Show)
+pub enum Body {
+    Number { value: Option<f64> }
+    Points { points: Vec<frame.Point> }
+}
+
+@derive(Eq, Show)
+pub struct Item {
+    pub labels: frame.Labels
+    pub body: Body
+}
+
+pub fn Item.number(labels: frame.Labels, value: Option<f64>) -> Item {
+    Item { labels: labels.clone(), body: .Number { value } }
+}
+
+pub fn Item.from_series(series: frame.Series) -> Item {
+    Item { labels: series.labels.clone(), body: .Points { points: series.points.clone() } }
+}
+
+pub fn Item.to_series(item: Item, at_ms: i64) -> frame.Series {
+    match item.body {
+        .Points { points } => frame.Series.new("", item.labels, points)
+        .Number { value } => frame.Series.new("", item.labels, [frame.Point { at_ms, value }])
+    }
+}

@@ -1,0 +1,112 @@
+namespace expression
+
+priv const DEEPEST: u64 = 48
+priv const LONGEST: u64 = 4_096
+
+@derive(Copy, Eq, Show)
+priv enum Function { Abs, Log, Round, Ceil, Floor, IsInf, IsNan, IsNull, IsNumber }
+
+@derive(Eq, Show)
+priv enum Node {
+    Constant { value: Option<f64> }
+    Reference { name: str }
+    Negate { inner: Box<Node> }
+    Invert { inner: Box<Node> }
+    Binary { operator: Operator, left: Box<Node>, right: Box<Node> }
+    Call { function: Function, inner: Box<Node> }
+}
+
+@derive(Eq, Show)
+pub struct Formula { priv root: Node, priv names: Vec<str> }
+
+priv struct Reader {
+    tokens: Vec<Token>
+    at: u64
+    names: Vec<str>
+}
+
+pub fn Formula.parse(text: str) -> Formula fails { Invalid } {
+    if text.len() > LONGEST { fail Invalid { reason: "the formula is longer than $LONGEST characters" } }
+    let reader = Reader { tokens: tokenize(text)?, at: 0, names: [] }
+    let root = read_binary(mut reader, 1, 0)?
+    if reader.at < reader.tokens.len() { fail Invalid { reason: "the formula has something left at its end" } }
+    Formula { root, names: reader.names.clone() }
+}
+
+pub fn Formula.references(formula: Formula) -> [str] { formula.names }
+
+priv fn read_binary(mut reader: Reader, least: u8, depth: u64) -> Node fails { Invalid } {
+    if depth > DEEPEST { fail Invalid { reason: "the formula is nested too deeply" } }
+    let left = read_unary(mut reader, depth + 1)?
+    while reader.at < reader.tokens.len() {
+        let .Operator { operator } = reader.tokens[reader.at].clone() else { break }
+        let precedence = precedence_of(operator)
+        if precedence < least || precedence == 0 { break }
+        reader.at += 1
+        let next = if operator == .Power { precedence } else { precedence + 1 }
+        let right = read_binary(mut reader, next, depth + 1)?
+        left = Node.Binary { operator, left: Box.new(move left), right: Box.new(move right) }
+    }
+    left
+}
+
+priv fn read_unary(mut reader: Reader, depth: u64) -> Node fails { Invalid } {
+    if depth > DEEPEST { fail Invalid { reason: "the formula is nested too deeply" } }
+    if reader.at >= reader.tokens.len() { fail Invalid { reason: "the formula ends too early" } }
+    let token = reader.tokens[reader.at].clone()
+    reader.at += 1
+    match token {
+        .Number { value } => .Constant { value: .Some(value) }
+        .Reference { name } => {
+            if !reader.names.contains(name) { reader.names.push(name.clone()) }
+            .Reference { name: name.clone() }
+        }
+        .Operator { operator: .Subtract } => .Negate { inner: Box.new(read_binary(mut reader, TIGHTEST, depth + 1)?) }
+        .Operator { operator: .Add } => read_binary(mut reader, TIGHTEST, depth + 1)?
+        .Operator { operator: .Not } => .Invert { inner: Box.new(read_binary(mut reader, TIGHTEST, depth + 1)?) }
+        .Open => {
+            let inner = read_binary(mut reader, 1, depth + 1)?
+            expect(mut reader, .Close)?
+            inner
+        }
+        .Name { text } => read_call(mut reader, text, depth)?
+        .Operator { .. } | .Close => fail Invalid { reason: "a value is missing in the formula" }
+    }
+}
+
+priv fn read_call(mut reader: Reader, name: str, depth: u64) -> Node fails { Invalid } {
+    expect(mut reader, .Open)?
+    let constant: Option<Option<f64>> = match name {
+        "inf" => .Some(.Some(std.f64.INFINITY))
+        "infn" => .Some(.Some(std.f64.NEG_INFINITY))
+        "nan" => .Some(.Some(std.f64.NAN))
+        "null" => .Some(.None)
+        _ => .None
+    }
+    if constant is .Some(value) {
+        expect(mut reader, .Close)?
+        return .Constant { value }
+    }
+    let function: Function = match name {
+        "abs" => .Abs
+        "log" => .Log
+        "round" => .Round
+        "ceil" => .Ceil
+        "floor" => .Floor
+        "is_inf" => .IsInf
+        "is_nan" => .IsNan
+        "is_null" => .IsNull
+        "is_number" => .IsNumber
+        _ => fail Invalid { reason: "there is no function named $name" }
+    }
+    let inner = read_binary(mut reader, 1, depth + 1)?
+    expect(mut reader, .Close)?
+    .Call { function, inner: Box.new(move inner) }
+}
+
+priv fn expect(mut reader: Reader, token: Token) fails { Invalid } {
+    if reader.at >= reader.tokens.len() || reader.tokens[reader.at] != token {
+        fail Invalid { reason: if token == .Open { "a function needs parentheses" } else { "a parenthesis is not closed" } }
+    }
+    reader.at += 1
+}

@@ -1,0 +1,98 @@
+namespace window
+
+priv const LONGEST_NAME: u64 = 255
+
+@derive(Eq, Show)
+pub struct Offset {
+    pub seconds: i64
+    pub short: str
+}
+
+@derive(Eq, Show)
+priv struct Change {
+    at_s: i64
+    offset: Offset
+}
+
+@derive(Eq, Show)
+pub struct Zone {
+    pub name: str
+    priv first: Offset
+    priv changes: Vec<Change>
+    priv season: Option<Season>
+}
+
+pub fn Zone.utc() -> Zone { fixed_zone("UTC", Offset { seconds: 0, short: "UTC" }) }
+
+pub fn Zone.fixed(minutes: i64) -> Zone {
+    let kept = std.num.clamp(minutes, -1_440, 1_440)
+    if kept == 0 { return Zone.utc() }
+    let text = show_offset(kept * 60, ":")
+    fixed_zone("UTC$text", Offset { seconds: kept * 60, short: text })
+}
+
+priv fn fixed_zone(name: str, first: Offset) -> Zone {
+    Zone { name: name.clone(), first: first.clone(), changes: [], season: .None }
+}
+
+pub fn Zone.offset_at(zone: Zone, at_ms: i64) -> Offset {
+    let at_s = floor_div(at_ms, SECOND)
+    let low: u64 = 0
+    let high = zone.changes.len()
+    while low < high {
+        let middle = low + (high - low) / 2
+        if zone.changes[middle].at_s <= at_s { low = middle + 1 } else { high = middle }
+    }
+    if low == zone.changes.len() {
+        if zone.season is .Some(season) { return season_offset(season, at_s) }
+    }
+    if low == 0 { zone.first.clone() } else { zone.changes[low - 1].offset.clone() }
+}
+
+pub fn Zone.instant_of(zone: Zone, local_ms: i64) -> i64 {
+    let local = keep_in_calendar(local_ms)
+    let before = local - zone.offset_at(local - DAY).seconds * SECOND
+    if local - zone.offset_at(before).seconds * SECOND == before { return before }
+    let after = local - zone.offset_at(local + DAY).seconds * SECOND
+    if local - zone.offset_at(after).seconds * SECOND == after { after } else { before }
+}
+
+pub fn Zone.civil_at(zone: Zone, at_ms: i64) -> std.time.DateTime {
+    let kept = keep_in_calendar(at_ms)
+    civil_of(kept + zone.offset_at(kept).seconds * SECOND)
+}
+
+pub fn is_zone_name(name: str) -> bool {
+    if name.is_empty() || name.len() > LONGEST_NAME { return false }
+    for part in name.split("/") { if part.is_empty() || part == "." || part == ".." { return false } }
+    for at in 0..name.len() {
+        let byte = name.byte(at)
+        if !std.text.is_ascii_alnum(byte) && byte != 43 && byte != 45 && byte != 47 && byte != 95 { return false }
+    }
+    true
+}
+
+priv fn civil_of(local_ms: i64) -> std.time.DateTime {
+    let days = floor_div(local_ms, DAY)
+    let ms = local_ms - days * DAY
+    let time = std.time.TimeOfDay {
+        hour: std.time.Hour((ms / HOUR).to_u8())
+        minute: std.time.Minute((ms / MINUTE % 60).to_u8())
+        second: std.time.Second((ms / SECOND % 60).to_u8())
+        nano: std.time.Nano((ms % SECOND * 1_000_000).to_u32())
+    }
+    std.time.DateTime { date: std.time.civil_from_days(days), time }
+}
+
+priv fn keep_in_calendar(ms: i64) -> i64 { std.num.clamp(ms, EARLIEST, FARTHEST) }
+
+priv fn show_offset(seconds: i64, between: str) -> str {
+    let minutes = std.num.max(seconds, -seconds) / 60
+    "${if seconds < 0 { "-" } else { "+" }}${padded(minutes / 60, 2)}$between${padded(minutes % 60, 2)}"
+}
+
+priv fn padded(value: i64, width: u64) -> str {
+    let text = ""
+    std.text.push_pad_start(mut text, "$value", width, std.text.Char(48))
+    text
+}

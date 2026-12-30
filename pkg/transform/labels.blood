@@ -1,0 +1,113 @@
+namespace transform
+
+priv fn labels_to_fields(tables: [frame.Table], mode: LabelsMode, value_label: str) -> Vec<frame.Table> fails { Invalid } {
+    let extracted: Vec<frame.Table> = []
+    for table in tables {
+        for field in table.fields {
+            if field.kind == .Time || field.labels.is_empty() { continue }
+            let made = if mode == .Rows { label_rows(table, field) } else { label_columns(table, field, value_label) }
+            extracted.push(made)
+        }
+    }
+    if extracted.is_empty() { return tables.to_vec() }
+    if mode == .Rows { extracted } else { merge(extracted)? }
+}
+
+priv fn label_rows(table: frame.Table, field: frame.Field) -> frame.Table {
+    let names = [text_of(label.name) for label in field.labels.all()]
+    let values = [text_of(label.value) for label in field.labels.all()]
+    with_fields(table, [frame.Field.new("label", .Text, names), frame.Field.new("value", .Text, values)])
+}
+
+priv fn label_columns(table: frame.Table, field: frame.Field, value_label: str) -> frame.Table {
+    let fields: Vec<frame.Field> = []
+    if table.first_of(.Time) is .Some(times) { fields.push(times.clone()) }
+    for label in field.labels.all() {
+        if label.name == value_label { continue }
+        fields.push(frame.Field.new(label.name, .Text, Vec.filled(field.cells.len(), text_of(label.value))))
+    }
+    let name = field.labels.get(value_label) ?? field.name.clone()
+    fields.push(frame.Field.new(name, field.kind, field.cells))
+    with_fields(table, fields)
+}
+
+priv fn series_to_rows(tables: [frame.Table]) -> Vec<frame.Table> fails { Invalid } {
+    let times: Vec<frame.Cell> = []
+    let metrics: Vec<frame.Cell> = []
+    let values: Vec<frame.Cell> = []
+    for table in tables {
+        let .Some(time) = table.first_of(.Time) else { continue }
+        for field in table.fields {
+            if field.kind != .Number { continue }
+            check_size(times.len() + time.cells.len(), 3)?
+            let metric = metric_name(table, field)
+            for row in 0..time.cells.len() {
+                times.push(time.cells[row].clone())
+                metrics.push(text_of(metric))
+                values.push(field.cell(row))
+            }
+        }
+    }
+    let table = frame.Table.new(joined_source("seriesToRows", tables), [
+        frame.Field.new(frame.TIME, .Time, times)
+        frame.Field.new("Metric", .Text, metrics)
+        frame.Field.new(frame.VALUE, .Number, values)
+    ])
+    [sort_by(table, SortKey { field: frame.TIME, descending: true })]
+}
+
+priv fn metric_name(table: frame.Table, field: frame.Field) -> str {
+    if field.name != frame.VALUE || !field.labels.is_empty() { return field.title() }
+    if table.name.is_empty() { table.source.clone() } else { table.name.clone() }
+}
+
+priv fn join_by_labels(tables: [frame.Table], value: str, chosen: [str]) -> Vec<frame.Table> fails { Invalid } {
+    let entries: Vec<frame.Field> = []
+    for table in tables {
+        for field in table.fields { if field.kind != .Time && field.labels.get(value).is_some() { entries.push(field.clone()) } }
+    }
+    if entries.is_empty() { fail Invalid { reason: "no series has the label $value" } }
+    let names = chosen.to_vec()
+    if names.is_empty() {
+        for entry in entries {
+            for label in entry.labels.all() {
+                if label.name != value && !names.contains(label.name) { names.push(label.name.clone()) }
+            }
+        }
+    }
+    let groups: Map<str, u64> = Map.new()
+    let columns: Vec<str> = []
+    let heads: Vec<Vec<frame.Cell>> = []
+    let stacks: Vec<Map<str, Vec<frame.Cell>>> = []
+    for entry in entries {
+        let head = [label_cell(entry.labels, name) for name in names]
+        let key = std.json.encode([cell_text(cell) for cell in head])
+        let at = groups.lookup(key) ?? heads.len()
+        if at == heads.len() {
+            groups.insert(key, at)
+            heads.push(head)
+            stacks.push(Map.new())
+        }
+        let column = entry.labels.get(value) ?? ""
+        if !columns.contains(column) { columns.push(column.clone()) }
+        let stack = stacks[at].lookup(column) ?? []
+        for cell in entry.cells { stack.push(cell.clone()) }
+        stacks[at].insert(column, stack)
+    }
+    let fields: Vec<frame.Field> = [frame.Field.new(name, .Text, []) for name in names]
+    for column in columns { fields.push(frame.Field.new(column, .Number, [])) }
+    let total: u64 = 0
+    for at in 0..heads.len() {
+        let rows: u64 = 0
+        for stack in stacks[at].values_view() { rows = std.num.max(rows, stack.len()) }
+        total += rows
+        check_size(total, fields.len())?
+        for i in 0..names.len() { for _ in 0..rows { fields[i].cells.push(heads[at][i].clone()) } }
+        for i in 0..columns.len() {
+            let stack = stacks[at].lookup(columns[i]) ?? []
+            for row in 0..rows { fields[names.len() + i].cells.push(if row < stack.len() { stack[row].clone() } else { .Null }) }
+        }
+    }
+    for field in mut fields { field.kind = if names.contains(field.name) { .Text } else { kind_of(field.cells) } }
+    [frame.Table.new(joined_source("joinByLabels", tables), fields)]
+}

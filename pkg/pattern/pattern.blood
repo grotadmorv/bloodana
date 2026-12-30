@@ -32,11 +32,26 @@ pub fn Pattern.named(pattern: Pattern, text: str, name: str) -> Option<str> {
     .Some(text[start..end].clone())
 }
 
+pub fn Pattern.names(pattern: Pattern) -> Vec<str> {
+    [name.clone() for name in pattern.matcher.capture_names() if !name.is_empty()]
+}
+
 pub fn Pattern.replace(pattern: Pattern, text: str, template: str) -> str {
+    replace_most(pattern, text, template, std.u64.MAX)
+}
+
+pub fn Pattern.replace_first(pattern: Pattern, text: str, template: str) -> str {
+    replace_most(pattern, text, template, 1)
+}
+
+priv fn replace_most(pattern: Pattern, text: str, template: str, most: u64) -> str {
+    let done: u64 = 0
     let out = ""
     let kept: u64 = 0
     for found in pattern.matcher.captures_all(text) {
         let .Some((start, end)) = found.group(0) else { continue }
+        if done == most { break }
+        done += 1
         out.push(text[kept..start])
         let groups = [found.text(text, i) ?? "" for i in 0..found.len()]
         out.push(fill(template, groups))

@@ -1,0 +1,59 @@
+namespace transform
+
+@derive(Copy, Eq, Show)
+pub enum Gazetteer { Countries, States, Airports }
+
+@derive(Eq, Show)
+pub struct Place {
+    pub id: str
+    pub name: str
+    pub longitude: f64
+    pub latitude: f64
+}
+
+pub fn Gazetteer.places(gazetteer: Gazetteer) -> Map<str, Place> {
+    let places: Map<str, Place> = Map.new()
+    let text = match gazetteer {
+        .Countries => COUNTRIES
+        .States => STATES
+        .Airports => AIRPORTS
+    }
+    for line in text.split("\n") {
+        let parts = line.split("|")
+        if parts.len() != 5 { continue }
+        let place = Place {
+            id: parts[0].clone(), name: parts[2].clone()
+            longitude: std.num.parse_f64(parts[3]) ?? 0.0, latitude: std.num.parse_f64(parts[4]) ?? 0.0
+        }
+        if !parts[1].is_empty() { places.insert(parts[1].clone(), place.clone()) }
+        places.insert(parts[0].clone(), place)
+    }
+    places
+}
+
+priv fn lookup_fields(table: frame.Table, name: str, gazetteer: Gazetteer) -> frame.Table {
+    let .Some(at) = index_of(table, name) else { return table.clone() }
+    let places = gazetteer.places()
+    let ids: Vec<frame.Cell> = []
+    let names: Vec<frame.Cell> = []
+    let longitudes: Vec<frame.Cell> = []
+    let latitudes: Vec<frame.Cell> = []
+    for cell in table.fields[at].cells {
+        let found = place_in(places, cell)
+        ids.push(if found is .Some(place) { text_of(place.id) } else { .Null })
+        names.push(if found is .Some(place) { text_of(place.name) } else { .Null })
+        longitudes.push(if found is .Some(place) { number_of(place.longitude) } else { .Null })
+        latitudes.push(if found is .Some(place) { number_of(place.latitude) } else { .Null })
+    }
+    let fields = table.fields[0..at + 1].to_vec()
+    fields.push(frame.Field.new("ID", .Text, ids))
+    fields.push(frame.Field.new("Name", .Text, names))
+    fields.push(frame.Field.new("Lng", .Number, longitudes))
+    fields.push(frame.Field.new("Lat", .Number, latitudes))
+    for i in at + 1..table.fields.len() { fields.push(table.fields[i].clone()) }
+    with_fields(table, fields)
+}
+
+priv fn place_in(places: Map<str, Place>, cell: frame.Cell) -> Option<Place> {
+    places.lookup(std.text.upper(cell_text(cell).trim()))
+}

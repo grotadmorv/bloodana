@@ -97,3 +97,11 @@ test "missing values have their own text" {
     assert Style.plain().show(.Null, 0.0, 1.0).text == "-"
     assert Style { no_value: "nothing", ..Style.plain() }.show(.Null, 0.0, 1.0).text == "nothing"
 }
+
+test "a sparkline shows its value and a nested table shows no text" {
+    let trend = frame.Cell.Sparkline { points: [], value: .Some(5.0) }
+    let style = Style.plain()
+    assert style.show(trend, 0.0, 1.0) == style.show(.Number { value: 5.0 }, 0.0, 1.0)
+    assert style.show(.Sparkline { points: [], value: .None }, 0.0, 1.0).text == "-"
+    assert style.show(.Nested { table: frame.Table.new("A", []) }, 0.0, 1.0).text == ""
+}

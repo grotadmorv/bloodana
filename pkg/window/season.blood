@@ -1,0 +1,148 @@
+namespace window
+
+@derive(Copy, Eq, Show)
+priv enum TurnDay {
+    Julian { day: i64 }
+    Ordinal { day: i64 }
+    Weekday { month: i64, week: i64, weekday: i64 }
+}
+
+@derive(Copy, Eq, Show)
+priv struct Turn {
+    day: TurnDay
+    seconds: i64
+}
+
+@derive(Eq, Show)
+priv struct Summer {
+    offset: Offset
+    starts: Turn
+    ends: Turn
+}
+
+@derive(Eq, Show)
+priv struct Season {
+    standard: Offset
+    summer: Option<Summer>
+}
+
+priv fn season_offset(season: Season, at_s: i64) -> Offset {
+    let .Some(summer) = season.summer else { return season.standard.clone() }
+    let kept = keep_in_calendar(std.num.clamp(at_s, EARLIEST / SECOND, FARTHEST / SECOND) * SECOND) / SECOND
+    let year = std.time.civil_from_days(floor_div(kept + season.standard.seconds, DAY / SECOND)).year
+    let starts = turn_at(summer.starts, year) - season.standard.seconds
+    let ends = turn_at(summer.ends, year) - summer.offset.seconds
+    let warm = if starts < ends { kept >= starts && kept < ends } else { kept >= starts || kept < ends }
+    if warm { summer.offset.clone() } else { season.standard.clone() }
+}
+
+priv fn turn_at(turn: Turn, year: i32) -> i64 {
+    let first = std.time.days_from_civil(std.time.Date { year, month: 1, day: 1 })
+    let day = match turn.day {
+        .Julian { day } => first + day - 1 + (if day > 59 && std.time.is_leap(year) { 1 } else { 0 })
+        .Ordinal { day } => first + day
+        .Weekday { month, week, weekday } => weekday_in(year, month, week, weekday)
+    }
+    day * (DAY / SECOND) + turn.seconds
+}
+
+priv fn weekday_in(year: i32, month: i64, week: i64, weekday: i64) -> i64 {
+    let date = std.time.Date { year, month: std.time.Month(month.to_u8()), day: 1 }
+    let first = std.time.days_from_civil(date)
+    let shift = (weekday - weekday_of(first) + 7) % 7
+    let day = shift + (week - 1) * 7
+    let length = std.time.days_in_month(year, date.month).to_i64()
+    first + (if day >= length { day - 7 } else { day })
+}
+
+priv fn weekday_of(days: i64) -> i64 { ((days + 4) % 7 + 7) % 7 }
+
+priv struct Reader {
+    text: str
+    at: u64
+}
+
+priv fn read_season(text: str) -> Season fails { std.Malformed } {
+    let reader = Reader { text: text.clone(), at: 0 }
+    let name = read_name(mut reader)?
+    let standard = Offset { seconds: -read_clock(mut reader, 24)?, short: name }
+    if reader.at == text.len() { return Season { standard, summer: .None } }
+    let warm_name = read_name(mut reader)?
+    let seconds = if next_is(reader, 44) { standard.seconds + 3_600 } else { -read_clock(mut reader, 24)? }
+    skip(mut reader, 44)?
+    let starts = read_turn(mut reader)?
+    skip(mut reader, 44)?
+    let ends = read_turn(mut reader)?
+    if reader.at != text.len() { fail std.Malformed { at: reader.at } }
+    Season { standard, summer: .Some(Summer { offset: Offset { seconds, short: warm_name }, starts, ends }) }
+}
+
+priv fn read_turn(mut reader: Reader) -> Turn fails { std.Malformed } {
+    let day: TurnDay = if next_is(reader, 74) {
+        reader.at += 1
+        .Julian { day: read_number(mut reader, 1, 365)? }
+    } else if next_is(reader, 77) {
+        reader.at += 1
+        let month = read_number(mut reader, 1, 12)?
+        skip(mut reader, 46)?
+        let week = read_number(mut reader, 1, 5)?
+        skip(mut reader, 46)?
+        .Weekday { month, week, weekday: read_number(mut reader, 0, 6)? }
+    } else {
+        .Ordinal { day: read_number(mut reader, 0, 365)? }
+    }
+    if !next_is(reader, 47) { return Turn { day, seconds: 7_200 } }
+    reader.at += 1
+    Turn { day, seconds: read_clock(mut reader, 167)? }
+}
+
+priv fn read_name(mut reader: Reader) -> str fails { std.Malformed } {
+    let quoted = next_is(reader, 60)
+    if quoted { reader.at += 1 }
+    let start = reader.at
+    while reader.at < reader.text.len() {
+        let byte = reader.text.byte(reader.at)
+        let signed = quoted && (std.text.is_ascii_digit(byte) || byte == 43 || byte == 45)
+        if !std.text.is_ascii_alpha(byte) && !signed { break }
+        reader.at += 1
+    }
+    if reader.at - start < 3 { fail std.Malformed { at: start } }
+    let name = reader.text[start..reader.at].clone()
+    if quoted { skip(mut reader, 62)? }
+    name
+}
+
+priv fn read_clock(mut reader: Reader, most_hours: i64) -> i64 fails { std.Malformed } {
+    let negative = next_is(reader, 45)
+    if negative || next_is(reader, 43) { reader.at += 1 }
+    let seconds = read_number(mut reader, 0, most_hours)? * 3_600
+    if next_is(reader, 58) {
+        reader.at += 1
+        seconds += read_number(mut reader, 0, 59)? * 60
+        if next_is(reader, 58) {
+            reader.at += 1
+            seconds += read_number(mut reader, 0, 59)?
+        }
+    }
+    if negative { -seconds } else { seconds }
+}
+
+priv fn read_number(mut reader: Reader, low: i64, high: i64) -> i64 fails { std.Malformed } {
+    let start = reader.at
+    let value: i64 = 0
+    while reader.at < reader.text.len() && reader.at - start < 3 && std.text.is_ascii_digit(reader.text.byte(reader.at)) {
+        value = value * 10 + (reader.text.byte(reader.at) - 48).to_i64()
+        reader.at += 1
+    }
+    if reader.at == start || value < low || value > high { fail std.Malformed { at: start } }
+    value
+}
+
+priv fn next_is(reader: Reader, byte: u8) -> bool {
+    reader.at < reader.text.len() && reader.text.byte(reader.at) == byte
+}
+
+priv fn skip(mut reader: Reader, byte: u8) fails { std.Malformed } {
+    if !next_is(reader, byte) { fail std.Malformed { at: reader.at } }
+    reader.at += 1
+}

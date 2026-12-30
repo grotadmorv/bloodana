@@ -1,0 +1,53 @@
+namespace transform
+
+priv const STATES: str = r#"AK||Alaska|-151.604|65.361
+AL||Alabama|-86.718|32.855
+AR||Arkansas|-92.143|34.756
+AZ||Arizona|-111.935|34.305
+CA||California|-119.591|36.75
+CO||Colorado|-105.543|39
+CT||Connecticut|-72.759|41.649
+DC||District of Columbia|-77.011|38.892
+DE||Delaware|-75.411|38.866
+FL||Florida|-81.623|28.157
+GA||Georgia|-83.408|32.855
+HI||Hawaii|-157.999|21.492
+IA||Iowa|-93.389|42.042
+ID||Idaho|-114.133|43.782
+IL||Illinois|-89.199|39.946
+IN||Indiana|-86.14|39.887
+KS||Kansas|-98.331|38.5
+KY||Kentucky|-85.573|37.399
+LA||Louisiana|-91.999|30.527
+MA||Massachusetts|-71.999|42.374
+MD||Maryland|-77.045|39.387
+ME||Maine|-69.197|45.148
+MI||Michigan|-84.948|43.434
+MN||Minnesota|-93.364|46.059
+MO||Missouri|-92.446|38.549
+MS||Mississippi|-89.719|32.866
+MT||Montana|-110.044|46.996
+NC||North Carolina|-78.866|35.615
+ND||North Dakota|-100.302|47.468
+NE||Nebraska|-99.686|41.5
+NH||New Hampshire|-71.63|43.599
+NJ||New Jersey|-74.465|40.045
+NM||New Mexico|-106.024|34.5
+NV||Nevada|-117.02|39.43
+NY||New York|-75.324|43.199
+OH||Ohio|-82.672|40.092
+OK||Oklahoma|-97.131|35.452
+OR||Oregon|-120.386|43.833
+PA||Pennsylvania|-77.609|40.86
+RI||Rhode Island|-71.508|41.624
+SC||South Carolina|-80.647|33.858
+SD||South Dakota|-100.255|44.471
+TN||Tennessee|-86.341|35.751
+TX||Texas|-98.761|31.131
+UT||Utah|-111.544|39.501
+VA||Virginia|-78.243|37.74
+VT||Vermont|-72.732|44.089
+WA||Washington|-120.361|47.486
+WI||Wisconsin|-89.583|44.371
+WV||West Virginia|-80.713|38.642
+WY||Wyoming|-107.552|43"#

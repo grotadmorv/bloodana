@@ -1,0 +1,25 @@
+namespace transform
+
+test "each transformation has one description" {
+    let ids = [known.id.clone() for known in Description.all()]
+    let unique: Set<str> = Set.new()
+    for id in ids { assert unique.insert(id.clone()) }
+    let inner = Transform.Configured { step: .Smooth {} }
+    for chosen in [inner, .Merge, .ConvertToJson { field: "" }, .PrepareSeries { shape: .Long }, .Transpose {}, .SeriesToTable {}] {
+        assert Description.find(chosen.id()).is_some()
+    }
+    assert ids.len() == 34 && Description.find("nope").is_none()
+}
+
+test "text options are filled from the variables, even inside a step" {
+    let scope = variable.Scope.empty()
+    scope.bind(variable.Binding { name: "f", values: ["a.b", "c"], text: "" })
+    scope.bind(variable.Binding.one("n", "30"))
+    let step = Transform.Configured { step: .FilterFields { pattern: "$$f", names: [] }, name: "x" }
+    assert step.filled(scope) == .Configured { step: .FilterFields { pattern: "(a\\.b|c)", names: [] }, name: "x" }
+    let condition = RowCondition { field: "Temp", test_is: .Compared { comparison: .Lower, text: "$$n" } }
+    let filter = Transform.FilterByValue { conditions: [condition], all: true, exclude: false }
+    assert apply_all_in([filter], [numbers_table()], Context { scope, ..Context.plain() })?[0].rows() == 2
+}
+
+priv fn numbers_table() -> frame.Table { from("A", [numbers_field("Temp", [32.0, 28.0, 26.0])]) }

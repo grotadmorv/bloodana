@@ -58,7 +58,8 @@ priv fn is_special(kind: Special, cell: frame.Cell) -> bool {
         .Number { value } => std.f64.is_nan(value) && (kind == .NaN || kind == .NullOrNaN)
         .Truth { value } => (value && kind == .True) || (!value && kind == .False)
         .Text { value } => value.is_empty() && kind == .Empty
-        .Time { .. } => false
+        .Sparkline { value, .. } => is_special(kind, frame.Cell.of(value))
+        .Time { .. } | .Nested { .. } => false
     }
 }
 
@@ -70,7 +71,8 @@ priv fn to_number(cell: frame.Cell) -> Option<f64> {
             .Some(number)
         }
         .Time { ms } => .Some(ms.to_f64())
-        .Null | .Truth { .. } => .None
+        .Sparkline { value, .. } => to_number(frame.Cell.of(value))
+        .Null | .Truth { .. } | .Nested { .. } => .None
     }
 }
 
@@ -81,5 +83,7 @@ priv fn plain_text(cell: frame.Cell) -> str {
         .Text { value } => value.clone()
         .Truth { value } => if value { "true" } else { "false" }
         .Time { ms } => show_instant(ms.to_f64())
+        .Sparkline { value, .. } => plain_text(frame.Cell.of(value))
+        .Nested { .. } => ""
     }
 }

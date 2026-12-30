@@ -1,0 +1,18 @@
+namespace transform
+
+test "huge results are refused" {
+    let keys = Vec.filled<str>(3_000, "x")
+    let one = from("A", [texts_field("k", keys)])
+    assert (try Transform.JoinByField { field: "k", mode: .Inner }.apply([one.clone(), one.clone()])).is_err()
+    let many = numbers_field("n", [i.to_f64() for i in 0..3_000])
+    let wide = from("A", [many.clone(), frame.Field { name: "m", ..many }, texts_field("v", keys)])
+    assert (try Transform.GroupToMatrix { column: "n", row: "m", cell: "v" }.apply([wide])).is_err()
+}
+
+test "a merge of many equal rows stops early" {
+    let many = Vec.filled<str>(12_000, "x")
+    let left = from("A", [texts_field("k", many), numbers_field("n", Vec.filled<f64>(12_000, 1.0))])
+    let right = from("B", [texts_field("k", many), numbers_field("m", Vec.filled<f64>(12_000, 2.0))])
+    assert Transform.Merge.apply([left.clone()])?[0].rows() == 12_000
+    assert (try Transform.Merge.apply([left, right])).is_err()
+}

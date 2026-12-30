@@ -1,0 +1,156 @@
+namespace transform
+
+pub fn Transform.filled(chosen: Transform, scope: variable.Scope) -> Transform {
+    match chosen {
+        .Calculate { calculation } => .Calculate { calculation: filled_calculation(calculation, scope) }
+        .ConfigFromQuery { source, target, mappings } => .ConfigFromQuery {
+            source: plain(scope, source), target: filled_choice(target, scope), mappings: filled_mappings(mappings, scope)
+        }
+        .Configured { step, disabled, only, name } => .Configured {
+            step: step.filled(scope), disabled, only: expression(scope, only), name: name.clone()
+        }
+        .Convert { field, kind, format, zone } => .Convert {
+            field: plain(scope, field), kind, format: plain(scope, format), zone: plain(scope, zone)
+        }
+        .ConvertToEnum { field, names } => .ConvertToEnum { field: plain(scope, field), names: plain_all(scope, names) }
+        .ConvertToJson { field } => .ConvertToJson { field: plain(scope, field) }
+        .CreateHeatmap { x, y } => .CreateHeatmap { x: filled_buckets(x, scope), y }
+        .ExtractFields { field, keep, format, paths, keep_time } => .ExtractFields {
+            field: plain(scope, field), keep, format: filled_extract(format, scope), keep_time
+            paths: [JsonPath { path: plain(scope, path.path), alias: plain(scope, path.alias) } for path in paths]
+        }
+        .FilterBySource { pattern } => .FilterBySource { pattern: expression(scope, pattern) }
+        .FilterByValue { conditions, all, exclude } => .FilterByValue {
+            conditions: [filled_condition(condition, scope) for condition in conditions], all, exclude
+        }
+        .FilterFields { pattern, names, variable } => .FilterFields {
+            pattern: expression(scope, pattern), names: plain_all(scope, names), variable: variable.clone()
+        }
+        .FormatText { field, style } => .FormatText { field: plain(scope, field), style }
+        .FormatTime { field, format, zone } => .FormatTime {
+            field: plain(scope, field), format: plain(scope, format), zone: plain(scope, zone)
+        }
+        .GroupBy { keys, aggregates } => .GroupBy {
+            keys: plain_all(scope, keys), aggregates: filled_aggregates(aggregates, scope)
+        }
+        .GroupToMatrix { column, row, cell, empty } => .GroupToMatrix {
+            column: plain(scope, column), row: plain(scope, row), cell: plain(scope, cell), empty
+        }
+        .GroupToNested { keys, aggregates, headers, expanded } => .GroupToNested {
+            keys: plain_all(scope, keys), aggregates: filled_aggregates(aggregates, scope), headers, expanded
+        }
+        .JoinByField { field, mode, keep_unjoined } => .JoinByField { field: plain(scope, field), mode, keep_unjoined }
+        .JoinByLabels { value, labels } => .JoinByLabels { value: plain(scope, value), labels: plain_all(scope, labels) }
+        .LabelsToFields { mode, value_label } => .LabelsToFields { mode, value_label: plain(scope, value_label) }
+        .LookupFields { field, gazetteer } => .LookupFields { field: plain(scope, field), gazetteer }
+        .Organize { order, hidden, renames, sort } => .Organize {
+            order: plain_all(scope, order), hidden: plain_all(scope, hidden), sort: sort.clone()
+            renames: [Rename { field: plain(scope, rename.field), to: plain(scope, rename.to) } for rename in renames]
+        }
+        .PartitionByValues { keys } => .PartitionByValues { keys: plain_all(scope, keys) }
+        .RenameByRegex { pattern, template } => .RenameByRegex {
+            pattern: expression(scope, pattern), template: plain(scope, template)
+        }
+        .RowsToFields { name, value, mappings } => .RowsToFields {
+            name: plain(scope, name), value: plain(scope, value), mappings: filled_mappings(mappings, scope)
+        }
+        .SortBy { key } => .SortBy { key: SortKey { field: plain(scope, key.field), descending: key.descending } }
+        .Spatial { action } => .Spatial { action: filled_action(action, scope) }
+        .Concatenate | .Merge | .SeriesToRows | .SeriesToTable { .. } | .Transpose { .. } | .Trendline { .. }
+            | .Histogram { .. } | .Limit { .. } | .PrepareSeries { .. } | .Reduce { .. } | .Smooth { .. } => chosen.clone()
+    }
+}
+
+priv fn plain(scope: variable.Scope, text: str) -> str { scope.fill(text, "glob") }
+
+priv fn plain_all(scope: variable.Scope, texts: [str]) -> Vec<str> { [plain(scope, text) for text in texts] }
+
+priv fn expression(scope: variable.Scope, text: str) -> str { scope.fill(text, "regex") }
+
+priv fn filled_aggregates(aggregates: [Aggregate], scope: variable.Scope) -> Vec<Aggregate> {
+    [Aggregate { field: plain(scope, one.field), calculations: one.calculations.clone() } for one in aggregates]
+}
+
+priv fn filled_mappings(mappings: [ConfigMapping], scope: variable.Scope) -> Vec<ConfigMapping> {
+    [ConfigMapping { field: plain(scope, one.field), use_as: one.use_as, select: one.select } for one in mappings]
+}
+
+priv fn filled_choice(target: FieldChoice, scope: variable.Scope) -> FieldChoice {
+    match target {
+        .Named { name } => .Named { name: plain(scope, name) }
+        .Like { pattern } => .Like { pattern: expression(scope, pattern) }
+        .FromQuery { source } => .FromQuery { source: plain(scope, source) }
+        .Every | .OfKind { .. } => target.clone()
+    }
+}
+
+priv fn filled_buckets(x: BucketsX, scope: variable.Scope) -> BucketsX {
+    match x {
+        .Size { text } => .Size { text: plain(scope, text) }
+        .Auto | .Count { .. } => x.clone()
+    }
+}
+
+priv fn filled_extract(format: ExtractFormat, scope: variable.Scope) -> ExtractFormat {
+    match format {
+        .Regex { pattern } => .Regex { pattern: expression(scope, pattern) }
+        .Delimited { separator } => .Delimited { separator: plain(scope, separator) }
+        .Auto | .Json | .KeyValue => format.clone()
+    }
+}
+
+priv fn filled_condition(condition: RowCondition, scope: variable.Scope) -> RowCondition {
+    let test_is: Test = match condition.test_is {
+        .Equal { value } => .Equal { value: plain(scope, value) }
+        .NotEqual { value } => .NotEqual { value: plain(scope, value) }
+        .Regex { pattern } => .Regex { pattern: expression(scope, pattern) }
+        .Contains { value } => .Contains { value: plain(scope, value) }
+        .NotContains { value } => .NotContains { value: plain(scope, value) }
+        .Compared { comparison, text } => .Compared { comparison, text: plain(scope, text) }
+        .Within { low, high } => .Within { low: plain(scope, low), high: plain(scope, high) }
+        _ => condition.test_is.clone()
+    }
+    RowCondition { field: plain(scope, condition.field), test_is }
+}
+
+priv fn filled_operand(chosen: Operand, scope: variable.Scope) -> Operand {
+    if chosen is .Field { name } { .Field { name: plain(scope, name) } } else { chosen.clone() }
+}
+
+priv fn filled_calculation(calculated: Calculated, scope: variable.Scope) -> Calculated {
+    let mode: CalculatedMode = match calculated.mode {
+        .ReduceRow { fields, calculation } => .ReduceRow { fields: plain_all(scope, fields), calculation }
+        .Binary { left, operation, right } => .Binary {
+            left: filled_operand(left, scope), operation, right: filled_operand(right, scope)
+        }
+        .Unary { field, operation } => .Unary { field: plain(scope, field), operation }
+        .Cumulative { field, calculation } => .Cumulative { field: plain(scope, field), calculation }
+        .Window { field, calculation, size, alignment } => .Window { field: plain(scope, field), calculation, size, alignment }
+        .RowIndex { percentile } => .RowIndex { percentile }
+    }
+    Calculated { mode, alias: plain(scope, calculated.alias), replace: calculated.replace }
+}
+
+priv fn filled_location(location: Location, scope: variable.Scope) -> Location {
+    match location {
+        .Auto => .Auto
+        .Coordinates { latitude, longitude } => .Coordinates { latitude: plain(scope, latitude), longitude: plain(scope, longitude) }
+        .Geohash { field } => .Geohash { field: plain(scope, field) }
+        .Lookup { field, gazetteer } => .Lookup { field: plain(scope, field), gazetteer }
+    }
+}
+
+priv fn filled_action(action: SpatialAction, scope: variable.Scope) -> SpatialAction {
+    match action {
+        .Prepare { location } => .Prepare { location: filled_location(location, scope) }
+        .Area { location } => .Area { location: filled_location(location, scope) }
+        .Heading { from, to } => .Heading { from: filled_location(from, scope), to: filled_end(to, scope) }
+        .Distance { from, to } => .Distance { from: filled_location(from, scope), to: filled_end(to, scope) }
+        .AsLine { location } => .AsLine { location: filled_location(location, scope) }
+        .LineBuilder { from, to } => .LineBuilder { from: filled_location(from, scope), to: filled_location(to, scope) }
+    }
+}
+
+priv fn filled_end(end: Option<Location>, scope: variable.Scope) -> Option<Location> {
+    if end is .Some(location) { .Some(filled_location(location, scope)) } else { .None }
+}

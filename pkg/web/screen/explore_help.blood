@@ -1,0 +1,43 @@
+namespace web
+
+pub struct Shelf {
+    kind: Option<source.Kind>
+    items: Vec<Known>
+}
+
+priv fn shelf_of(visit: Visit, side: Side, configs: [source.Config]) -> Shelf needs { source.Gateway } {
+    let kind = kind_of(configs, side.source_uid)
+    let is_wanted = kind == .Some(.Host) || visit.asked("list") == "1"
+    Shelf { kind, items: if is_wanted && kind is .Some(found) { known_metrics(visit, found, side.source_uid) } else { [] } }
+}
+
+priv fn moved_address(visit: Visit, changes: [(str, str)]) -> str {
+    let pairs = [pair.clone() for pair in visit.query if !has_field(changes, pair.0)]
+    for pair in changes { pairs.push(pair.clone()) }
+    address("/explore", pairs)
+}
+
+priv fn taken_address(visit: Visit, side: Side, item: Known) -> str {
+    let changes: Vec<(str, str)> = [("${side.prefix}q", item.query.clone()), ("list", "")]
+    if item.name == PROCESS_LIST { changes.push(("${side.prefix}format", "table")) }
+    moved_address(visit, changes)
+}
+
+priv fn metric_links(visit: Visit, shelf: Shelf, side: Side) -> html.Html {
+    if shelf.items.is_empty() {
+        if !(shelf.kind is .Some(.Prometheus) | .Some(.Loki)) { return html.Html.empty() }
+        return html"<p><a class='quiet' href='${moved_address(visit, [("list", "1")])}'>List what can be asked</a></p>"
+    }
+    metric_fold(shelf.items, [html"<a class='metric' href='${taken_address(visit, side, item)}'>${item.name}</a>" for item in shown_first(shelf.items)], visit.asked("list") == "1" || side.text.trim().is_empty())
+}
+
+priv fn name_notice(visit: Visit, side: Side, shelf: Shelf) -> html.Html needs { source.Gateway } {
+    let .Some(kind) = shelf.kind else { return html.Html.empty() }
+    let name = asked_name(side.text)
+    if name.is_empty() || !(kind is .Host | .Prometheus) { return html.Html.empty() }
+    let items = if shelf.items.is_empty() { known_metrics(visit, kind, side.source_uid) } else { shelf.items.clone() }
+    if !is_unknown(items, name) { return html.Html.empty() }
+    let close = closest(items, name)
+    let use_it = if close is .Some(item) { link_button("Use ${item.name}", taken_address(visit, side, item)) } else { html.Html.empty() }
+    html"<p class='notice' role='status'>${unknown_text(name, close)} $use_it</p>"
+}

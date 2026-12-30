@@ -1,0 +1,140 @@
+namespace web
+
+pub struct Known {
+    name: str
+    query: str
+    summary: str
+}
+
+pub struct Menu {
+    source_uid: str
+    can_list: bool
+    items: Vec<Known>
+}
+
+priv const MOST_KNOWN: u64 = 500
+priv const LONGEST_GUESS: u64 = 80
+priv const PROCESS_LIST: str = "processes"
+
+priv fn kind_of(configs: [source.Config], uid: str) -> Option<source.Kind> {
+    for config in configs { if config.uid == uid { return .Some(config.kind) } }
+    .None
+}
+
+priv fn known_metrics(visit: Visit, kind: source.Kind, uid: str) -> Vec<Known> needs { source.Gateway } {
+    if !visit.may_query(uid) { return [] }
+    let wanted = match kind {
+        .Host => "metadata()"
+        .Prometheus => "metrics(.*)"
+        .Loki => "label_names()"
+        _ => return []
+    }
+    let recent = request_for(window.TimeRange { from_ms: visit.now_ms - window.HOUR, to_ms: visit.now_ms }, 100)
+    let lines = source.Gateway.values(uid, wanted, recent) catch { source.Failure { .. } => return [] }
+    let items = [known_from(kind, line) for line in lines]
+    if kind == .Host { items.push(Known { name: PROCESS_LIST.clone(), query: PROCESS_LIST.clone(), summary: "The busiest processes, as a table" }) }
+    items
+}
+
+priv fn known_from(kind: source.Kind, line: str) -> Known {
+    if kind == .Loki { return Known { name: line.clone(), query: "{$line=~\".+\"}", summary: "" } }
+    let end = line.find(" (") ?? line.len()
+    let start = line.find("): ") ?? line.len()
+    Known { name: line[0..end].clone(), query: line[0..end].clone(), summary: if start + 3 <= line.len() { line[start + 3..line.len()].clone() } else { "" } }
+}
+
+priv fn menus_for(visit: Visit, queries: [source.Query], configs: [source.Config]) -> Vec<Menu> needs { source.Gateway } {
+    let menus: Vec<Menu> = []
+    for at in 0..queries.len() {
+        let uid = queries[at].source_uid
+        if queries[at].operation.is_some() || menu_of(menus, uid).is_some() { continue }
+        let .Some(kind) = kind_of(configs, uid) else { continue }
+        if !(kind is .Host | .Prometheus | .Loki) { continue }
+        let is_wanted = kind == .Host || !visit.sent("q$at.list").is_empty()
+        menus.push(Menu { source_uid: uid.clone(), can_list: true, items: if is_wanted { known_metrics(visit, kind, uid) } else { [] } })
+    }
+    menus
+}
+
+priv fn menu_of(menus: [Menu], uid: str) -> Option<Menu> {
+    for menu in menus { if menu.source_uid == uid { return .Some(menu.clone()) } }
+    .None
+}
+
+priv fn metric_buttons(menus: [Menu], query: source.Query, name: str) -> html.Html {
+    let .Some(menu) = menu_of(menus, query.source_uid) else { return html.Html.empty() }
+    if menu.items.is_empty() { return html"<div class='actions'><button class='button tiny' name='$name.list' value='1'>List what can be asked</button></div>" }
+    metric_fold(menu.items, [html"<button class='metric' name='$name.pick' value='${item.query}'>${item.name}</button>" for item in shown_first(menu.items)], false)
+}
+
+priv fn shown_first(items: [Known]) -> Vec<Known> { [items[at].clone() for at in 0..std.num.min(items.len(), MOST_KNOWN)] }
+
+priv fn metric_fold(items: [Known], names: Vec<html.Html>, is_open: bool) -> html.Html {
+    let rows = [html"<li>${names[at]}<small>${items[at].summary}</small></li>" for at in 0..names.len()]
+    let rest = if items.len() > names.len() { html"<p class='quiet'>The first ${names.len()} of ${items.len()}.</p>" } else { html.Html.empty() }
+    html"<details class='fold' ${html.flag("open", is_open)}><summary>What can be asked (${items.len()})</summary><ul class='metrics'>$rows</ul>$rest</details>"
+}
+
+priv fn asked_name(text: str) -> str {
+    let trimmed = text.trim()
+    let end: u64 = 0
+    while end < trimmed.len() && is_name_byte(trimmed.byte(end)) { end += 1 }
+    if end == 0 || end > LONGEST_GUESS || std.text.is_ascii_digit(trimmed.byte(0)) { return "" }
+    let rest = trimmed[end..trimmed.len()].trim()
+    if rest.is_empty() || rest.starts_with("{") { trimmed[0..end].clone() } else { "" }
+}
+
+priv fn is_name_byte(byte: u8) -> bool { (byte >= 97 && byte <= 122) || (byte >= 65 && byte <= 90) || std.text.is_ascii_digit(byte) || byte == 95 || byte == 58 }
+
+priv fn is_unknown(items: [Known], name: str) -> bool {
+    if name.is_empty() || items.is_empty() { return false }
+    for item in items { if item.name == name { return false } }
+    true
+}
+
+priv fn closest(items: [Known], name: str) -> Option<Known> {
+    let wanted = std.text.lower(name)
+    for item in items { if item.name.starts_with(wanted) { return .Some(item.clone()) } }
+    for item in items { if item.name.contains(wanted) { return .Some(item.clone()) } }
+    let best: Option<Known> = .None
+    let least = wanted.len() / 3 + 1
+    for item in shown_first(items) {
+        if item.name.len() > LONGEST_GUESS { continue }
+        let far = distance(wanted, std.text.lower(item.name))
+        if far < least {
+            least = far
+            best = .Some(item.clone())
+        }
+    }
+    best
+}
+
+priv fn distance(left: str, right: str) -> u64 {
+    let before = [at for at in 0..right.len() + 1]
+    for row in 0..left.len() {
+        let line: Vec<u64> = [row + 1]
+        for column in 0..right.len() {
+            let swap = before[column] + if left.byte(row) == right.byte(column) { 0 } else { 1 }
+            line.push(std.num.min(std.num.min(line[column] + 1, before[column + 1] + 1), swap))
+        }
+        before = line
+    }
+    before[right.len()]
+}
+
+priv fn unknown_text(name: str, close: Option<Known>) -> str {
+    if close is .Some(item) { "No metric is called \"$name\". Did you mean ${item.name}?" } else { "No metric is called \"$name\"." }
+}
+
+priv fn local_hint(visit: Visit, queries: [source.Query]) -> Vec<str> needs { source.Gateway } {
+    let configs = source.Gateway.sources()
+    let hints: Vec<str> = []
+    for query in queries {
+        if query.operation.is_some() || kind_of(configs, query.source_uid) != .Some(.Host) { continue }
+        let name = asked_name(query.text)
+        if name.is_empty() { continue }
+        let items = known_metrics(visit, .Host, query.source_uid)
+        if is_unknown(items, name) { hints.push(unknown_text(name, closest(items, name))) }
+    }
+    hints
+}

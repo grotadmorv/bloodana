@@ -99,6 +99,10 @@ a.badge:hover{background:var(--text);color:#000}
 .tank-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tank-value{font:14px/20px var(--title);text-align:right}
 
+.metrics{max-height:360px;overflow:auto;border-top:1px solid var(--grid-line)}
+.metrics li{display:flex;flex-wrap:wrap;gap:0 16px;padding:3px 0;border-bottom:1px solid var(--grid-line)}
+.metric{padding:0;border:0;background:none;color:var(--text);font:13px/24px var(--mono);text-align:left;text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:4px;overflow-wrap:anywhere;cursor:pointer}
+.metric:hover{background:var(--text);color:#000}
 .pages{display:flex;flex-wrap:wrap;gap:4px;padding-top:8px}
 .pages a{min-width:28px;padding:2px 8px;text-align:center;text-decoration:none;color:var(--muted);border-bottom:2px solid transparent}
 .pages a:hover{background:var(--text);color:#000}

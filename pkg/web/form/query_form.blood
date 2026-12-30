@@ -53,13 +53,13 @@ priv fn query_help(configs: [source.Config], uid: str) -> str {
     ""
 }
 
-priv fn query_rows(queries: [source.Query], configs: [source.Config]) -> html.Html {
+priv fn query_rows(queries: [source.Query], configs: [source.Config], menus: [Menu]) -> html.Html {
     let rows: Vec<html.Html> = []
-    for at in 0..queries.len() { rows.push(query_row(queries[at], at, queries.len(), configs)) }
+    for at in 0..queries.len() { rows.push(query_row(queries[at], at, queries.len(), configs, menus)) }
     html"${hidden("q", "${queries.len()}")}$rows"
 }
 
-priv fn query_row(query: source.Query, at: u64, count: u64, configs: [source.Config]) -> html.Html {
+priv fn query_row(query: source.Query, at: u64, count: u64, configs: [source.Config], menus: [Menu]) -> html.Html {
     let name = "q$at"
     let head = html"<div class='block-head'><h3>${query.ref_id}</h3>${row_buttons("q", at, count, "query ${query.ref_id}")}</div>${hidden("$name.ref", query.ref_id)}"
     let kept_hidden = check("Hide the result, keep it for expressions", "$name.hidden", query.hidden)
@@ -74,6 +74,7 @@ priv fn query_row(query: source.Query, at: u64, count: u64, configs: [source.Con
         ${input("Legend", "$name.legend", query.legend, help: "{{label}} takes the value of a label")}
         </div>
         ${area("Query", "$name.text", query.text, 3, help: query_help(configs, query.source_uid))}
+        ${metric_buttons(menus, query, name)}
         <details class="fold"><summary>More settings</summary>${area("Settings", "$name.options", setting_lines(query.options), 3, help: "One per line, name = value")}</details>
         ${check("Only the latest value", "$name.instant", query.instant)}
         $kept_hidden
@@ -102,6 +103,9 @@ priv fn read_query(form: [(str, str)], name: str, kept: [source.Query]) -> sourc
     query.text = value_of(form, "$name.text")
     query.format = format_named(value_of(form, "$name.format"))
     query.options = read_settings(value_of(form, "$name.options"), query.options)
+    let taken = value_of(form, "$name.pick")
+    if !taken.is_empty() { query.text = taken.clone() }
+    if taken == PROCESS_LIST { query.format = .Table }
     query.legend = value_of(form, "$name.legend").trim()
     query.instant = is_on(form, "$name.instant")
     query

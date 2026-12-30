@@ -30,18 +30,24 @@ priv fn look_back(rule: alerting.Rule) -> i64 {
     LOOK_BACK_MS
 }
 
-priv fn blank_draft(visit: Visit, configs: [source.Config]) -> Draft {
+priv fn blank_draft(visit: Visit, configs: [source.Config]) -> Draft needs { dashboard.Store } {
     let asked = source.Query.new("A", given(visit.asked("source"), default_source(configs), ""), visit.asked("q"))
     asked.options = read_settings(visit.asked("options"), Map.new())
     let reduced = source.Query { operation: .Some(blank_operation("reduce", "A")), ..source.Query.new("B", "", "") }
     let checked = source.Query { operation: .Some(first_check(visit.asked("limit"))), ..source.Query.new("C", "", "") }
-    let rule = alerting.Rule { pending_ms: 5 * window.MINUTE, condition: "C", ..alerting.Rule.new("", visit.asked("name"), GENERAL) }
+    let rule = alerting.Rule { pending_ms: 5 * window.MINUTE, condition: "C", ..alerting.Rule.new("", visit.asked("name"), first_folder(visit)) }
     rule.queries = with_questions(rule, [asked, reduced, checked], LOOK_BACK_MS)
     for pair in [(alerting.DASHBOARD_UID, "board"), (alerting.PANEL_ID, "panel")] {
         let value = if visit.has_sent(pair.1) { visit.sent(pair.1) } else { visit.asked(pair.1) }
         if !value.is_empty() { rule.annotations.set(pair.0, value) }
     }
     Draft { rule, group: "default", every_ms: window.MINUTE }
+}
+
+priv fn first_folder(visit: Visit) -> str needs { dashboard.Store } {
+    if visit.on_rules_of(.Edit, "") { return GENERAL.clone() }
+    for folder in dashboard.Store.folders() ?? [] { if visit.on_rules_of(.Edit, folder.uid) { return folder.uid.clone() } }
+    GENERAL.clone()
 }
 
 priv fn first_check(limit: str) -> expression.Operation {
@@ -64,7 +70,7 @@ priv fn save_rule(visit: Visit) -> http.Response needs { Reach } fails { Problem
     must(may_make_rules(visit))?
     let uid = visit.sent("uid")
     let kept = if uid.is_empty() { blank_draft(visit, []) } else { draft_of(find_rule(visit, uid)?) }
-    let form = if uid.is_empty() { visit.form.clone() } else { visit.over(rule_fields(visit, kept, html.Html.empty())).form }
+    let form = visit.over(rule_fields(visit, kept, html.Html.empty())).form
     let (draft, wrong) = read_draft_gently(form, kept)?
     if !wrong.is_empty() { return rule_page(visit, 400, draft, std.text.join(wrong, ". ")) }
     let step = read_step(visit.sent("step"))
@@ -75,11 +81,16 @@ priv fn save_rule(visit: Visit) -> http.Response needs { Reach } fails { Problem
         queries.push(source.Query { operation: .Some(blank_operation(visit.sent("new_operation"), last)), ..source.Query.new(free_ref(queries), "", "") })
     }
     draft.rule.queries = with_questions(draft.rule, queries, look_back(draft.rule))
-    if step.verb != "save" { return rule_page(visit, 200, draft, "") }
+    if step.verb != "save" && step.verb != "save anyway" { return rule_page(visit, 200, draft, "") }
     must(on_rule(visit, .Edit, draft.rule))?
     for query in questions(draft.rule) { if query.operation.is_none() { must(visit.may_query(query.source_uid))? } }
-    if draft.rule.uid.is_empty() { draft.rule.uid = new_uid()? }
     if draft.rule.recording is .Some(recording) { if !recording.target.is_empty() { must(visit.may_query(recording.target))? } }
+    let is_new_question = draft.rule.uid.is_empty() || kept.rule.queries != draft.rule.queries
+    if step.verb == "save" && is_new_question && !draft.rule.paused {
+        let doubt = silence_of(visit, draft.rule)
+        if !doubt.is_empty() { return doubt_page(visit, draft, doubt) }
+    }
+    if draft.rule.uid.is_empty() { draft.rule.uid = new_uid()? }
     let edit = watch.Edit.SaveRule { rule: draft.rule.clone(), group: draft.group.clone(), interval_ms: draft.every_ms }
     change_alerts(visit, edit) catch { problem => {
         draft.rule.uid = uid
@@ -139,15 +150,28 @@ priv fn read_recording(form: [(str, str)]) -> Option<alerting.Recording> {
 }
 
 priv fn rule_page(visit: Visit, status: u16, draft: Draft, reason: str) -> http.Response needs { Reach } {
+    rule_page_with(visit, status, draft, reason, html.Html.empty())
+}
+
+priv fn doubt_page(visit: Visit, draft: Draft, doubt: str) -> http.Response needs { Reach } {
+    rule_page_with(visit, 200, draft, "", html"<div class='notice' role='alert'><p>$doubt Save it all the same?</p>${submit("Save anyway", "save anyway")}</div>")
+}
+
+priv fn rule_page_with(visit: Visit, status: u16, draft: Draft, reason: str, doubt: html.Html) -> http.Response needs { Reach } {
     let rule = draft.rule
+    let has_all = shows_all(visit, rule)
+    let preview = rule_preview(visit, rule)
+    let fields = if has_all { rule_fields(visit, draft, preview) } else { sentence_fields(visit, draft, preview) }
+    let more_settings = if has_all { html.Html.empty() } else { submit("All settings", "all") }
     let is_new = rule.uid.is_empty()
     let form = html"""
         <button class="skip" name="step" value="preview" tabindex="-1" aria-hidden="true">Preview</button>
-        ${rule_fields(visit, draft, rule_preview(visit, rule))}
-        <div class="actions">${submit("Preview", "preview")}${submit("Save", "save", "main")}${link_button("Cancel", "/alerts")}</div>
+        $fields
+        $doubt
+        <div class="actions">${submit("Save", "save", "main")}${submit("Preview", "preview")}$more_settings${link_button("Cancel", "/alerts")}</div>
         """
     let more = if is_new { html.Html.empty() } else { rule_state(visit, rule.uid) }
-    page_with(visit, status, alert_frame(if is_new { "New alert rule" } else { rule.name }), html"${error_box(reason)}$more${post_form(visit, "/alerts/rules", form)}")
+    page_with(visit, status, alert_frame(if is_new { "New alert rule" } else { rule.name }), html"${error_box(reason)}$more${post_form(visit, "/alerts/rules", form, if has_all { "stack" } else { "stack middle" })}")
 }
 
 priv fn rule_fields(visit: Visit, draft: Draft, preview: html.Html) -> html.Html needs { Reach } {
@@ -155,15 +179,15 @@ priv fn rule_fields(visit: Visit, draft: Draft, preview: html.Html) -> html.Html
     let configs = source.Gateway.sources()
     let queries = questions(rule)
     html"""
-        ${hidden("uid", rule.uid)}${hidden("board", rule.annotations.get(alerting.DASHBOARD_UID) ?? "")}${hidden("panel", rule.annotations.get(alerting.PANEL_ID) ?? "")}
+        ${hidden("view", "all")}${rule_marks(rule)}
         <div class="stack narrow">${input("Name", "name", rule.name, required: true)}</div>
-        <fieldset class="stack"><legend>1. What to watch</legend>${query_rows(queries, configs)}
+        <fieldset class="stack"><legend>1. What to watch</legend>${query_rows(queries, configs, menus_for(visit, queries, configs))}
         <div class="row">${submit("Add a query", "add-q-0")}${select("Expression", "new_operation", pairs_to_choices(OPERATIONS), "threshold")}${submit("Add an expression", "add-e-0")}</div>
         <div class="row">${select("Fire when this is not zero", "condition", [choice(query.ref_id, query.ref_id) for query in queries], rule.condition)}
         ${input("Look at the last", "look_back", window.show_duration(look_back(rule)), help: "For example 10m or 1h")}</div>
         $preview</fieldset>
         ${rule_timing(visit, draft)}
-        ${rule_message(rule, configs, [point.name.clone() for point in watch.Board.read().setup.contacts])}
+        ${rule_message(rule, configs, contact_names())}
         """
 }
 
@@ -183,13 +207,11 @@ priv fn rule_timing(visit: Visit, draft: Draft) -> html.Html needs { dashboard.S
 }
 
 priv fn rule_message(rule: alerting.Rule, configs: [source.Config], contacts: [str]) -> html.Html {
-    let choices = after(choice("", "Follow the notification policies"), [choice(name, name) for name in contacts])
-    let sent_to = if rule.direct is .Some(direct) { direct.contact.clone() ?? "" } else { "" }
     let recording = rule.recording ?? alerting.Recording { metric: "", target: "" }
     let targets = after(choice("", "The usual source"), [choice(config.uid, config.name) for config in configs if config.kind == .Prometheus])
     html"""
         <fieldset class="stack group"><legend>3. Notification</legend>
-        <div class="row">${select("Send to", "contact", choices, sent_to)}${input("Labels", "labels", label_text(rule.labels), help: "Used by the notification policies, for example team=web, severity=high")}</div>
+        <div class="row">${select("Send to", "contact", contact_choices(contacts), direct_contact(rule))}${input("Labels", "labels", label_text(rule.labels), help: "Used by the notification policies, for example team=web, severity=high")}</div>
         ${input("Summary", "summary", rule.annotations.get(alerting.SUMMARY) ?? "", help: "One sentence, shown first in the message")}
         ${area("What to do", "description", rule.annotations.get(alerting.DESCRIPTION) ?? "", 3)}
         ${input("Page that explains what to do", "runbook", rule.annotations.get(alerting.RUNBOOK_URL) ?? "", help: "A web address")}
@@ -208,20 +230,25 @@ priv fn rule_preview(visit: Visit, rule: alerting.Rule) -> html.Html needs { sou
     if checked is .Err(problem) { return error_box(problem.reason) }
     let body = match watch.preview_rule(rule) {
         .Failed { reason } => error_box(reason)
-        .Readings { readings } => reading_table(readings)
+        .Readings { readings } => html"<p>${verdict(rule, readings)}</p>${if readings.is_empty() { hint_lines(local_hint(visit, asked)) } else { reading_table(rule, readings) }}"
     }
-    html"<div class='block'><h3>Answer of ${rule.condition} now</h3>$body</div>"
+    html"<div class='block'><h3>Now</h3>$body</div>"
 }
 
-priv fn reading_table(readings: [alerting.Reading]) -> html.Html {
-    if readings.is_empty() { return html"<p class='quiet'>There is no data.</p>" }
+priv fn hint_lines(hints: Vec<str>) -> html.Html {
+    let lines = [html"<p>$hint</p>" for hint in hints]
+    html"$lines"
+}
+
+priv fn reading_table(rule: alerting.Rule, readings: [alerting.Reading]) -> html.Html {
+    if readings.len() < 2 { return html.Html.empty() }
     let rows: Vec<html.Html> = []
     for at in 0..std.num.min(readings.len(), 100) {
         let reading = readings[at].clone()
-        let fires = if reading.value is .Some(value) { value != 0.0 && value == value } else { false }
-        rows.push(html"<tr><td>${if fires { badge("Would fire", "bad") } else { badge("Normal", "good") }}</td><td>${label_text(reading.labels)}</td><td class='num'>${alerting.value_text(reading.measures)}</td></tr>")
+        let fires = is_over(reading)
+        rows.push(html"<tr><td>${if fires { badge("Would fire", "bad") } else { badge("Normal", "good") }}</td><td>${label_text(reading.labels)}</td><td class='num'>${reading_value(rule, reading)}</td></tr>")
     }
-    html"<div class='table'><table><thead><tr><th scope='col'>State</th><th scope='col'>Labels</th><th scope='col' class='num'>Values</th></tr></thead><tbody>$rows</tbody></table></div>"
+    html"<div class='table'><table><thead><tr><th scope='col'>State</th><th scope='col'>Labels</th><th scope='col' class='num'>Value</th></tr></thead><tbody>$rows</tbody></table></div>"
 }
 
 priv fn rule_state(visit: Visit, uid: str) -> html.Html needs { watch.Board } {

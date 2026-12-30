@@ -26,7 +26,7 @@ test "a panel leads to a new rule that already holds its name, query and limit" 
         assert body_of(see(boss, "/d/one")).contains("/alerts/new?")
         let page = body_of(see(boss, "/alerts/new?source=main&q=speed&name=Speed&limit=90"))
         assert page.contains("value='Speed'")
-        assert page.contains("value='90'")
+        assert page.contains("value=\"90\"")
         assert see(boss, "/alerts/new?limit=nan").status == 200
         let guest = member("guest", .Viewer)?
         assert !body_of(see(guest, "/d/one")).contains("/alerts/new?")

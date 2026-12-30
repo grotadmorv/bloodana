@@ -46,13 +46,14 @@ priv fn editor_page(visit: Visit, status: u16, board: dashboard.Dashboard, panel
     let drawn = run_tile(visit, scene, edited_tile(scene, panel))
     let site = Spot { path: "/d/${board.uid}", lens: lens.clone(), can_edit: false, live: false }
     let card = panel_card(visit, drawn, scene, site, "", "preview", draw(visit, drawn, [], Placing { path: visit.path.clone(), serial: 0, width: beside_options(visit), height: 420.0 }))
+    let configs = source.Gateway.sources()
     let path = "/d/${board.uid}/panels/${panel.id}/edit"
     let form = html"""
         <button class="skip" name="step" value="preview" tabindex="-1" aria-hidden="true">Preview</button>
         ${hidden("token", visit.token)}${hidden("based_on", "$based_on")}
         <div class="preview">$card</div>
         <div class="stack">
-        ${panel_fields(panel, source.Gateway.sources(), board.variables)}
+        ${panel_fields(panel, configs, board.variables, menus_for(visit, panel.queries, configs))}
         <div class="group stack">${input("What changed", "message", visit.sent("message"), help: "Optional, kept with the version")}
         <div class="actions">${submit("Save to the library", "library", "tiny")}</div></div>
         </div>

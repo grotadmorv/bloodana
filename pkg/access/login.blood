@@ -1,0 +1,142 @@
+namespace access
+
+priv const LONGEST_NOTE: u64 = 200
+
+pub struct Credentials {
+    pub login: str
+    pub password: str
+    pub address: str
+    pub agent: str
+    pub previous_session: str
+}
+
+pub struct SignedIn {
+    pub session_id: str
+    pub csrf: str
+    pub user_id: u64
+}
+
+@derive(Eq, Show)
+pub enum LoginRefusal {
+    Rejected
+    TooMany
+    Busy
+    Broken { reason: str }
+}
+
+pub fn LoginRefusal.message(refusal: LoginRefusal) -> str {
+    match refusal {
+        .Rejected => "Invalid username or password"
+        .TooMany => "Too many attempts, try again in a few minutes"
+        .Busy => "The server is busy, try again"
+        .Broken { .. } => "Signing in failed"
+    }
+}
+
+pub fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1000000 }
+
+pub fn first_start() -> Option<str> needs { AccessStore, std.sys.Clock, std.sys.Random } fails { Refusal } {
+    let directory = AccessStore.directory()?
+    if !directory.users.is_empty() { return .None }
+    let password = std.enc.hex_str(random_bytes(16)?)
+    let created = directory.clone()
+    let id = add_user(mut created, "admin", "Administrator", "", .Admin, fresh_hash(password)?, now_ms())?
+    let at = user_index(created, id)?
+    created.users[at].server_admin = true
+    created.version = directory.version + 1
+    AccessStore.save(created, directory.version)?
+    .Some(password)
+}
+
+pub fn sign_in(given: Credentials) -> SignedIn
+    needs { AccessStore, std.sys.Clock, std.sys.Random } fails { LoginRefusal } {
+    if given.login.len() > LONGEST_TEXT || given.password.len() > LONGEST_PASSWORD { fail LoginRefusal.Rejected }
+    try { attempt(given)? } catch {
+        LoginRefusal.Rejected => fail LoginRefusal.Rejected
+        LoginRefusal.TooMany => fail LoginRefusal.TooMany
+        LoginRefusal.Busy => fail LoginRefusal.Busy
+        LoginRefusal.Broken { reason } => fail LoginRefusal.Broken { reason: reason.clone() }
+        Refusal.Broken { reason } => fail LoginRefusal.Broken { reason: reason.clone() }
+        Refusal.Denied | Refusal.Missing | Refusal.LastAdmin | Refusal.Conflict | Refusal.Invalid { .. } =>
+            fail LoginRefusal.Broken { reason: "the access store refused" }
+    }
+}
+
+priv fn attempt(given: Credentials) -> SignedIn
+    needs { AccessStore, std.sys.Clock, std.sys.Random } fails { LoginRefusal, Refusal } {
+    let user = AccessStore.directory()?.user_named(given.login)
+    if !proves(user, given.login, given.password, given.address)? { fail LoginRefusal.Rejected }
+    let .Some(found) = user else { fail LoginRefusal.Rejected }
+    if !given.previous_session.is_empty() { AccessStore.close_session(fingerprint(given.previous_session))? }
+    open(found.id, given.address, given.agent)?
+}
+
+priv fn proves(user: Option<User>, login: str, password: str, address: str) -> bool
+    needs { AccessStore, std.sys.Clock } fails { LoginRefusal, Refusal } {
+    let user_key = fingerprint(if user is .Some(known) { "user ${known.id}" } else { "name ${std.text.ascii_lower_str(login)}" })
+    let address_key = fingerprint("address $address")
+    let at_ms = now_ms()
+    let about = "${shortened(login)} from ${shortened(address)}"
+    match AccessStore.begin_login(user_key, address_key, at_ms) {
+        .Go => {}
+        .TooMany => fail LoginRefusal.TooMany
+        .Busy => fail LoginRefusal.Busy
+    }
+    let kept = if user is .Some(known) { known.password_hash.clone() } else { decoy_hash() }
+    let matches = password_matches(password, kept)
+    let current = try AccessStore.directory()
+    let passed = if current is .Ok(directory) { matches && still_welcome(directory, user) } else { false }
+    AccessStore.end_login(user_key, address_key, passed)
+    let what = if passed { "sign in" } else { "refused sign in" }
+    AccessStore.note(Event { at_ms, actor: "", what, about })?
+    passed
+}
+
+priv fn still_welcome(directory: Directory, user: Option<User>) -> bool {
+    let .Some(known) = user else { return false }
+    let .Some(now) = directory.user(known.id) else { return false }
+    !now.disabled && now.password_hash == known.password_hash
+}
+
+priv fn open(user_id: u64, address: str, agent: str) -> SignedIn
+    needs { AccessStore, std.sys.Clock, std.sys.Random } fails { Refusal } {
+    let session_id = random_secret()?
+    let at_ms = now_ms()
+    AccessStore.open_session(Session {
+        key: fingerprint(session_id), user_id, created_ms: at_ms, seen_ms: at_ms
+        address: shortened(address), agent: shortened(agent)
+    })?
+    SignedIn { csrf: csrf_token(session_id), session_id, user_id }
+}
+
+priv fn shortened(text: str) -> str {
+    text[0..text.floor_char_boundary(std.num.min(text.len(), LONGEST_NOTE))].clone()
+}
+
+priv fn fresh_hash(password: str) -> str needs { std.sys.Random } fails { Refusal } {
+    let .Some(hash) = hash_password(password, random_bytes(SALT_BYTES)?) else {
+        fail Refusal.Broken { reason: "the password could not be hashed" }
+    }
+    hash
+}
+
+pub fn sign_out(session_id: str) needs { AccessStore } fails { Refusal } { AccessStore.close_session(fingerprint(session_id))? }
+
+pub struct PasswordChange {
+    pub old: str
+    pub new: str
+    pub address: str
+    pub agent: str
+}
+
+pub fn change_own_password(user_id: u64, given: PasswordChange) -> SignedIn
+    needs { AccessStore, std.sys.Clock, std.sys.Random } fails { LoginRefusal, Refusal } {
+    let directory = AccessStore.directory()?
+    if password_problem(given.new, directory.settings.strong_passwords) is .Some(reason) { fail Refusal.Invalid { reason } }
+    if given.old.len() > LONGEST_PASSWORD { fail LoginRefusal.Rejected }
+    let user = directory.user(user_id)
+    if !proves(user, "user $user_id", given.old, given.address)? { fail LoginRefusal.Rejected }
+    commit(.User { id: user_id }, .OwnPassword { password_hash: fresh_hash(given.new)? })?
+    AccessStore.close_sessions_of(user_id)?
+    open(user_id, given.address, given.agent)?
+}

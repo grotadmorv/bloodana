@@ -1,0 +1,114 @@
+namespace accessfile
+
+priv const FORMAT: u64 = 1
+
+@derive(std.Json)
+priv struct WireUser {
+    id: u64
+    login: str
+    name: str
+    email: str
+    role: str
+    server_admin: bool
+    disabled: bool
+    password_hash: str
+    created_ms: i64
+}
+
+@derive(Copy, std.Json)
+priv struct WireMember {
+    user_id: u64
+    admin: bool
+}
+
+@derive(std.Json)
+priv struct WireTeam {
+    id: u64
+    name: str
+    email: str
+    members: Vec<WireMember>
+}
+
+@derive(std.Json)
+priv struct WireToken {
+    id: u64
+    name: str
+    hash: str
+    created_ms: i64
+    expires_ms: Option<i64>
+}
+
+@derive(std.Json)
+priv struct WireAccount {
+    id: u64
+    name: str
+    role: str
+    disabled: bool
+    tokens: Vec<WireToken>
+}
+
+@derive(std.Json)
+priv struct WireRule {
+    kind: str
+    role: str = ""
+    id: u64 = 0
+    level: str
+}
+
+@derive(std.Json)
+priv struct WirePlace {
+    kind: str
+    uid: str = ""
+    id: u64 = 0
+    rules: Vec<WireRule>
+}
+
+@derive(std.Json)
+priv struct WireLink {
+    dashboard_uid: str
+    token: str
+    paused: bool
+    picks_time: bool
+    shows_annotations: bool
+}
+
+@derive(std.Json)
+priv struct WireEvent {
+    at_ms: i64
+    actor: str
+    what: str
+    about: str
+}
+
+@derive(std.Json)
+priv struct WireDirectory {
+    format: u64
+    version: u64
+    next_id: u64
+    organization: str
+    anonymous_viewer: bool
+    strong_passwords: bool
+    users: Vec<WireUser>
+    teams: Vec<WireTeam>
+    accounts: Vec<WireAccount>
+    places: Vec<WirePlace>
+    links: Vec<WireLink>
+    changes: Vec<WireEvent>
+}
+
+@derive(std.Json)
+priv struct WireSession {
+    key: str
+    user_id: u64
+    created_ms: i64
+    seen_ms: i64
+    address: str
+    agent: str
+}
+
+@derive(std.Json)
+priv struct WireSessions {
+    format: u64
+    sessions: Vec<WireSession>
+    sign_ins: Vec<WireEvent>
+}

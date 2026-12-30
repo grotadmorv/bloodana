@@ -1,0 +1,135 @@
+namespace access
+
+priv const MOST_USERS: u64 = 10000
+priv const MOST_TEAMS: u64 = 1000
+priv const MOST_ACCOUNTS: u64 = 1000
+priv const MOST_TOKENS: u64 = 50
+priv const LONGEST_TEXT: u64 = 190
+
+priv fn invalid(reason: str) -> Refusal { Refusal.Invalid { reason: reason.clone() } }
+
+priv fn next_id(mut directory: Directory) -> u64 {
+    let id = directory.next_id
+    directory.next_id = id + 1
+    id
+}
+
+priv fn user_index(directory: Directory, id: u64) -> u64 fails { Refusal } {
+    let .Some(at) = directory.users.find_index { user => user.id == id } else { fail Refusal.Missing }
+    at
+}
+
+priv fn team_index(directory: Directory, id: u64) -> u64 fails { Refusal } {
+    let .Some(at) = directory.teams.find_index { team => team.id == id } else { fail Refusal.Missing }
+    at
+}
+
+priv fn account_index(directory: Directory, id: u64) -> u64 fails { Refusal } {
+    let .Some(at) = directory.accounts.find_index { account => account.id == id } else { fail Refusal.Missing }
+    at
+}
+
+priv fn check_text(what: str, text: str) fails { Refusal } {
+    if text.trim().is_empty() { fail invalid("The $what is empty") }
+    check_optional(what, text)?
+}
+
+priv fn check_optional(what: str, text: str) fails { Refusal } {
+    if text.len() > LONGEST_TEXT { fail invalid("The $what is longer than $LONGEST_TEXT bytes") }
+    if has(std.bytes.of_str(text), { b => b < 32 || b == 127 }) { fail invalid("The $what has a control character") }
+}
+
+priv fn check_handle(what: str, text: str) fails { Refusal } {
+    check_optional(what, text)?
+    if has(std.bytes.of_str(text), { b => b <= 32 || b >= 127 }) { fail invalid("The $what allows plain characters only, without spaces") }
+}
+
+priv fn check_identity(directory: Directory, id: u64, login: str, name: str, email: str) fails { Refusal } {
+    check_text("login", login)?
+    check_handle("login", login)?
+    check_optional("name", name)?
+    check_handle("email", email)?
+    if !email.is_empty() && !email.contains("@") { fail invalid("The email has no @") }
+    let handles: Vec<str> = [login.clone(), email.clone()]
+    for wanted in handles {
+        if directory.user_named(wanted) is .Some(other) {
+            if other.id != id { fail invalid("This login or email is taken") }
+        }
+    }
+}
+
+priv fn add_user(mut directory: Directory, login: str, name: str, email: str, role: Role, password_hash: str, now_ms: i64) -> u64 fails { Refusal } {
+    if directory.users.len() >= MOST_USERS { fail invalid("There are too many users") }
+    check_identity(directory, 0, login, name, email)?
+    let id = next_id(mut directory)
+    directory.users.push(User {
+        id, login: login.clone(), name: name.clone(), email: email.clone(), role, server_admin: false, disabled: false
+        password_hash: password_hash.clone(), created_ms: now_ms
+    })
+    id
+}
+
+priv fn set_password(mut directory: Directory, id: u64, password_hash: str) -> u64 fails { Refusal } {
+    let at = user_index(directory, id)?
+    directory.users[at].password_hash = password_hash.clone()
+    id
+}
+
+priv fn remove_user(mut directory: Directory, id: u64) -> u64 fails { Refusal } {
+    user_index(directory, id)?
+    directory.users.retain { user => user.id != id }
+    for team in mut directory.teams { team.members.retain { member => member.user_id != id } }
+    drop_grantee(mut directory, .User { id })
+    id
+}
+
+priv fn check_team(directory: Directory, id: u64, name: str, email: str) fails { Refusal } {
+    check_text("team name", name)?
+    check_handle("email", email)?
+    for team in directory.teams { if team.id != id && team.name == name { fail invalid("This team name is taken") } }
+}
+
+priv fn add_team(mut directory: Directory, name: str, email: str) -> u64 fails { Refusal } {
+    if directory.teams.len() >= MOST_TEAMS { fail invalid("There are too many teams") }
+    check_team(directory, 0, name, email)?
+    let id = next_id(mut directory)
+    directory.teams.push(Team { id, name: name.clone(), email: email.clone(), members: [] })
+    id
+}
+
+priv fn set_member(mut directory: Directory, team_id: u64, user_id: u64, admin: bool) -> u64 fails { Refusal } {
+    let at = team_index(directory, team_id)?
+    user_index(directory, user_id)?
+    if directory.teams[at].members.find_index({ member => member.user_id == user_id }) is .Some(i) {
+        directory.teams[at].members[i].admin = admin
+    } else {
+        directory.teams[at].members.push(Member { user_id, admin })
+    }
+    user_id
+}
+
+priv fn check_account(directory: Directory, id: u64, name: str) fails { Refusal } {
+    check_text("service account name", name)?
+    for account in directory.accounts {
+        if account.id != id && account.name == name { fail invalid("This service account name is taken") }
+    }
+}
+
+priv fn add_account(mut directory: Directory, name: str, role: Role) -> u64 fails { Refusal } {
+    if directory.accounts.len() >= MOST_ACCOUNTS { fail invalid("There are too many service accounts") }
+    check_account(directory, 0, name)?
+    let id = next_id(mut directory)
+    directory.accounts.push(Account { id, name: name.clone(), role, disabled: false, tokens: [] })
+    id
+}
+
+priv fn add_token(mut directory: Directory, account_id: u64, name: str, hash: str, expires_ms: Option<i64>, now_ms: i64) -> u64 fails { Refusal } {
+    let at = account_index(directory, account_id)?
+    check_text("token name", name)?
+    if directory.accounts[at].tokens.len() >= MOST_TOKENS { fail invalid("This service account has too many tokens") }
+    for token in directory.accounts[at].tokens { if token.name == name { fail invalid("This token name is taken") } }
+    if expires_ms is .Some(end) { if end <= now_ms { fail invalid("The token would already be expired") } }
+    let id = next_id(mut directory)
+    directory.accounts[at].tokens.push(Token { id, name: name.clone(), hash: hash.clone(), created_ms: now_ms, expires_ms })
+    id
+}

@@ -1,0 +1,233 @@
+namespace access
+
+pub const MOST_NESTED_FOLDERS: u64 = 4
+
+@derive(Copy, Eq, Show)
+pub enum Action { View, Query, Create, Edit, Delete, Permissions, Share }
+
+pub fn Action.all() -> Vec<Action> { [.View, .Query, .Create, .Edit, .Delete, .Permissions, .Share] }
+
+@derive(Eq, Show)
+pub enum Target {
+    Folder { uid: str, within: Vec<str> }
+    Dashboard { uid: str, within: Vec<str> }
+    Source { uid: str }
+    AlertRule { within: Vec<str> }
+    Alerting
+    Playlists
+    LibraryPanels
+    Annotations
+    Snapshots
+    Explore
+    Users
+    Teams
+    Team { id: u64 }
+    Accounts
+    Account { id: u64 }
+    Organization
+    Plugins
+    Audit
+    Server
+}
+
+@derive(Eq)
+pub enum Actor {
+    Nobody
+    Anonymous
+    User { id: u64 }
+    Account { id: u64 }
+    Link { token: str }
+}
+
+priv struct Standing {
+    role: Role
+    server_admin: bool
+    grantees: Vec<Grantee>
+}
+
+pub fn folder_path(parents: Map<str, str>, folder_uid: str) -> Option<Vec<str>> {
+    let path: Vec<str> = []
+    let at = folder_uid.clone()
+    while !at.is_empty() {
+        if path.len() >= MOST_NESTED_FOLDERS { return .None }
+        let .Some(parent) = parents.lookup(at) else { return .None }
+        path.push(at.clone())
+        at = parent
+    }
+    .Some(path)
+}
+
+pub fn Directory.can(directory: Directory, actor: Actor, action: Action, target: Target) -> bool {
+    if actor is .Link { token } { return opens_link(directory, token, action, target) }
+    let .Some(standing) = standing_of(directory, actor) else { return false }
+    allows(directory, standing, action, target)
+}
+
+pub fn Directory.can_move(directory: Directory, actor: Actor, item: Target, destination: Target) -> bool {
+    directory.can(actor, .Edit, item) && directory.can(actor, .Create, destination)
+}
+
+pub fn Directory.role_of(directory: Directory, actor: Actor) -> Role {
+    if standing_of(directory, actor) is .Some(standing) { standing.role } else { .NoBasicRole }
+}
+
+priv fn opens_link(directory: Directory, token: str, action: Action, target: Target) -> bool {
+    if !(action is .View) { return false }
+    if target is .Dashboard { uid, .. } {
+        if directory.link(token) is .Some(link) { return link.dashboard_uid == uid }
+    }
+    false
+}
+
+priv fn standing_of(directory: Directory, actor: Actor) -> Option<Standing> {
+    match actor {
+        .Nobody | .Link { .. } => .None
+        .Anonymous => {
+            if !directory.settings.anonymous_viewer { return .None }
+            .Some(Standing { role: .Viewer, server_admin: false, grantees: [.Role { role: .Viewer }] })
+        }
+        .User { id } => {
+            let .Some(user) = directory.user(id) else { return .None }
+            if user.disabled { return .None }
+            let grantees: Vec<Grantee> = [.User { id }, .Role { role: user.role }]
+            for team in directory.teams { if membership(team, id).is_some() { grantees.push(.Team { id: team.id }) } }
+            .Some(Standing { role: user.role, server_admin: user.server_admin, grantees })
+        }
+        .Account { id } => {
+            let .Some(account) = directory.account(id) else { return .None }
+            if account.disabled { return .None }
+            .Some(Standing { role: account.role, server_admin: false, grantees: [.Account { id }, .Role { role: account.role }] })
+        }
+    }
+}
+
+priv fn membership(team: Team, user_id: u64) -> Option<Member> {
+    for member in team.members { if member.user_id == user_id { return .Some(member) } }
+    .None
+}
+
+priv fn allows(directory: Directory, standing: Standing, action: Action, target: Target) -> bool {
+    match target {
+        .Folder { uid, within } => on_content(directory, standing, action, .Folder { uid: uid.clone() }, within)
+        .Dashboard { uid, within } => on_content(directory, standing, action, .Dashboard { uid: uid.clone() }, within)
+        .AlertRule { within } => match action {
+            .View => at_least(folder_level(directory, standing, within), .View)
+            .Create | .Edit | .Delete => at_least(folder_level(directory, standing, within), .Edit)
+            _ => false
+        }
+        .Source { uid } => on_source(directory, standing, action, uid)
+        .Alerting | .Playlists | .LibraryPanels | .Annotations | .Snapshots => match action {
+            .View => standing.role.reaches(.Viewer)
+            .Create | .Edit | .Delete => standing.role.reaches(.Editor)
+            _ => false
+        }
+        .Explore => action is .View && standing.role.reaches(.Editor)
+        .Users => managed(action) && (standing.role is .Admin || standing.server_admin)
+        .Teams | .Accounts | .Plugins => managed(action) && standing.role is .Admin
+        .Team { id } => on_team(directory, standing, action, id)
+        .Account { id } => on_account(directory, standing, action, id)
+        .Organization => match action {
+            .View => standing.role.reaches(.Viewer)
+            .Edit => standing.role is .Admin
+            _ => false
+        }
+        .Audit => action is .View && (standing.role is .Admin || standing.server_admin)
+        .Server => managed(action) && standing.server_admin
+    }
+}
+
+priv fn managed(action: Action) -> bool { action is .View | .Create | .Edit | .Delete }
+
+priv fn at_least(held: Option<Level>, needed: Level) -> bool {
+    if held is .Some(level) { level.reaches(needed) } else { false }
+}
+
+priv fn on_content(directory: Directory, standing: Standing, action: Action, place: Place, within: [str]) -> bool {
+    match action {
+        .View => at_least(content_level(directory, standing, place, within), .View)
+        .Create => at_least(folder_level(directory, standing, within), .Edit)
+        .Edit | .Delete => at_least(content_level(directory, standing, place, within), .Edit)
+        .Permissions => at_least(content_level(directory, standing, place, within), .Admin)
+        .Share => place is .Dashboard { .. } && standing.role is .Admin
+        .Query => false
+    }
+}
+
+priv fn content_level(directory: Directory, standing: Standing, place: Place, within: [str]) -> Option<Level> {
+    if standing.role is .Admin { return .Some(.Admin) }
+    let own = directory.rules(place)
+    if within.len == 0 { return level_in(own ?? default_rules(), standing) }
+    higher(level_in(own ?? [], standing), folder_level(directory, standing, within))
+}
+
+priv fn folder_level(directory: Directory, standing: Standing, within: [str]) -> Option<Level> {
+    if standing.role is .Admin { return .Some(.Admin) }
+    if within.len == 0 { return level_in(default_rules(), standing) }
+    if within.len > MOST_NESTED_FOLDERS { return .None }
+    let best: Option<Level> = .None
+    for i in 0..within.len {
+        let own = directory.rules(.Folder { uid: within[i].clone() })
+        let rules = if i + 1 == within.len { own ?? default_rules() } else { own ?? [] }
+        best = higher(best, level_in(rules, standing))
+    }
+    best
+}
+
+priv fn on_source(directory: Directory, standing: Standing, action: Action, uid: str) -> bool {
+    if action is .Create { return standing.role is .Admin }
+    let held = if standing.role is .Admin { Option.Some(Level.Admin) } else {
+        level_in(directory.rules(.Source { uid: uid.clone() }) ?? default_source_rules(), standing)
+    }
+    match action {
+        .Query => at_least(held, .View)
+        .View | .Edit | .Delete => at_least(held, .Edit)
+        .Permissions => at_least(held, .Admin)
+        _ => false
+    }
+}
+
+priv fn on_team(directory: Directory, standing: Standing, action: Action, id: u64) -> bool {
+    let .Some(team) = directory.team(id) else { return false }
+    if standing.role is .Admin { return managed(action) }
+    for grantee in standing.grantees {
+        if grantee is .User { id: user_id } {
+            if membership(team, user_id) is .Some(member) { return action is .View || (action is .Edit && member.admin) }
+        }
+    }
+    false
+}
+
+priv fn on_account(directory: Directory, standing: Standing, action: Action, id: u64) -> bool {
+    if directory.account(id).is_none() { return false }
+    let held = if standing.role is .Admin { Option.Some(Level.Admin) } else {
+        level_in(directory.rules(.Account { id }) ?? [], standing)
+    }
+    match action {
+        .View => at_least(held, .View)
+        .Edit => at_least(held, .Edit)
+        .Delete | .Permissions => at_least(held, .Admin)
+        _ => false
+    }
+}
+
+priv fn level_in(rules: [Rule], standing: Standing) -> Option<Level> {
+    let best: Option<Level> = .None
+    for rule in rules { if standing.grantees.contains(rule.to) { best = higher(best, .Some(rule.level)) } }
+    best
+}
+
+pub fn default_rules() -> Vec<Rule> {
+    [
+        Rule { to: .Role { role: .Admin }, level: .Admin }
+        Rule { to: .Role { role: .Editor }, level: .Edit }
+        Rule { to: .Role { role: .Viewer }, level: .View }
+    ]
+}
+
+pub fn default_source_rules() -> Vec<Rule> {
+    [
+        Rule { to: .Role { role: .Admin }, level: .Admin }
+        Rule { to: .Role { role: .Editor }, level: .View }
+        Rule { to: .Role { role: .Viewer }, level: .View }
+    ]
+}

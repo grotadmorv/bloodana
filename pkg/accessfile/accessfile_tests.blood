@@ -1,0 +1,113 @@
+namespace accessfile
+
+priv const BOSS: access.Actor = access.Actor.User { id: 1 }
+
+priv fn given(password: str) -> access.Credentials {
+    access.Credentials { login: "admin", password: password.clone(), address: "a", agent: "test", previous_session: "" }
+}
+
+priv fn started() -> str needs { access.AccessStore, std.sys.Clock, std.sys.Random } fails { access.Refusal } {
+    let .Some(password) = access.first_start()? else { fail access.Refusal.Missing }
+    password
+}
+
+priv fn furnish() needs { access.AccessStore, std.sys.Clock, std.sys.Random } fails { access.Refusal } {
+    let user = access.administer(BOSS, .AddUser { login: "vic", name: "V \"q\" é", email: "v@x", role: .Viewer, password_hash: "h" })?
+    let team = access.administer(BOSS, .AddTeam { name: "ops", email: "" })?
+    access.administer(BOSS, .SetMember { team_id: team, user_id: user, admin: true })?
+    let robot = access.administer(BOSS, .AddAccount { name: "robot", role: .NoBasicRole })?
+    access.issue_token(BOSS, robot, "ends", .Some(1000))?
+    access.issue_token(BOSS, robot, "stays", .None)?
+    let rules: Vec<access.Rule> = [
+        access.Rule { to: .Role { role: .Editor }, level: .View }, access.Rule { to: .Team { id: team }, level: .Edit }
+        access.Rule { to: .User { id: user }, level: .Admin }, access.Rule { to: .Account { id: robot }, level: .View }
+    ]
+    let dashboard = access.Target.Dashboard { uid: "d", within: [] }
+    let targets: Vec<access.Target> = [dashboard.clone(), .Folder { uid: "f", within: [] }, .Source { uid: "s" }]
+    for target in targets { access.administer(BOSS, .SetRules { target: target.clone(), rules: rules.clone() })? }
+    let own: Vec<access.Rule> = [access.Rule { to: .User { id: user }, level: .Edit }]
+    access.administer(BOSS, .SetRules { target: .Account { id: robot }, rules: own })?
+    let _ = access.share_dashboard(BOSS, dashboard)?
+}
+
+test "everything survives a restart, in private files" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let temp = std.r#test.TempDir.with_prefix("access")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = temp.join("state")?
+        let before = access.Directory.new()
+        let session_id = ""
+        provide { Disk(dir.clone()), std.sys.Clock.Live, std.sys.Random.Live } {
+            let password = started()?
+            furnish()?
+            session_id = access.sign_in(given(password))?.session_id
+            before = access.AccessStore.directory()?
+        }
+        provide { Disk(dir.clone()), std.sys.Clock.Live, std.sys.Random.Live } {
+            assert access.AccessStore.directory()? == before
+            assert access.first_start()?.is_none()
+            assert access.visit(session_id, "")?.actor == BOSS
+            assert access.AccessStore.sign_ins()?.len() == 1
+            access.sign_out(session_id)?
+        }
+        provide { Disk(dir.clone()), std.sys.Clock.Live, std.sys.Random.Live } {
+            assert access.visit(session_id, "")?.actor == .Nobody
+        }
+        let secret = std.sys.Fs.read_text(sessions_path(dir))?
+        assert !secret.contains(session_id)
+        for path in [directory_path(dir), sessions_path(dir)] { assert std.sys.Fs.stat(path)?.mode & 0o777 == 0o600 }
+        assert std.sys.Fs.stat(dir)?.mode & 0o777 == 0o700
+        assert std.sys.Fs.list(dir)?.len() == 2
+    }
+}
+
+test "a damaged directory stops the start and stays untouched" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let temp = std.r#test.TempDir.with_prefix("access")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = temp.path().clone()
+        std.sys.write_text(directory_path(dir), "{\"format\":1")?
+        let refused = (try load(dir)).err()
+        assert refused is .Some(.Broken { .. })
+        assert std.sys.Fs.read_text(directory_path(dir))? == "{\"format\":1"
+    }
+}
+
+test "damaged sessions only sign everyone out" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let temp = std.r#test.TempDir.with_prefix("access")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = temp.path().clone()
+        std.sys.write_text(sessions_path(dir), "nonsense")?
+        assert load(dir)?.sessions.is_empty()
+    }
+}
+
+test "a directory with unknown words or repeated identifiers is refused" {
+    let good = encode_directory(access.Directory.new())
+    assert decode_directory(std.bytes.of_str(good))? == access.Directory.new()
+    let user = "{\"id\":0,\"login\":\"a\",\"name\":\"\",\"email\":\"\",\"role\":\"Viewer\",\"server_admin\":false,\"disabled\":false,\"password_hash\":\"\",\"created_ms\":0}"
+    let one = good.replace("\"users\":[]", "\"users\":[$user]")
+    assert decode_directory(std.bytes.of_str(one))?.users.len() == 1
+    let bad = [
+        one.replace("Viewer", "Root")
+        good.replace("\"users\":[]", "\"users\":[$user,$user]")
+        one.replace("\"id\":0", "\"id\":7")
+        good.replace("\"format\":1", "\"format\":2")
+    ]
+    for text in bad { assert (try decode_directory(std.bytes.of_str(text))).is_err() }
+}
+
+test "a stale save is a conflict and changes nothing" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let temp = std.r#test.TempDir.with_prefix("access")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        provide { Disk(temp.path().clone()) } {
+            let directory = access.AccessStore.directory()?
+            let newer = access.Directory { version: 1, ..directory.clone() }
+            access.AccessStore.save(newer, 0)?
+            assert (try access.AccessStore.save(directory, 0)).err() == .Some(.Conflict)
+            assert access.AccessStore.directory()?.version == 1
+        }
+    }
+}

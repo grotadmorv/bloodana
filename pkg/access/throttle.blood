@@ -1,0 +1,59 @@
+namespace access
+
+pub const WINDOW_MS: i64 = 300000
+pub const MOST_TRIES_PER_USER: u64 = 5
+pub const MOST_TRIES_PER_ADDRESS: u64 = 20
+priv const MOST_WATCHED: u64 = 10000
+priv const MOST_HASHING: u64 = 4
+
+@derive(Copy, Eq, Show)
+pub enum Admission { Go, TooMany, Busy }
+
+@derive(Eq)
+priv struct Tries {
+    key: str
+    count: u64
+    since_ms: i64
+}
+
+@derive(Eq)
+pub struct Throttle {
+    priv tries: Vec<Tries>
+    priv hashing: u64
+}
+
+pub fn Throttle.new() -> Throttle { Throttle { tries: [], hashing: 0 } }
+
+pub fn Throttle.begin(mut throttle: Throttle, user_key: str, address_key: str, now_ms: i64) -> Admission {
+    throttle.tries.retain { held => now_ms >= held.since_ms && std.i64.saturating_sub(now_ms, held.since_ms) < WINDOW_MS }
+    if tries_of(throttle, user_key) >= MOST_TRIES_PER_USER { return .TooMany }
+    if tries_of(throttle, address_key) >= MOST_TRIES_PER_ADDRESS { return .TooMany }
+    if throttle.hashing >= MOST_HASHING { return .Busy }
+    throttle.hashing += 1
+    count_try(mut throttle, user_key, now_ms)
+    count_try(mut throttle, address_key, now_ms)
+    .Go
+}
+
+pub fn Throttle.finish(mut throttle: Throttle, user_key: str, address_key: str, passed: bool) {
+    throttle.hashing = std.u64.saturating_sub(throttle.hashing, 1)
+    if !passed { return }
+    throttle.tries.retain { held => held.key != user_key }
+    if throttle.tries.find_index({ held => held.key == address_key }) is .Some(at) {
+        throttle.tries[at].count = std.u64.saturating_sub(throttle.tries[at].count, 1)
+    }
+}
+
+priv fn tries_of(throttle: Throttle, key: str) -> u64 {
+    for held in throttle.tries { if held.key == key { return held.count } }
+    0
+}
+
+priv fn count_try(mut throttle: Throttle, key: str, now_ms: i64) {
+    if throttle.tries.find_index({ held => held.key == key }) is .Some(at) {
+        throttle.tries[at].count += 1
+        return
+    }
+    make_room(mut throttle.tries, MOST_WATCHED)
+    throttle.tries.push(Tries { key: key.clone(), count: 1, since_ms: now_ms })
+}

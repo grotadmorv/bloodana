@@ -1,0 +1,68 @@
+namespace accessfile
+
+pub layer Disk(move dir: str): access.AccessStore needs { std.sys.Fs } fails { access.Refusal } {
+    let held: std.sync.Shared<std.sync.Mutex<access.State>> = hold(dir)?
+
+    fn directory() -> access.Directory { std.sync.Shared.with_mutex(held, { state => state.directory.clone() }) }
+
+    fn save(directory: access.Directory, based_on: u64) fails { access.Refusal } {
+        let done = std.sync.Shared.with_mutex(held, { mut state => try save_directory(dir, mut state, directory, based_on) })
+        done?
+    }
+
+    fn open_session(session: access.Session) fails { access.Refusal } {
+        let done = std.sync.Shared.with_mutex(held, { mut state =>
+            state.open_session(session)
+            try save_sessions(dir, state)
+        })
+        done?
+    }
+
+    fn session(key: str) -> Option<access.Session> { std.sync.Shared.with_mutex(held, { state => state.session(key) }) }
+
+    fn sessions_of(user_id: u64) -> Vec<access.Session> {
+        std.sync.Shared.with_mutex(held, { state => state.sessions_of(user_id) })
+    }
+
+    fn touch_session(key: str, seen_ms: i64) fails { access.Refusal } {
+        let done = std.sync.Shared.with_mutex(held, { mut state =>
+            state.touch_session(key, seen_ms)
+            try save_sessions(dir, state)
+        })
+        done?
+    }
+
+    fn close_session(key: str) fails { access.Refusal } {
+        let done = std.sync.Shared.with_mutex(held, { mut state =>
+            state.close_session(key)
+            try save_sessions(dir, state)
+        })
+        done?
+    }
+
+    fn close_sessions_of(user_id: u64) fails { access.Refusal } {
+        let done = std.sync.Shared.with_mutex(held, { mut state =>
+            state.close_sessions_of(user_id)
+            try save_sessions(dir, state)
+        })
+        done?
+    }
+
+    fn begin_login(user_key: str, address_key: str, now_ms: i64) -> access.Admission {
+        std.sync.Shared.with_mutex(held, { mut state => state.throttle.begin(user_key, address_key, now_ms) })
+    }
+
+    fn end_login(user_key: str, address_key: str, passed: bool) {
+        std.sync.Shared.with_mutex(held, { mut state => state.throttle.finish(user_key, address_key, passed) })
+    }
+
+    fn note(event: access.Event) fails { access.Refusal } {
+        let done = std.sync.Shared.with_mutex(held, { mut state =>
+            state.note(event)
+            try save_sessions(dir, state)
+        })
+        done?
+    }
+
+    fn sign_ins() -> Vec<access.Event> { std.sync.Shared.with_mutex(held, { state => state.sign_ins.clone() }) }
+}

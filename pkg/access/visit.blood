@@ -1,0 +1,67 @@
+namespace access
+
+@derive(Copy, Eq, Show)
+pub enum Proof { Nothing, Session, Token }
+
+pub struct Visit {
+    pub actor: Actor
+    pub directory: Directory
+    pub proof: Proof
+    pub csrf: str
+}
+
+pub fn Visit.can(visit: Visit, action: Action, target: Target) -> bool { visit.directory.can(visit.actor, action, target) }
+
+pub fn Visit.user(visit: Visit) -> Option<User> {
+    if visit.actor is .User { id } { visit.directory.user(id) } else { .None }
+}
+
+pub fn Visit.accepts_form(visit: Visit, given_csrf: str) -> bool {
+    match visit.proof {
+        .Token => true
+        .Session => same_secret(visit.csrf, given_csrf)
+        .Nothing => false
+    }
+}
+
+pub fn visit(session_id: str, authorization: str) -> Visit needs { AccessStore, std.sys.Clock } fails { Refusal } {
+    let directory = AccessStore.directory()?
+    let at_ms = now_ms()
+    if !authorization.is_empty() {
+        if bearer(directory, authorization, at_ms) is .Some(id) {
+            return Visit { actor: .Account { id }, directory, proof: .Token, csrf: "" }
+        }
+        return Visit { actor: .Nobody, directory, proof: .Nothing, csrf: "" }
+    }
+    if session_user(directory, session_id, at_ms)? is .Some(id) {
+        return Visit { actor: .User { id }, directory, proof: .Session, csrf: csrf_token(session_id) }
+    }
+    let actor = if directory.settings.anonymous_viewer { Actor.Anonymous } else { Actor.Nobody }
+    Visit { actor, directory, proof: .Nothing, csrf: "" }
+}
+
+priv fn bearer(directory: Directory, authorization: str, at_ms: i64) -> Option<u64> {
+    if !authorization.starts_with("Bearer $TOKEN_PREFIX") || authorization.len() > LONGEST_NOTE { return .None }
+    let hash = fingerprint(authorization["Bearer ".len()..authorization.len()])
+    for account in directory.accounts {
+        for token in account.tokens {
+            if same_secret(token.hash, hash) {
+                return if account.disabled || token.expired(at_ms) { .None } else { .Some(account.id) }
+            }
+        }
+    }
+    .None
+}
+
+priv fn session_user(directory: Directory, session_id: str, at_ms: i64) -> Option<u64> needs { AccessStore } fails { Refusal } {
+    if session_id.len() != SECRET_BYTES * 2 { return .None }
+    let key = fingerprint(session_id)
+    let .Some(session) = AccessStore.session(key)? else { return .None }
+    let .Some(user) = directory.user(session.user_id) else { return .None }
+    if !session.alive(at_ms) || user.disabled {
+        AccessStore.close_session(key)?
+        return .None
+    }
+    if std.i64.saturating_sub(at_ms, session.seen_ms) >= TOUCH_MS { AccessStore.touch_session(key, at_ms)? }
+    .Some(session.user_id)
+}

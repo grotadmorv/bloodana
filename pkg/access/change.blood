@@ -1,0 +1,252 @@
+namespace access
+
+@derive(Eq, Show)
+pub enum Refusal {
+    Denied
+    Missing
+    LastAdmin
+    Conflict
+    Invalid { reason: str }
+    Broken { reason: str }
+}
+
+pub enum Change {
+    AddUser { login: str, name: str, email: str, role: Role, password_hash: str }
+    EditUser { id: u64, login: str, name: str, email: str }
+    SetRole { id: u64, role: Role }
+    SetServerAdmin { id: u64, on: bool }
+    SetDisabled { id: u64, on: bool }
+    SetPassword { id: u64, password_hash: str }
+    OwnPassword { password_hash: str }
+    RemoveUser { id: u64 }
+    AddTeam { name: str, email: str }
+    EditTeam { id: u64, name: str, email: str }
+    RemoveTeam { id: u64 }
+    SetMember { team_id: u64, user_id: u64, admin: bool }
+    DropMember { team_id: u64, user_id: u64 }
+    AddAccount { name: str, role: Role }
+    EditAccount { id: u64, name: str, role: Role, disabled: bool }
+    RemoveAccount { id: u64 }
+    AddToken { account_id: u64, name: str, hash: str, expires_ms: Option<i64> }
+    RemoveToken { account_id: u64, token_id: u64 }
+    SetRules { target: Target, rules: Vec<Rule> }
+    ResetRules { target: Target }
+    Created { target: Target }
+    Forget { target: Target }
+    Share { target: Target, token: str }
+    EditLink { target: Target, paused: bool, picks_time: bool, shows_annotations: bool }
+    Unshare { target: Target }
+    SetSettings { settings: Settings }
+}
+
+pub fn Change.name(change: Change) -> str {
+    match change {
+        .AddUser { .. } => "add user"
+        .EditUser { .. } => "edit user"
+        .SetRole { .. } => "change role"
+        .SetServerAdmin { .. } => "change server administrator"
+        .SetDisabled { .. } => "enable or disable user"
+        .SetPassword { .. } => "reset password"
+        .OwnPassword { .. } => "change own password"
+        .RemoveUser { .. } => "remove user"
+        .AddTeam { .. } => "add team"
+        .EditTeam { .. } => "edit team"
+        .RemoveTeam { .. } => "remove team"
+        .SetMember { .. } => "set team member"
+        .DropMember { .. } => "drop team member"
+        .AddAccount { .. } => "add service account"
+        .EditAccount { .. } => "edit service account"
+        .RemoveAccount { .. } => "remove service account"
+        .AddToken { .. } => "add token"
+        .RemoveToken { .. } => "remove token"
+        .SetRules { .. } => "set permissions"
+        .ResetRules { .. } => "reset permissions"
+        .Created { .. } => "create"
+        .Forget { .. } => "delete"
+        .Share { .. } => "share publicly"
+        .EditLink { .. } => "edit public link"
+        .Unshare { .. } => "stop sharing publicly"
+        .SetSettings { .. } => "change settings"
+    }
+}
+
+pub struct Applied {
+    pub directory: Directory
+    pub id: u64
+}
+
+pub fn Directory.apply(directory: Directory, actor: Actor, change: Change, now_ms: i64) -> Applied fails { Refusal } {
+    if !permitted(directory, actor, change) { fail Refusal.Denied }
+    let next = directory.clone()
+    let id = perform(mut next, actor, change, now_ms)?
+    if loses_last_admin(directory, next) { fail Refusal.LastAdmin }
+    let event = Event { at_ms: now_ms, actor: actor_name(directory, actor), what: change.name(), about: subject(change, id) }
+    remember(mut next.changes, event)
+    next.version = directory.version + 1
+    Applied { directory: next, id }
+}
+
+priv fn permitted(directory: Directory, actor: Actor, change: Change) -> bool {
+    match change {
+        .AddUser { .. } => directory.can(actor, .Create, .Users)
+        .SetRole { .. } => directory.can(actor, .Edit, .Users)
+        .EditUser { id, .. } => directory.can(actor, .Edit, .Server) || is_self(directory, actor, id)
+        .SetServerAdmin { .. } | .SetDisabled { .. } | .SetPassword { .. } => directory.can(actor, .Edit, .Server)
+        .OwnPassword { .. } => if actor is .User { id } { is_self(directory, actor, id) } else { false }
+        .RemoveUser { .. } => directory.can(actor, .Delete, .Server)
+        .AddTeam { .. } => directory.can(actor, .Create, .Teams)
+        .RemoveTeam { .. } => directory.can(actor, .Delete, .Teams)
+        .EditTeam { id, .. } => directory.can(actor, .Edit, .Team { id })
+        .SetMember { team_id, .. } | .DropMember { team_id, .. } => directory.can(actor, .Edit, .Team { id: team_id })
+        .AddAccount { .. } => directory.can(actor, .Create, .Accounts)
+        .EditAccount { id, role, .. } => {
+            let .Some(account) = directory.account(id) else { return false }
+            let keeps_within_reach = role == account.role || directory.role_of(actor).reaches(role)
+            keeps_within_reach && directory.can(actor, .Edit, .Account { id })
+        }
+        .RemoveAccount { id } => directory.can(actor, .Delete, .Account { id })
+        .AddToken { account_id, .. } | .RemoveToken { account_id, .. } => directory.can(actor, .Edit, .Account { id: account_id })
+        .SetRules { target, .. } | .ResetRules { target } => directory.can(actor, .Permissions, target)
+        .Created { target } => directory.can(actor, .Create, target)
+        .Forget { target } => directory.can(actor, .Delete, target)
+        .Share { target, .. } | .EditLink { target, .. } | .Unshare { target } => directory.can(actor, .Share, target)
+        .SetSettings { .. } => directory.can(actor, .Edit, .Organization)
+    }
+}
+
+priv fn is_self(directory: Directory, actor: Actor, id: u64) -> bool {
+    if actor is .User { id: own } {
+        if own != id { return false }
+        if directory.user(id) is .Some(user) { return !user.disabled }
+    }
+    false
+}
+
+priv fn perform(mut directory: Directory, actor: Actor, change: Change, now_ms: i64) -> u64 fails { Refusal } {
+    match change {
+        .AddUser { login, name, email, role, password_hash } => add_user(mut directory, login, name, email, role, password_hash, now_ms)?
+        .EditUser { id, login, name, email } => {
+            check_identity(directory, id, login, name, email)?
+            let at = user_index(directory, id)?
+            directory.users[at].login = login.clone()
+            directory.users[at].name = name.clone()
+            directory.users[at].email = email.clone()
+            id
+        }
+        .SetRole { id, role } => {
+            let at = user_index(directory, id)?
+            directory.users[at].role = role
+            id
+        }
+        .SetServerAdmin { id, on } => {
+            let at = user_index(directory, id)?
+            directory.users[at].server_admin = on
+            id
+        }
+        .SetDisabled { id, on } => {
+            let at = user_index(directory, id)?
+            directory.users[at].disabled = on
+            id
+        }
+        .SetPassword { id, password_hash } => set_password(mut directory, id, password_hash)?
+        .OwnPassword { password_hash } => {
+            let .User { id } = actor else { fail Refusal.Denied }
+            set_password(mut directory, id, password_hash)?
+        }
+        .RemoveUser { id } => remove_user(mut directory, id)?
+        .AddTeam { name, email } => add_team(mut directory, name, email)?
+        .EditTeam { id, name, email } => {
+            check_team(directory, id, name, email)?
+            let at = team_index(directory, id)?
+            directory.teams[at].name = name.clone()
+            directory.teams[at].email = email.clone()
+            id
+        }
+        .RemoveTeam { id } => {
+            team_index(directory, id)?
+            directory.teams.retain { team => team.id != id }
+            drop_grantee(mut directory, .Team { id })
+            id
+        }
+        .SetMember { team_id, user_id, admin } => set_member(mut directory, team_id, user_id, admin)?
+        .DropMember { team_id, user_id } => {
+            let at = team_index(directory, team_id)?
+            directory.teams[at].members.retain { member => member.user_id != user_id }
+            user_id
+        }
+        .AddAccount { name, role } => add_account(mut directory, name, role)?
+        .EditAccount { id, name, role, disabled } => {
+            check_account(directory, id, name)?
+            let at = account_index(directory, id)?
+            directory.accounts[at].name = name.clone()
+            directory.accounts[at].role = role
+            directory.accounts[at].disabled = disabled
+            id
+        }
+        .RemoveAccount { id } => {
+            account_index(directory, id)?
+            directory.accounts.retain { account => account.id != id }
+            drop_grantee(mut directory, .Account { id })
+            drop_place(mut directory, .Account { id })
+            id
+        }
+        .AddToken { account_id, name, hash, expires_ms } => add_token(mut directory, account_id, name, hash, expires_ms, now_ms)?
+        .RemoveToken { account_id, token_id } => {
+            let at = account_index(directory, account_id)?
+            directory.accounts[at].tokens.retain { token => token.id != token_id }
+            token_id
+        }
+        .SetRules { target, rules } => {
+            set_rules(mut directory, place_of(target)?, rules)?
+            0
+        }
+        .ResetRules { target } => {
+            drop_place(mut directory, place_of(target)?)
+            0
+        }
+        .Created { target } => {
+            welcome(mut directory, actor, target)?
+            0
+        }
+        .Forget { target } => {
+            drop_place(mut directory, place_of(target)?)
+            if target is .Dashboard { uid, .. } { drop_link(mut directory, uid) }
+            0
+        }
+        .Share { target, token } => {
+            share(mut directory, dashboard_of(target)?, token)?
+            0
+        }
+        .EditLink { target, paused, picks_time, shows_annotations } => {
+            let uid = dashboard_of(target)?
+            let .Some(at) = directory.links.find_index { link => link.dashboard_uid == uid } else { fail Refusal.Missing }
+            directory.links[at].paused = paused
+            directory.links[at].picks_time = picks_time
+            directory.links[at].shows_annotations = shows_annotations
+            0
+        }
+        .Unshare { target } => {
+            drop_link(mut directory, dashboard_of(target)?)
+            0
+        }
+        .SetSettings { settings } => {
+            check_text("organization name", settings.organization)?
+            directory.settings = settings.clone()
+            0
+        }
+    }
+}
+
+priv fn loses_last_admin(before: Directory, after: Directory) -> bool {
+    (has_admin(before) && !has_admin(after)) || (has_server_admin(before) && !has_server_admin(after))
+}
+
+priv fn has_admin(directory: Directory) -> bool {
+    for user in directory.users { if !user.disabled && user.role is .Admin { return true } }
+    false
+}
+
+priv fn has_server_admin(directory: Directory) -> bool {
+    for user in directory.users { if !user.disabled && user.server_admin { return true } }
+    false
+}

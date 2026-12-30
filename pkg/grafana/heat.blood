@@ -1,0 +1,59 @@
+namespace grafana
+
+priv const HEAT_SCHEMES: [(str, str, bool); 22] = [
+    ("Oranges", "oranges", true), ("Reds", "reds", true), ("Greens", "greens", true), ("Blues", "blues", true), ("Purples", "purples", true)
+    ("Greys", "blues", false), ("RdYlGn", "red-yellow-green", true), ("RdYlBu", "blue-yellow-red", false), ("Spectral", "blue-yellow-red", false)
+    ("YlOrRd", "yellow-red", true), ("YlOrBr", "oranges", false), ("OrRd", "reds", false), ("RdBu", "blue-yellow-red", false)
+    ("BuPu", "blue-purple", true), ("YlGnBu", "yellow-blue", true), ("YlGn", "greens", false), ("GnBu", "blues", false)
+    ("Turbo", "blue-yellow-red", false), ("Viridis", "yellow-blue", false), ("Magma", "purples", false), ("Inferno", "oranges", false)
+    ("Plasma", "blue-purple", false)
+]
+
+priv fn read_heat(mut draft: Draft, item: Node, mut panel: dashboard.Panel) {
+    let calculation = draft.reach(item, "options.calculation")
+    for axis in ["x", "y"] {
+        let buckets = draft.at(calculation, "${axis}Buckets")
+        let value = draft.text(buckets, "value")
+        let mode = draft.text(buckets, "mode")
+        if !value.is_empty() { panel.options.insert(if mode == "count" { "${axis}_buckets" } else { "${axis}_bucket" }, value) }
+    }
+    read_heat_scheme(mut draft, draft.reach(item, "options.color.scheme"), mut panel)
+    read_heat_axis(mut draft, draft.reach(item, "options.yAxis"), mut panel.style)
+}
+
+priv fn read_heat_scheme(mut draft: Draft, node: Node, mut panel: dashboard.Panel) {
+    let written = draft.scalar(node).replace("interpolate", "")
+    if written.is_empty() { return }
+    for known in HEAT_SCHEMES {
+        if known.0 != written { continue }
+        panel.options.insert("color_scheme", known.1.clone())
+        if !known.2 { draft.note(node, "the scheme ${quoted(written)} becomes ${known.1}") }
+        return
+    }
+    draft.note(node, "the color scheme ${quoted(written)} is not known")
+}
+
+priv fn read_heat_axis(mut draft: Draft, axis: Node, mut style: display.Style) {
+    let unit = draft.at(axis, if draft.has(axis, "unit") { "unit" } else { "format" })
+    if !draft.tree.is_blank(unit) { style.unit = read_unit(mut draft, unit) }
+    if draft.has(axis, "decimals") { style.decimals = read_decimals(mut draft, axis, "decimals") }
+    if draft.number(axis, "min") is .Some(low) { style.low = .Some(low) }
+    if draft.number(axis, "max") is .Some(high) { style.high = .Some(high) }
+}
+
+priv fn write_heat(mut sheet: Sheet, options: Map<str, str>) {
+    for axis in ["x", "y"] {
+        for pair in [("${axis}_buckets", "count"), ("${axis}_bucket", "size")] {
+            let .Some(value) = options.lookup(pair.0) else { continue }
+            sheet.say("options.calculation.${axis}Buckets.mode", pair.1)
+            sheet.say("options.calculation.${axis}Buckets.value", value)
+            break
+        }
+    }
+    let scheme = options.lookup("color_scheme") ?? ""
+    for known in HEAT_SCHEMES {
+        if known.1 != scheme || !known.2 { continue }
+        sheet.say("options.color.scheme", known.0)
+        break
+    }
+}

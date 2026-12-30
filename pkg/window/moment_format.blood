@@ -1,0 +1,165 @@
+namespace window
+
+priv const MONTHS: [str; 12] = [
+    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November"
+    "December"
+]
+priv const WEEKDAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+priv const TOKENS: [str; 52] = [
+    "YYYY", "YY", "Y", "GGGG", "GG", "gggg", "gg", "MMMM", "MMM", "MM", "Mo", "M", "Qo", "Q", "DDDD", "DDDo", "DDD"
+    "DD", "Do", "D", "dddd", "ddd", "dd", "do", "d", "WW", "Wo", "W", "ww", "wo", "w", "E", "e", "HH", "H", "hh", "h"
+    "kk", "k", "mm", "m", "ss", "s", "A", "a", "ZZ", "Z", "zz", "z", "X", "x", "S"
+]
+priv const PRESETS: [(str, str); 10] = [
+    ("LTS", "h:mm:ss A"), ("LT", "h:mm A"), ("LLLL", "dddd, MMMM D, YYYY h:mm A"), ("LLL", "MMMM D, YYYY h:mm A")
+    ("LL", "MMMM D, YYYY"), ("L", "MM/DD/YYYY"), ("llll", "ddd, MMM D, YYYY h:mm A"), ("lll", "MMM D, YYYY h:mm A")
+    ("ll", "MMM D, YYYY"), ("l", "M/D/YYYY")
+]
+
+@derive(Eq, Show)
+priv enum Piece { Token { name: str }, Literal { text: str } }
+
+pub fn show_moment(at_ms: i64, format: str, zone: Zone) -> str {
+    let time = zone.civil_at(at_ms)
+    let offset = zone.offset_at(at_ms)
+    let out = ""
+    for piece in pieces_of(format) {
+        match piece {
+            .Token { name } => out.push(show_token(name, time, at_ms, offset))
+            .Literal { text } => out.push(text)
+        }
+    }
+    out
+}
+
+priv fn pieces_of(format: str) -> Vec<Piece> {
+    let pieces: Vec<Piece> = []
+    let at: u64 = 0
+    while at < format.len() {
+        let rest = format[at..format.len()].clone()
+        if escaped_text(rest) is .Some(text) {
+            at += text.len() + 2
+            pieces.push(.Literal { text })
+        } else if preset_at(rest) is .Some(preset) {
+            pieces.append_move(pieces_of(preset.1))
+            at += preset.0.len()
+        } else if token_at(rest) is .Some(name) {
+            at += name.len()
+            pieces.push(.Token { name })
+        } else {
+            let size: u64 = 1
+            while !rest.is_char_boundary(size) { size += 1 }
+            pieces.push(.Literal { text: rest[0..size].clone() })
+            at += size
+        }
+    }
+    pieces
+}
+
+priv fn escaped_text(text: str) -> Option<str> {
+    if !text.starts_with("[") { return .None }
+    let end = text.find("]") catch { std.NotFound { .. } => return .None }
+    .Some(text[1..end].clone())
+}
+
+priv fn preset_at(text: str) -> Option<(str, str)> {
+    for preset in PRESETS { if text.starts_with(preset.0) { return .Some(preset.clone()) } }
+    .None
+}
+
+priv fn token_at(text: str) -> Option<str> {
+    if text.starts_with("S") {
+        let size: u64 = 1
+        while size < 9 && size < text.len() && text.byte(size) == 83 { size += 1 }
+        return .Some(text[0..size].clone())
+    }
+    for token in TOKENS { if text.starts_with(token) { return .Some(token.clone()) } }
+    .None
+}
+
+priv fn show_token(name: str, time: std.time.DateTime, at_ms: i64, offset: Offset) -> str {
+    let days = std.time.days_from_civil(time.date)
+    let year = time.date.year.to_i64()
+    let month = time.date.month.to_i64()
+    let day = time.date.day.to_i64()
+    let year_day = days - first_day(year) + 1
+    let weekday = weekday_of(days)
+    let (iso_year, iso_week) = week_of(days, 1, 4)
+    let (own_year, own_week) = week_of(days, 0, 6)
+    let hour = time.time.hour.to_i64()
+    let half = if hour % 12 == 0 { 12 } else { hour % 12 }
+    match name {
+        "YYYY" => padded(year, 4)
+        "YY" => padded(year % 100, 2)
+        "Y" => "$year"
+        "GGGG" => padded(iso_year, 4)
+        "GG" => padded(iso_year % 100, 2)
+        "gggg" => padded(own_year, 4)
+        "gg" => padded(own_year % 100, 2)
+        "MMMM" => MONTHS[(month - 1).to_u64()].clone()
+        "MMM" => MONTHS[(month - 1).to_u64()][0..3].clone()
+        "MM" => padded(month, 2)
+        "Mo" => ordinal(month)
+        "M" => "$month"
+        "Qo" => ordinal((month + 2) / 3)
+        "Q" => "${(month + 2) / 3}"
+        "DDDD" => padded(year_day, 3)
+        "DDDo" => ordinal(year_day)
+        "DDD" => "$year_day"
+        "DD" => padded(day, 2)
+        "Do" => ordinal(day)
+        "D" => "$day"
+        "dddd" => WEEKDAYS[weekday.to_u64()].clone()
+        "ddd" => WEEKDAYS[weekday.to_u64()][0..3].clone()
+        "dd" => WEEKDAYS[weekday.to_u64()][0..2].clone()
+        "do" => ordinal(weekday)
+        "d" | "e" => "$weekday"
+        "E" => "${if weekday == 0 { 7 } else { weekday }}"
+        "WW" => padded(iso_week, 2)
+        "Wo" => ordinal(iso_week)
+        "W" => "$iso_week"
+        "ww" => padded(own_week, 2)
+        "wo" => ordinal(own_week)
+        "w" => "$own_week"
+        "HH" => padded(hour, 2)
+        "H" => "$hour"
+        "hh" => padded(half, 2)
+        "h" => "$half"
+        "kk" => padded(if hour == 0 { 24 } else { hour }, 2)
+        "k" => "${if hour == 0 { 24 } else { hour }}"
+        "mm" => padded(time.time.minute.to_i64(), 2)
+        "m" => "${time.time.minute.to_i64()}"
+        "ss" => padded(time.time.second.to_i64(), 2)
+        "s" => "${time.time.second.to_i64()}"
+        "A" => if hour < 12 { "AM" } else { "PM" }
+        "a" => if hour < 12 { "am" } else { "pm" }
+        "ZZ" => show_offset(offset.seconds, "")
+        "Z" => show_offset(offset.seconds, ":")
+        "zz" | "z" => offset.short.clone()
+        "X" => "${floor_div(at_ms, SECOND)}"
+        "x" => "$at_ms"
+        _ => padded(time.time.nano.to_i64(), 9)[0..name.len()].clone()
+    }
+}
+
+priv fn first_day(year: i64) -> i64 {
+    std.time.days_from_civil(std.time.Date { year: year.to_i32(), month: 1, day: 1 })
+}
+
+priv fn week_of(days: i64, starts: i64, anchor: i64) -> (i64, i64) {
+    let start = days - (weekday_of(days) - starts + 7) % 7
+    let decisive = start + (anchor - starts + 7) % 7
+    let year = std.time.civil_from_days(decisive).year.to_i64()
+    (year, (decisive - first_day(year)) / 7 + 1)
+}
+
+priv fn ordinal(value: i64) -> str {
+    let teen = value % 100 / 10 == 1
+    let ending = match value % 10 {
+        1 if !teen => "st"
+        2 if !teen => "nd"
+        3 if !teen => "rd"
+        _ => "th"
+    }
+    "$value$ending"
+}

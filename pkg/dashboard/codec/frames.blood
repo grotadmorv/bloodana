@@ -30,6 +30,10 @@ impl Coded for frame.Cell {
         if coder.writes { return write_cell(x, mut coder)? }
         if coder.keys.contains("time") { return .Time { ms: coder.field("time", 0)? } }
         if coder.keys.contains("number") { return .Number { value: coder.field("number", 0.0)? } }
+        if coder.keys.contains("nested") { return .Nested { table: coder.field("nested", Coded.blank<frame.Table>())? } }
+        if coder.keys.contains("sparkline") {
+            return .Sparkline { points: coder.field("sparkline", Coded.blank<Vec<frame.Point>>())?, value: coder.field("value", Coded.blank<Option<f64>>())? }
+        }
         match coder.value {
             .Null => .Null
             .Bool { value } => .Truth { value }
@@ -47,6 +51,15 @@ priv fn write_cell(x: frame.Cell, mut coder: Coder) -> frame.Cell fails { Unread
         .Text { value } => .Text { value: same(mut coder, value)? }
         .Time { ms } => .Time { ms: coder.field("time", ms)? }
         .Number { value } => .Number { value: if std.f64.is_finite(value) { same(mut coder, value)? } else { coder.field("number", value)? } }
+        .Nested { table } => .Nested { table: coder.field("nested", table)? }
+        .Sparkline { points, value } => .Sparkline { points: coder.field("sparkline", points)?, value: coder.field("value", value)? }
+    }
+}
+
+impl Coded for frame.Point {
+    fn blank() -> frame.Point { frame.Point { at_ms: 0, value: .None } }
+    fn code(x: frame.Point, mut coder: Coder) -> frame.Point fails { Unreadable } {
+        frame.Point { at_ms: coder.needed("time", x.at_ms)?, value: coder.field("value", x.value)? }
     }
 }
 
@@ -58,6 +71,7 @@ impl Coded for frame.Field {
             kind: coder.needed("kind", x.kind)?
             labels: coder.field("labels", x.labels)?
             cells: coder.field("cells", x.cells)?
+            config: coder.field("config", x.config)?
         }
     }
 }

@@ -33,7 +33,7 @@ test "annotations keep their source and their tags" {
 test "queries and expressions are read" {
     let queries = imported_from(MODERN)?.dashboard.panels[0].queries
     same(queries[0].legend, "{{app}}")
-    same(pairs_of(queries[0].options, ["step"]), "1m")
+    same(pairs_of(queries[0].options, ["min_step"]), "1m")
     assert queries[1].instant && queries[1].hidden && queries[1].format == .Table
     assert queries[2].operation == .Some(.Math { formula: "$$A * 2" })
     assert queries[3].operation == .Some(.Reduce { input: "A", reducer: .Mean, mode: .DropNonNumeric })
@@ -144,7 +144,7 @@ test "whatever is not understood is told with its panel" {
         "P, options: Bloodana has no such setting, it was {\"later\":{\"a\":1}}"
     )
     assert reasons_with(r#"{"type":"acme-thing","title":"P","targets":[{"refId":"A","expr":"x"}]}"#)?.contains("the visualization \"acme-thing\" does not exist here")
-    assert reasons_with(r#"{"type":"stat","title":"P","transformations":[{"id":"spatial","options":{}}]}"#)?.contains("the transformation \"spatial\"")
+    assert reasons_with(r#"{"type":"stat","title":"P","transformations":[{"id":"acme","options":{}}]}"#)?.contains("the transformation \"acme\"")
     assert reasons_with(r#"{"type":"stat","title":"P","datasource":{"type":"mysql","uid":"m"},"targets":[{"refId":"A","rawSql":"select 1"}]}"#)?.contains("\"mysql\"")
     assert reasons_with(r#"{"type":"stat","title":"P","fieldConfig":{"defaults":{},"overrides":[{"matcher":{"id":"byValue","options":{}},"properties":[]}]}}"#)?.contains("byValue")
 }
@@ -166,4 +166,33 @@ test "sources and constants are chosen after the reading" {
     assert board.annotations[0].query.source_uid == "main" && board.variables[0].source_uid == "main"
     same(board.variables[3].text, "south")
     same(found.connect(Map.new(), Map.new()).variables[3].text, "north")
+}
+
+test "the recent transformations are read from their own words" {
+    let text = r#"{"title":"t","timezone":"utc","panels":[{"type":"table","id":1,"title":"P","transformations":[
+        {"id":"configFromData","options":{"configRefId":"B","applyTo":{"id":"byName","options":"v"},"mappings":[{"fieldName":"top","handlerKey":"max","reducerId":"max"}]}},
+        {"id":"convertFieldType","options":{"conversions":[{"targetField":"e","destinationType":"enum","enumConfig":{"text":["low","high"]}},{"targetField":"j","destinationType":"other"}]}},
+        {"id":"heatmap","options":{"xBuckets":{"mode":"count","value":"12"},"yBuckets":{"scale":{"type":"log","log":10}}}},
+        {"id":"formatString","options":{"stringField":"s","outputFormat":"Kebab Case"}},
+        {"id":"groupToNestedTable","options":{"fields":{"k":{"operation":"groupby","aggregations":[]}},"showSubframeHeaders":false}},
+        {"id":"prepareTimeSeries","options":{"format":"many"}},
+        {"id":"smoothing","options":{"algorithm":"asap","resolution":40}},
+        {"id":"merge","disabled":true,"filter":{"id":"byRefId","options":"A"},"options":{}},
+        {"id":"spatial","options":{"action":"calculate","calculate":{"calc":"distance"},"source":{"mode":"geohash","geohash":"h"}}},
+        {"id":"spatial","options":{"action":"acme"}}]}]}"#
+    let read = import(text)?
+    let wanted: Vec<transform.Transform> = [
+        .ConfigFromQuery { source: "B", target: .Named { name: "v" }, mappings: [transform.ConfigMapping { field: "top", use_as: .Max, select: .One { calculation: .Max } }] }
+        .ConvertToEnum { field: "e", names: ["low", "high"] }
+        .ConvertToJson { field: "j" }
+        .CreateHeatmap { x: .Count { elements: 12 }, y: .Log { base: .Ten } }
+        .FormatText { field: "s", style: .Kebab }
+        .GroupToNested { keys: ["k"], aggregates: [], headers: false }
+        .PrepareSeries { shape: .Multi }
+        .Smooth { resolution: 40 }
+        .Configured { step: .Merge, disabled: true, only: "A" }
+        .Spatial { action: .Distance { from: .Geohash { field: "h" }, to: .None } }
+    ]
+    same("${read.dashboard.panels[0].transforms}", "$wanted")
+    same(std.text.join([notice.text() for notice in read.notices], " "), "P, transformations.9.options: the spatial operation \"acme\" does not exist here")
 }

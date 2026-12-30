@@ -126,6 +126,9 @@ priv fn read_looks(mut draft: Draft, item: Node, written: str, mut panel: dashbo
     panel.overrides = read_overrides(mut draft, item, settings)
     if panel.visual == .Text { read_old_text(mut draft, item, mut panel) }
     if draft.has(item, "fieldConfig") && !is_old(draft, item, written) { draft.ignore_all(item, FORGOTTEN) }
+    if panel.visual == .Heatmap { read_heat(mut draft, item, mut panel) }
+    if panel.visual == .XyChart { read_points(mut draft, item, mut panel) }
+    if panel.visual == .NodeGraph { read_arcs(mut draft, item, mut panel) }
     if written == "heatmap" { read_old_heatmap(mut draft, item, mut panel) }
     if is_old(draft, item, written) { read_old_looks(mut draft, item, written, settings, mut panel) }
 }

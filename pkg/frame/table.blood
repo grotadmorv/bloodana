@@ -7,6 +7,8 @@ pub enum Cell {
     Text { value: str }
     Truth { value: bool }
     Time { ms: i64 }
+    Nested { table: Table }
+    Sparkline { points: Vec<Point>, value: Option<f64> }
 }
 
 pub fn Cell.of(value: Option<f64>) -> Cell {
@@ -21,7 +23,8 @@ pub fn Cell.as_number(cell: Cell) -> Option<f64> {
         .Number { value } => .Some(value)
         .Time { ms } => .Some(ms.to_f64())
         .Truth { value } => .Some(if value { 1.0 } else { 0.0 })
-        .Null | .Text { .. } => .None
+        .Sparkline { value, .. } => value
+        .Null | .Text { .. } | .Nested { .. } => .None
     }
 }
 
@@ -34,6 +37,7 @@ pub struct Field {
     pub kind: Kind
     pub labels: Labels
     pub cells: Vec<Cell>
+    pub config: Map<str, str> = Map.new()
 }
 
 pub fn Field.new(name: str, kind: Kind, cells: [Cell]) -> Field {
@@ -112,7 +116,7 @@ pub fn Table.pick_rows(table: Table, rows: [u64]) -> Table {
     let fields: Vec<Field> = []
     for field in table.fields {
         let cells = [field.cell(row) for row in rows]
-        fields.push(Field { name: field.name.clone(), kind: field.kind, labels: field.labels.clone(), cells })
+        fields.push(Field { cells, ..field.clone() })
     }
     Table { source: table.source.clone(), name: table.name.clone(), fields }
 }

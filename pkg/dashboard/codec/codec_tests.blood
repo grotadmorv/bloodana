@@ -46,7 +46,47 @@ priv fn every_transform() -> Vec<transform.Transform> {
         .RowsToFields { name: "a", value: "b" }
         .SeriesToRows
         .SortBy { key: transform.SortKey { field: "a", descending: true } }
-        .Transpose
+        .Transpose { empty: .False }
+        .Calculate { calculation: transform.Calculated { mode: .Binary { left: .EveryNumber, operation: .Add, right: .EveryNumber }, alias: "", replace: false } }
+        .ConfigFromQuery {
+            source: "B", target: .OfKind { kind: .Text }
+            mappings: [transform.ConfigMapping { field: "a", use_as: .Max }, transform.ConfigMapping { field: "b", use_as: .Threshold, select: .Every }]
+        }
+        .ConfigFromQuery { source: "B", target: .Named { name: "x" } }
+        .Configured { step: .Configured { step: .Limit { rows: 2, from_end: true }, only: "A" }, disabled: true, name: "last" }
+        .Convert { field: "a", kind: .Time, format: "YYYY", zone: "Europe/Paris" }
+        .ConvertToEnum { field: "a", names: ["low", "high"] }
+        .ConvertToJson { field: "a" }
+        .CreateHeatmap { x: .Size { text: "15m" }, y: .Linear { size: .Some(5.0) } }
+        .CreateHeatmap { x: .Count { elements: 9 }, y: .SymLog { base: .Ten } }
+        .ExtractFields { field: "a", keep: false, format: .Json, paths: [transform.JsonPath { path: "a.b[0]", alias: "c" }], keep_time: true }
+        .ExtractFields { field: "a", keep: false, format: .Regex { pattern: "(?<x>.*)" } }
+        .ExtractFields { field: "a", keep: false, format: .Delimited { separator: ";" } }
+        .FilterByValue {
+            conditions: [
+                transform.RowCondition { field: "a", test_is: .Compared { comparison: .LowerOrEqual, text: "$$limit" } }
+                transform.RowCondition { field: "a", test_is: .Within { low: "$$low", high: "9" } }
+            ]
+            all: false
+            exclude: false
+        }
+        .FilterFields { pattern: "", names: [], variable: "shown" }
+        .FormatText { field: "a", style: .Kebab }
+        .FormatText { field: "a", style: .Substring { start: 1, end: 5 } }
+        .FormatTime { field: "a", format: "HH:mm", zone: "UTC" }
+        .GroupToMatrix { column: "a", row: "b", cell: "c", empty: .Empty }
+        .GroupToNested { keys: ["a"], aggregates: [transform.Aggregate { field: "b", calculations: [.Max] }], headers: false, expanded: true }
+        .JoinByField { field: "a", mode: .OuterTabular, keep_unjoined: true }
+        .JoinByLabels { value: "what", labels: ["job"] }
+        .LookupFields { field: "a", gazetteer: .Airports }
+        .Organize { order: [], hidden: [], renames: [], sort: [transform.FieldOrder { label: "app", descending: true }] }
+        .PrepareSeries { shape: .Long }
+        .RowsToFields { name: "a", value: "b", mappings: [transform.ConfigMapping { field: "c", use_as: .Unit }] }
+        .SeriesToTable { calculations: [transform.TrendCalculation { source: "A", calculation: .Percentile { rank: 90 } }] }
+        .Smooth { resolution: 250 }
+        .Spatial { action: .Distance { from: .Coordinates { latitude: "a", longitude: "b" }, to: .Some(.Geohash { field: "c" }) } }
+        .Spatial { action: .Heading { from: .Auto, to: .None } }
+        .Spatial { action: .LineBuilder { from: .Lookup { field: "a", gazetteer: .States }, to: .Auto } }
         .Trendline { degree: 2, points: 50 }
     ]
 }
@@ -139,6 +179,23 @@ test "every transform and operation survives a round trip" {
     for one in every_operation() { assert again(one)? == one }
 }
 
+test "no transform is missing from the round trip" {
+    let ids = [one.id() for one in every_transform()]
+    for known in transform.Description.all() { assert ids.contains(known.id) }
+}
+
+test "a transform saved before its newer options still reads" {
+    let read = decode<transform.Transform>(r#"{"kind":"JoinByField","field":"a","mode":"Inner"}"#, ROOM)?
+    assert read == .JoinByField { field: "a", mode: .Inner }
+    assert decode<transform.Transform>(r#"{"kind":"Transpose"}"#, ROOM)? == .Transpose {}
+}
+
+test "steps nested too deep are refused" {
+    let text = r#"{"kind":"Merge"}"#
+    for _ in 0..100 { text = "{\"kind\":\"Configured\",\"step\":$text}" }
+    assert refusal<transform.Transform>(text) != "accepted"
+}
+
 test "every name survives a round trip" {
     for one in Visual.all() { assert again(one)? == one }
     for one in display.Color.all() { assert again(one)? == one }
@@ -146,6 +203,16 @@ test "every name survives a round trip" {
     for one in expression.Reducer.all() { assert again(one)? == one }
     let kinds: Vec<VariableKind> = [.Query, .Custom, .TextBox, .Constant, .Datasource, .Interval, .AdHoc, .Switch]
     for one in kinds { assert again(one)? == one }
+    let uses: Vec<transform.Property> = [
+        .FieldName, .FieldValue, .Label, .Ignored, .Min, .Max, .Unit, .Decimals, .DisplayName
+        .Color, .NoValue, .Threshold, .ThresholdColor, .MappingValue, .MappingText, .MappingColor
+    ]
+    for one in uses { assert again(one)? == one }
+    let styles: Vec<transform.TextStyle> = [.Upper, .Lower, .Sentence, .Title, .Pascal, .Camel, .Snake, .Kebab, .Trim]
+    for one in styles { assert again(one)? == one }
+    for one in [transform.EmptyValue.Null, .True, .False, .Empty] { assert again(one)? == one }
+    for one in [transform.SeriesShape.Wide, .Multi, .Long] { assert again(one)? == one }
+    for one in [transform.Comparison.Greater, .GreaterOrEqual, .Lower, .LowerOrEqual] { assert again(one)? == one }
 }
 
 test "a snapshot keeps every cell" {
@@ -154,6 +221,11 @@ test "a snapshot keeps every cell" {
     field.labels = labels
     field.cells.push(.Number { value: std.f64.INFINITY })
     field.cells.push(.Number { value: -std.f64.INFINITY })
+    field.config.insert("max", "100")
+    let inner = frame.Table.new("B", [frame.Field.new("x", .Text, [.Text { value: "y" }])])
+    field.cells.push(.Nested { table: inner })
+    field.cells.push(.Sparkline { points: [frame.Point { at_ms: 1, value: .Some(2.0) }, frame.Point { at_ms: 2, value: .None }], value: .Some(2.0) })
+    field.cells.push(.Sparkline { points: [], value: .None })
     let table = frame.Table { source: "A", name: "t", fields: [field] }
     let snapshot = Snapshot { key: "k", dashboard: full_dashboard(), answers: [PanelAnswers { panel_id: 7, tables: [table] }], created_ms: 5, expires_ms: .Some(6) }
     assert again(snapshot)? == snapshot

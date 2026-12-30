@@ -1,0 +1,209 @@
+namespace grafana
+
+priv const PROPERTIES: [(str, transform.Property); 16] = [
+    ("field.name", .FieldName), ("field.value", .FieldValue), ("field.label", .Label), ("__ignore", .Ignored), ("min", .Min), ("max", .Max)
+    ("unit", .Unit), ("decimals", .Decimals), ("displayName", .DisplayName), ("color", .Color), ("noValue", .NoValue)
+    ("threshold1", .Threshold), ("thresholdColor", .ThresholdColor), ("mappings.value", .MappingValue), ("mappings.text", .MappingText)
+    ("mappings.color", .MappingColor)
+]
+priv const TEXT_STYLES: [(str, transform.TextStyle); 9] = [
+    ("Upper Case", .Upper), ("Lower Case", .Lower), ("Sentence Case", .Sentence), ("Title Case", .Title), ("Pascal Case", .Pascal)
+    ("Camel Case", .Camel), ("Snake Case", .Snake), ("Kebab Case", .Kebab), ("Trim", .Trim)
+]
+priv const GAZETTEERS: [(str, transform.Gazetteer); 3] = [
+    ("public/gazetteer/countries.json", .Countries), ("public/gazetteer/usa-states.json", .States), ("public/gazetteer/airports.geojson", .Airports)
+]
+priv const EMPTY_VALUES: [(str, transform.EmptyValue); 4] = [("null", .Null), ("true", .True), ("false", .False), ("empty", .Empty)]
+
+priv fn read_new_transform(mut draft: Draft, id: str, options: Node) -> Option<transform.Transform> {
+    match id {
+        "configFromData" => .Some(.ConfigFromQuery {
+            source: draft.text(options, "configRefId"), target: read_target_fields(mut draft, draft.at(options, "applyTo"))
+            mappings: read_property_mappings(mut draft, options)
+        })
+        "heatmap" => .Some(.CreateHeatmap {
+            x: read_buckets_x(mut draft, draft.at(options, "xBuckets")), y: read_buckets_y(mut draft, draft.at(options, "yBuckets"))
+        })
+        "formatString" => .Some(.FormatText { field: draft.text(options, "stringField"), style: read_text_style(mut draft, options) })
+        "formatTime" => {
+            let zone = read_zone(mut draft, options)
+            .Some(.FormatTime { field: draft.text(options, "timeField"), format: draft.text(options, "outputFormat"), zone })
+        }
+        "groupToNestedTable" => {
+            let headers = draft.flag_or(options, "showSubframeHeaders", true)
+            let (keys, aggregates) = read_group(mut draft, options)
+            .Some(.GroupToNested { keys, aggregates, headers })
+        }
+        "joinByLabels" => {
+            let labels = draft.texts(options, "join", MOST_FIELDS)
+            .Some(.JoinByLabels { value: draft.text(options, "value"), labels })
+        }
+        "fieldLookup" => .Some(.LookupFields { field: draft.text(options, "lookupField"), gazetteer: read_gazetteer(mut draft, options) })
+        "prepareTimeSeries" => {
+            let format = draft.text(options, "format")
+            .Some(.PrepareSeries { shape: match format {
+                "multi" | "many" => .Multi
+                "long" => .Long
+                _ => .Wide
+            } })
+        }
+        "timeSeriesTable" => .Some(.SeriesToTable { calculations: read_trends(mut draft, options) })
+        "smoothing" => {
+            draft.expect(options, "algorithm", "asap")
+            let resolution = draft.whole(options, "resolution", 2, 100_000) ?? 100
+            .Some(.Smooth { resolution: resolution.to_u64() })
+        }
+        "spatial" => read_spatial(mut draft, options)
+        _ => .None
+    }
+}
+
+priv fn read_target_fields(mut draft: Draft, matcher: Node) -> transform.FieldChoice {
+    let id = draft.text(matcher, "id")
+    if id.is_empty() { return .Every }
+    let options = draft.at(matcher, "options")
+    if id == "byType" && draft.scalar(options) == "number" { return .OfKind { kind: .Number } }
+    for when in read_matches(mut draft, matcher) {
+        match when {
+            .Named { name } => return .Named { name: name.clone() }
+            .Like { pattern } => return .Like { pattern: pattern.clone() }
+            .OfKind { kind } => return .OfKind { kind }
+            .FromQuery { ref_id } => return .FromQuery { source: ref_id.clone() }
+        }
+    }
+    .Every
+}
+
+priv fn read_property_mappings(mut draft: Draft, options: Node) -> Vec<transform.ConfigMapping> {
+    let all: Vec<transform.ConfigMapping> = []
+    for item in draft.items(options, "mappings", MOST_FIELDS) {
+        let field = draft.text(item, "fieldName")
+        let written = draft.text(item, "handlerKey")
+        let reducer = draft.text(item, "reducerId")
+        let select: transform.Select = if reducer == "allValues" {
+            .Every
+        } else {
+            .One { calculation: known_calculation(reducer) ?? .LastNotNull }
+        }
+        let found = false
+        for known in PROPERTIES {
+            if known.0 != written { continue }
+            all.push(transform.ConfigMapping { field: field.clone(), use_as: known.1, select })
+            found = true
+        }
+        if !found { draft.note(item, "the field ${quoted(field)} cannot give the setting ${quoted(written)}") }
+    }
+    all
+}
+
+priv fn read_buckets_x(mut draft: Draft, node: Node) -> transform.BucketsX {
+    let value = draft.text(node, "value")
+    if value.is_empty() { return .Auto }
+    if draft.text(node, "mode") != "count" { return .Size { text: value } }
+    let elements = draft.whole(node, "value", 1, 10_000) ?? 10
+    .Count { elements: elements.to_u64() }
+}
+
+priv fn read_buckets_y(mut draft: Draft, node: Node) -> transform.BucketsY {
+    let scale = draft.at(node, "scale")
+    let base: transform.LogBase = if draft.text(scale, "log") == "10" { .Ten } else { .Two }
+    draft.ignore(draft.at(scale, "linearThreshold"))
+    let kind = draft.text(scale, "type")
+    if kind == "log" || kind == "symlog" {
+        draft.ignore_all(node, ["mode", "value"])
+        return if kind == "log" { .Log { base } } else { .SymLog { base } }
+    }
+    let mode = draft.text(node, "mode")
+    let value = draft.number(node, "value")
+    if mode != "count" { return .Linear { size: value } }
+    if value.is_some() { draft.note(node, "the rows of a heatmap have a size here, the count is left out") }
+    .Linear {}
+}
+
+priv fn read_text_style(mut draft: Draft, options: Node) -> transform.TextStyle {
+    let written = draft.text(options, "outputFormat")
+    let start = draft.whole(options, "substringStart", 0, 1_000_000) ?? 0
+    let end = draft.whole(options, "substringEnd", 0, 1_000_000) ?? 100
+    if written == "Substring" { return .Substring { start: start.to_u64(), end: end.to_u64() } }
+    for known in TEXT_STYLES { if known.0 == written { return known.1 } }
+    if !written.is_empty() { draft.note(draft.at(options, "outputFormat"), "the text format ${quoted(written)} is not known, upper case is used") }
+    .Upper
+}
+
+priv fn read_zone(mut draft: Draft, node: Node) -> str {
+    let zone = draft.text(node, "timezone")
+    draft.ignore(draft.at(node, "useTimezone"))
+    if zone == "browser" { "" } else { zone }
+}
+
+priv fn read_gazetteer(mut draft: Draft, node: Node) -> transform.Gazetteer {
+    let written = draft.text(node, "gazetteer")
+    for known in GAZETTEERS { if known.0 == written { return known.1 } }
+    if !written.is_empty() { draft.note(draft.at(node, "gazetteer"), "the gazetteer ${quoted(written)} does not exist here, countries are used") }
+    .Countries
+}
+
+priv fn read_trends(mut draft: Draft, options: Node) -> Vec<transform.TrendCalculation> {
+    let all: Vec<transform.TrendCalculation> = []
+    for member in draft.members(options) {
+        if member.0 == "refIdToStat" {
+            for old in draft.members(member.1) {
+                if known_calculation(draft.scalar(old.1)) is .Some(calculation) {
+                    all.push(transform.TrendCalculation { source: old.0.clone(), calculation })
+                }
+            }
+            continue
+        }
+        let written = draft.text(member.1, "stat")
+        draft.ignore_all(member.1, ["timeField", "inlineStat"])
+        if written.is_empty() { continue }
+        if known_calculation(written) is .Some(calculation) {
+            all.push(transform.TrendCalculation { source: member.0.clone(), calculation })
+        } else {
+            draft.note(member.1, "the calculation ${quoted(written)} is not known")
+        }
+    }
+    all
+}
+
+priv fn read_spatial(mut draft: Draft, options: Node) -> Option<transform.Transform> {
+    let from = read_location(mut draft, draft.at(options, "source"))
+    let action = draft.text(options, "action")
+    let calculate = draft.at(options, "calculate")
+    let modify = draft.at(options, "modify")
+    draft.ignore(draft.at(calculate, "field"))
+    let step = if action == "calculate" { draft.text(calculate, "calc") } else if action == "modify" { draft.text(modify, "op") } else { action.clone() }
+    let holder = if action == "modify" { modify } else { calculate }
+    let other = draft.at(holder, "target")
+    let to: Option<transform.Location> = if draft.is_object(other) { .Some(read_location(mut draft, other)) } else { .None }
+    draft.ignore_all(options, ["calculate", "modify"])
+    let chosen: transform.SpatialAction = match step {
+        "" | "prepare" => .Prepare { location: from }
+        "heading" => .Heading { from, to }
+        "distance" => .Distance { from, to }
+        "area" => .Area { location: from }
+        "autoLine" => .AsLine { location: from }
+        "lineBuilder" => .LineBuilder { from, to: to ?? .Auto }
+        _ => {
+            draft.note(options, "the spatial operation ${quoted(step)} does not exist here")
+            return .None
+        }
+    }
+    .Some(.Spatial { action: chosen })
+}
+
+priv fn read_location(mut draft: Draft, node: Node) -> transform.Location {
+    let mode = draft.text(node, "mode")
+    match mode {
+        "coords" => {
+            let latitude = draft.text(node, "latitude")
+            .Coordinates { latitude, longitude: draft.text(node, "longitude") }
+        }
+        "geohash" => .Geohash { field: draft.text(node, "geohash") }
+        "lookup" => {
+            let field = draft.text(node, "lookup")
+            .Lookup { field, gazetteer: read_gazetteer(mut draft, node) }
+        }
+        _ => .Auto
+    }
+}

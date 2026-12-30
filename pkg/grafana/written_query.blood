@@ -6,7 +6,7 @@ priv fn kind_in(query: source.Query, sources: [source.Config]) -> source.Kind {
     if query.source_uid == MIXED_SOURCE { return .Mixed }
     for known in sources { if known.uid == query.source_uid { return known.kind } }
     if query.options.contains("scenario") { return .TestData }
-    if query.format == .Logs || query.options.contains("max_lines") { .Loki } else { .Prometheus }
+    if query.format == .Logs || query.options.contains("limit") { .Loki } else { .Prometheus }
 }
 
 priv fn written_origin(query: source.Query, sources: [source.Config]) -> str {
@@ -30,17 +30,17 @@ priv fn written_target(query: source.Query, sources: [source.Config]) -> str {
             sheet.put("expr", std.json.encode(query.text))
             sheet.say("legendFormat", query.legend)
             sheet.say("queryType", if query.instant { "instant" } else { "range" })
-            if query.options.lookup("max_lines") is .Some(most) { sheet.put("maxLines", typed(most)) }
-            sheet.say("interval", query.options.lookup("step") ?? "")
+            if query.options.lookup("limit") is .Some(most) { sheet.put("maxLines", typed(most)) }
+            sheet.say("interval", query.options.lookup("min_step") ?? "")
         }
         .Prometheus | .Host | .Mixed => {
             sheet.put("expr", std.json.encode(query.text))
             sheet.say("legendFormat", query.legend)
             sheet.put("instant", if query.instant { "true" } else { "false" })
             sheet.put("range", if query.instant { "false" } else { "true" })
-            let is_heatmap = (query.options.lookup("heatmap") ?? "") == "true"
+            let is_heatmap = (query.options.lookup("format") ?? "") == "heatmap"
             sheet.say("format", if query.format == .Table { "table" } else if is_heatmap { "heatmap" } else { "time_series" })
-            sheet.say("interval", query.options.lookup("step") ?? "")
+            sheet.say("interval", query.options.lookup("min_step") ?? "")
         }
     }
     sheet.close()

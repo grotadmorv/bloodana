@@ -1,0 +1,21 @@
+namespace transform
+
+priv fn group_to_nested(
+    table: frame.Table, keys: [str], aggregates: [Aggregate], headers: bool, expanded: bool,
+) -> frame.Table {
+    let columns = columns_of(table, keys)
+    if columns.is_empty() { return table.clone() }
+    let used = columns.clone()
+    for aggregate in aggregates {
+        if !aggregate.calculations.is_empty() { used.append_move(columns_of(table, [aggregate.field.clone()])) }
+    }
+    let rest = with_fields(table, [table.fields[i].clone() for i in 0..table.fields.len() if !used.contains(i)])
+    let nested: Vec<frame.Cell> = []
+    for rows in group_rows(table, columns) { nested.push(.Nested { table: rest.pick_rows(rows) }) }
+    let field = frame.Field.new("", .Text, nested)
+    field.config.insert("nested_headers", if headers { "on" } else { "off" })
+    field.config.insert("nested_expanded", if expanded { "on" } else { "off" })
+    let grouped = group_by(table, keys, aggregates)
+    grouped.fields.push(field)
+    grouped
+}

@@ -13,13 +13,22 @@ priv fn write_looks(mut sheet: Sheet, panel: dashboard.Panel) {
     let settings = settings_of(panel.visual)
     write_style(mut sheet, panel.style)
     let options = unsettled(panel.options)
-    write_shared(mut sheet, FIELD, options)
+    let own = options.clone()
+    if panel.visual == .Heatmap { for name in ["color", "color_scheme"] { let _ = own.remove(name) } }
+    write_shared(mut sheet, FIELD, own)
     write_settings(mut sheet, options, settings)
     if options.lookup("legend") is .Some(legend) {
         if panel.visual != .Heatmap {
             sheet.say("options.legend.displayMode", if legend == "table" { "table" } else { "list" })
             sheet.put("options.legend.showLegend", if legend == "hidden" { "false" } else { "true" })
         }
+    }
+    if panel.visual == .Heatmap { write_heat(mut sheet, options) }
+    if panel.visual == .XyChart { write_points(mut sheet, panel) }
+    let arcs = options.lookup("arc_sections") ?? ""
+    if panel.visual == .NodeGraph && !arcs.is_empty() {
+        let names = arcs.split(if arcs.contains("\n") { "\n" } else { "," })
+        sheet.put("options.nodes.arcs", listed([named([("field", std.json.encode(name))]) for name in names if !name.is_empty()]))
     }
     let sorts = options.lookup("sort_by") ?? ""
     if panel.visual == .Table && !sorts.is_empty() { sheet.put("options.sortBy", listed(written_sorts(sorts))) }

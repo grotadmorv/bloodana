@@ -25,17 +25,35 @@ priv fn read_test(mut draft: Draft, config: Node) -> Option<transform.Test> {
         "regex" => .Some(.Regex { pattern: bare_pattern(draft.text(options, "value")) })
         "substring" => .Some(.Contains { value: draft.text(options, "value") })
         "notSubstring" => .Some(.NotContains { value: draft.text(options, "value") })
-        "greater" => .Some(.Greater { value: draft.number(options, "value") ?? 0.0 })
-        "greaterOrEqual" => .Some(.GreaterOrEqual { value: draft.number(options, "value") ?? 0.0 })
-        "lower" => .Some(.Lower { value: draft.number(options, "value") ?? 0.0 })
-        "lowerOrEqual" => .Some(.LowerOrEqual { value: draft.number(options, "value") ?? 0.0 })
+        "greater" => .Some(read_limit(mut draft, options, .Greater))
+        "greaterOrEqual" => .Some(read_limit(mut draft, options, .GreaterOrEqual))
+        "lower" => .Some(read_limit(mut draft, options, .Lower))
+        "lowerOrEqual" => .Some(read_limit(mut draft, options, .LowerOrEqual))
         "between" => {
-            let low = draft.number(options, "from") ?? 0.0
-            .Some(.Between { low, high: draft.number(options, "to") ?? 0.0 })
+            let low = draft.text(options, "from")
+            let high = draft.text(options, "to")
+            if number_from(low) is .Some(least) && number_from(high) is .Some(most) { return .Some(.Between { low: least, high: most }) }
+            .Some(.Within { low, high })
         }
         id => {
             draft.note(config, "the condition ${quoted(id)} is not known, it is left out")
             .None
         }
     }
+}
+
+priv fn read_limit(mut draft: Draft, options: Node, comparison: transform.Comparison) -> transform.Test {
+    let text = draft.text(options, "value")
+    let .Some(value) = number_from(text) else { return .Compared { comparison, text } }
+    match comparison {
+        .Greater => .Greater { value }
+        .GreaterOrEqual => .GreaterOrEqual { value }
+        .Lower => .Lower { value }
+        .LowerOrEqual => .LowerOrEqual { value }
+    }
+}
+
+priv fn number_from(text: str) -> Option<f64> {
+    let value = std.num.parse_f64(text) catch { std.Malformed { .. } => return .None }
+    if std.f64.is_finite(value) { .Some(value) } else { .None }
 }

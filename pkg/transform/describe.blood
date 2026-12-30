@@ -1,0 +1,180 @@
+namespace transform
+
+@derive(Copy, Eq, Show)
+pub enum Input { Field, Fields, Text, Pattern, Number, Switch, Choice, Calculation, Calculations, Query, Zone, Rows }
+
+@derive(Eq, Show)
+pub struct OptionHint {
+    pub name: str
+    pub label: str
+    pub input: Input
+    pub choices: Vec<str> = []
+}
+
+@derive(Eq, Show)
+pub struct Description {
+    pub id: str
+    pub title: str
+    pub summary: str
+    pub options: Vec<OptionHint>
+}
+
+pub fn Transform.id(chosen: Transform) -> str {
+    match chosen {
+        .Calculate { .. } => "calculate"
+        .Concatenate => "concatenate"
+        .ConfigFromQuery { .. } => "config_from_query"
+        .Configured { step, .. } => step.id()
+        .Convert { .. } | .ConvertToEnum { .. } | .ConvertToJson { .. } => "convert"
+        .CreateHeatmap { .. } => "create_heatmap"
+        .ExtractFields { .. } => "extract_fields"
+        .FilterBySource { .. } => "filter_by_source"
+        .FilterByValue { .. } => "filter_by_value"
+        .FilterFields { .. } => "filter_fields"
+        .FormatText { .. } => "format_text"
+        .FormatTime { .. } => "format_time"
+        .GroupBy { .. } => "group_by"
+        .GroupToMatrix { .. } => "group_to_matrix"
+        .GroupToNested { .. } => "group_to_nested"
+        .Histogram { .. } => "histogram"
+        .JoinByField { .. } => "join_by_field"
+        .JoinByLabels { .. } => "join_by_labels"
+        .LabelsToFields { .. } => "labels_to_fields"
+        .Limit { .. } => "limit"
+        .LookupFields { .. } => "lookup_fields"
+        .Merge => "merge"
+        .Organize { .. } => "organize"
+        .PartitionByValues { .. } => "partition_by_values"
+        .PrepareSeries { .. } => "prepare_series"
+        .Reduce { .. } => "reduce"
+        .RenameByRegex { .. } => "rename_by_regex"
+        .RowsToFields { .. } => "rows_to_fields"
+        .SeriesToRows => "series_to_rows"
+        .SeriesToTable { .. } => "series_to_table"
+        .Smooth { .. } => "smooth"
+        .SortBy { .. } => "sort_by"
+        .Spatial { .. } => "spatial"
+        .Transpose { .. } => "transpose"
+        .Trendline { .. } => "trendline"
+    }
+}
+
+pub fn Description.find(id: str) -> Option<Description> {
+    for known in Description.all() { if known.id == id { return .Some(known.clone()) } }
+    .None
+}
+
+pub fn Description.all() -> Vec<Description> {
+    [
+        about("calculate", "Add field from calculation", "Add a field computed from the others.", [
+            choice("mode", "Mode", ["reduce_row", "binary", "unary", "cumulative", "window", "row_index"])
+            hint("fields", "Field name", .Fields), hint("calculation", "Calculation", .Calculation)
+            choice("operation", "Operation", ["add", "subtract", "multiply", "divide", "remainder", "abs", "exp", "ln", "floor", "ceil"])
+            hint("size", "Window size", .Number), choice("alignment", "Window alignment", ["trailing", "centered"])
+            hint("percentile", "As percentile", .Switch), hint("alias", "Alias", .Text), hint("replace", "Replace all fields", .Switch)
+        ])
+        about("concatenate", "Concatenate fields", "Put the fields of every table side by side.", [])
+        about("config_from_query", "Config from query results", "Use one query to set the display of the others.", [
+            hint("source", "Config query", .Query), choice("target", "Apply to", ["every", "named", "like", "of_kind", "from_query"])
+            hint("target_value", "Apply to options", .Text), hint("mappings", "Field mapping", .Rows)
+        ])
+        about("convert", "Convert field type", "Change the type of a field.", [
+            hint("field", "Field", .Field), choice("kind", "as", ["number", "text", "time", "truth", "enum", "json"])
+            hint("format", "Input format", .Text), hint("zone", "Timezone", .Zone), hint("names", "Enum values", .Rows)
+        ])
+        about("create_heatmap", "Create heatmap", "Count values in buckets of time and size.", [
+            choice("x", "X Bucket", ["auto", "size", "count"]), hint("x_value", "X Bucket value", .Text)
+            choice("y", "Y Bucket", ["linear", "log2", "log10", "symlog2", "symlog10"]), hint("y_size", "Y Bucket size", .Number)
+        ])
+        about("extract_fields", "Extract fields", "Read new fields out of one text field.", [
+            hint("field", "Source", .Field), choice("format", "Format", ["auto", "json", "key_value", "regex", "delimited"])
+            hint("pattern", "RegExp", .Pattern), hint("separator", "Delimiter", .Text), hint("paths", "JSON paths", .Rows)
+            hint("replace", "Replace all fields", .Switch), hint("keep_time", "Keep time", .Switch)
+        ])
+        about("filter_by_source", "Filter data by query refId", "Keep the results of the chosen queries.", [hint("pattern", "Queries", .Query)])
+        about("filter_by_value", "Filter data by values", "Keep or drop the rows that match conditions.", [
+            choice("exclude", "Filter type", ["include", "exclude"]), choice("all", "Conditions", ["match_all", "match_any"])
+            hint("conditions", "Conditions", .Rows)
+        ])
+        about("filter_fields", "Filter fields by name", "Keep the fields whose name is chosen.", [
+            hint("pattern", "Regular expression", .Pattern), hint("names", "Fields", .Fields), hint("variable", "From variable", .Text)
+        ])
+        about("format_text", "Format string", "Change the case or the length of a text field.", [
+            hint("field", "Field", .Field), hint("start", "Substring start", .Number), hint("end", "Substring end", .Number)
+            choice("style", "Format", ["upper", "lower", "sentence", "title", "pascal", "camel", "snake", "kebab", "trim", "substring"])
+        ])
+        about("format_time", "Format time", "Show a time field with a format string.", [
+            hint("field", "Time field", .Field), hint("format", "Format", .Text), hint("zone", "Timezone", .Zone)
+        ])
+        about("group_by", "Group by", "Group equal rows and calculate over each group.", [
+            hint("keys", "Group by", .Fields), hint("aggregates", "Calculate", .Rows)
+        ])
+        about("group_to_matrix", "Grouping to matrix", "Spread three fields over a matrix.", [
+            hint("column", "Column", .Field), hint("row", "Row", .Field), hint("cell", "Cell value", .Field), empties()
+        ])
+        about("group_to_nested", "Group to nested tables", "Group rows and keep each group as a nested table.", [
+            hint("keys", "Group by", .Fields), hint("aggregates", "Calculate", .Rows)
+            hint("headers", "Show field names in nested tables", .Switch), hint("expanded", "Expand nested rows by default", .Switch)
+        ])
+        about("histogram", "Histogram", "Count values in buckets of size.", [
+            hint("size", "Bucket size", .Number), hint("offset", "Bucket offset", .Number), hint("combine", "Combine series", .Switch)
+        ])
+        about("join_by_field", "Join by field", "Join tables on the values of one field.", [
+            choice("mode", "Mode", ["outer", "outer_tabular", "inner"]), hint("field", "Field", .Field)
+            hint("keep_unjoined", "Keep unjoined", .Switch)
+        ])
+        about("join_by_labels", "Join by labels", "Join series on their labels.", [
+            hint("value", "Value", .Text), hint("labels", "Join", .Rows)
+        ])
+        about("labels_to_fields", "Labels to fields", "Turn the labels of series into fields.", [
+            choice("mode", "Mode", ["columns", "rows"]), hint("value_label", "Value field name", .Text)
+        ])
+        about("limit", "Limit", "Keep the first or the last rows.", [hint("rows", "Limit", .Number), hint("from_end", "From the end", .Switch)])
+        about("lookup_fields", "Lookup fields from resource", "Add the place that a code stands for.", [
+            hint("field", "Field", .Field), choice("gazetteer", "Lookup", ["countries", "states", "airports"])
+        ])
+        about("merge", "Merge series/tables", "Merge the rows that agree on their shared fields.", [])
+        about("organize", "Organize fields by name", "Order, hide and rename fields.", [
+            hint("order", "Field order", .Fields), hint("sort", "Automatic order", .Rows), hint("hidden", "Hidden fields", .Fields)
+            hint("renames", "Rename", .Rows)
+        ])
+        about("partition_by_values", "Partition by values", "Split a table by the values of some fields.", [hint("keys", "Field", .Fields)])
+        about("prepare_series", "Prepare time series", "Change the shape of time series.", [choice("shape", "Format", ["wide", "multi", "long"])])
+        about("reduce", "Reduce", "Calculate one value per field.", [
+            choice("keep_shape", "Mode", ["series_to_rows", "reduce_fields"]), hint("calculations", "Calculations", .Calculations)
+        ])
+        about("rename_by_regex", "Rename fields by regex", "Rename the fields that match an expression.", [
+            hint("pattern", "Match", .Pattern), hint("template", "Replace", .Text)
+        ])
+        about("rows_to_fields", "Rows to fields", "Turn each row into a field.", [
+            hint("name", "Field name", .Field), hint("value", "Field value", .Field), hint("mappings", "Use as", .Rows)
+        ])
+        about("series_to_rows", "Series to rows", "List every series in time, metric and value rows.", [])
+        about("series_to_table", "Time series to table", "Show each series as a sparkline in a table.", [
+            hint("calculations", "Calculation per query", .Rows)
+        ])
+        about("smooth", "Smoothing", "Lower the noise of time series.", [hint("resolution", "Resolution", .Number)])
+        about("sort_by", "Sort by", "Sort the rows by one field.", [hint("field", "Field", .Field), hint("descending", "Reverse", .Switch)])
+        about("spatial", "Spatial operations", "Work with places and lines.", [
+            choice("action", "Action", ["prepare", "heading", "distance", "area", "as_line", "line_builder"])
+            choice("from", "Location mode", ["auto", "coordinates", "geohash", "lookup"])
+            choice("to", "Second location mode", ["next_row", "auto", "coordinates", "geohash", "lookup"])
+        ])
+        about("transpose", "Transpose", "Swap rows and columns.", [empties()])
+        about("trendline", "Trendline", "Add a line fitted to each series.", [
+            hint("degree", "Degree", .Number), hint("points", "Predicted points", .Number)
+        ])
+    ]
+}
+
+priv fn about(id: str, title: str, summary: str, options: [OptionHint]) -> Description {
+    Description { id: id.clone(), title: title.clone(), summary: summary.clone(), options: options.to_vec() }
+}
+
+priv fn hint(name: str, label: str, input: Input) -> OptionHint { OptionHint { name: name.clone(), label: label.clone(), input } }
+
+priv fn choice(name: str, label: str, choices: [str]) -> OptionHint {
+    OptionHint { name: name.clone(), label: label.clone(), input: .Choice, choices: choices.to_vec() }
+}
+
+priv fn empties() -> OptionHint { choice("empty", "Empty value", ["null", "true", "false", "empty"]) }

@@ -1,6 +1,37 @@
 namespace transform
 
+priv const MOST_CELLS: u64 = 2_000_000
+
+priv fn check_size(rows: u64, columns: u64) fails { Invalid } {
+    if rows > MOST_CELLS / std.num.max(columns, 1) { fail Invalid { reason: "the result holds more than $MOST_CELLS cells" } }
+}
+
+priv struct Finder {
+    pattern: pattern.Pattern
+    every: bool
+}
+
+priv fn finder_of(text: str) -> Finder fails { Invalid } {
+    let end = if text.starts_with("/") { text.rfind("/") ?? 0 } else { 0 }
+    let flags = if end > 0 { text[end + 1..text.len()].clone() } else { "" }
+    if end == 0 || !are_flags(flags) { return Finder { pattern: compile_plain(text)?, every: true } }
+    let inner = ""
+    for flag in ["i", "m", "s"] { if flags.contains(flag) { inner.push("(?$flag)") } }
+    inner.push(text[1..end])
+    Finder { pattern: compile_plain(inner)?, every: flags.contains("g") }
+}
+
+priv fn are_flags(text: str) -> bool {
+    for at in 0..text.len() { if !"dgimsuy".contains(text[at..at + 1]) { return false } }
+    true
+}
+
 priv fn compile(text: str) -> pattern.Pattern fails { Invalid } {
+    let Finder { pattern, .. } = finder_of(text)?
+    pattern
+}
+
+priv fn compile_plain(text: str) -> pattern.Pattern fails { Invalid } {
     pattern.Pattern.compile(text) catch { pattern.Invalid { reason } => fail Invalid { reason: "invalid pattern: $reason" } }
 }
 
@@ -11,6 +42,8 @@ priv fn cell_text(cell: frame.Cell) -> str {
         .Text { value } => value.clone()
         .Truth { value } => if value { "true" } else { "false" }
         .Time { ms } => "$ms"
+        .Sparkline { value, .. } => cell_text(frame.Cell.of(value))
+        .Nested { table } => "${table.rows()} rows"
     }
 }
 
@@ -30,6 +63,7 @@ priv fn compare(left: frame.Cell, right: frame.Cell) -> std.Ordering {
 }
 
 priv fn compare_numbers(a: f64, b: f64) -> std.Ordering {
+    if std.f64.is_nan(a) || std.f64.is_nan(b) { return std.f64.is_nan(b).cmp(std.f64.is_nan(a)) }
     if a < b { .Less } else if a > b { .Greater } else { .Equal }
 }
 
@@ -42,8 +76,8 @@ priv fn kind_of(cells: [frame.Cell]) -> frame.Kind {
     for cell in cells {
         let own: frame.Kind = match cell {
             .Null => continue
-            .Number { .. } => .Number
-            .Text { .. } => .Text
+            .Number { .. } | .Sparkline { .. } => .Number
+            .Text { .. } | .Nested { .. } => .Text
             .Truth { .. } => .Truth
             .Time { .. } => .Time
         }
@@ -92,4 +126,16 @@ priv fn columns_of(table: frame.Table, names: [str]) -> Vec<u64> {
     let columns: Vec<u64> = []
     for name in names { if index_of(table, name) is .Some(at) { columns.push(at) } }
     columns
+}
+
+priv fn sources_of(tables: [frame.Table]) -> Vec<str> {
+    let sources: Vec<str> = []
+    for table in tables { if !sources.contains(table.source) { sources.push(table.source.clone()) } }
+    sources
+}
+
+priv fn joined_source(action: str, tables: [frame.Table]) -> str {
+    let parts: Vec<str> = [action.clone()]
+    parts.append_move(sources_of(tables))
+    std.text.join(parts, "-")
 }

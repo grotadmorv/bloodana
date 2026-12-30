@@ -89,6 +89,20 @@ priv fn read_old_footer(mut draft: Draft, footer: Node, mut options: Map<str, st
     draft.ignore(footer)
 }
 
+priv fn read_arcs(mut draft: Draft, item: Node, mut panel: dashboard.Panel) {
+    let names: Vec<str> = []
+    for arc in draft.items(draft.reach(item, "options.nodes"), "arcs", 50) {
+        let name = draft.text(arc, "field")
+        if read_color(mut draft, draft.at(arc, "color")) is .Some(color) {
+            let settings: Map<str, str> = Map.new()
+            fix_color(mut settings, color)
+            panel.overrides.push(dashboard.Override { when: .Named { name: name.clone() }, settings })
+        }
+        names.push(name)
+    }
+    if !names.is_empty() { panel.options.insert("arc_sections", pack_names(names)) }
+}
+
 priv fn read_states(mut draft: Draft, filter: Node, mut options: Map<str, str>) {
     let states = [std.text.lower(member.0) for member in draft.members(filter) if draft.scalar(member.1) == "true"]
     if !states.is_empty() { options.insert("states", std.text.join(states, ",")) }

@@ -1,0 +1,118 @@
+namespace grafana
+
+priv fn written_mappings(mappings: [transform.ConfigMapping]) -> Vec<str> {
+    let all: Vec<str> = []
+    for mapping in mappings {
+        let key = ""
+        for known in PROPERTIES { if known.1 == mapping.use_as { key = known.0.clone() } }
+        let reducer = match mapping.select {
+            .Every => "allValues"
+            .One { calculation } => calculation.name()
+        }
+        all.push(named([
+            ("fieldName", std.json.encode(mapping.field)), ("handlerKey", std.json.encode(key)), ("reducerId", std.json.encode(reducer))
+        ]))
+    }
+    all
+}
+
+priv fn written_field_choice(choice: transform.FieldChoice) -> (str, str) {
+    match choice {
+        .Every => ("", "\"\"")
+        .Named { name } => written_match(.Named { name: name.clone() })
+        .Like { pattern } => written_match(.Like { pattern: pattern.clone() })
+        .OfKind { kind } => written_match(.OfKind { kind })
+        .FromQuery { source } => written_match(.FromQuery { ref_id: source.clone() })
+    }
+}
+
+priv fn write_buckets(mut sheet: Sheet, x: transform.BucketsX, y: transform.BucketsY) {
+    match x {
+        .Auto => {}
+        .Size { text } => {
+            sheet.say("xBuckets.mode", "size")
+            sheet.say("xBuckets.value", text)
+        }
+        .Count { elements } => {
+            sheet.say("xBuckets.mode", "count")
+            sheet.say("xBuckets.value", "$elements")
+        }
+    }
+    match y {
+        .Linear { size } => if size is .Some(value) {
+            sheet.say("yBuckets.mode", "size")
+            sheet.say("yBuckets.value", plain_number(value))
+        }
+        .Log { base } => write_log(mut sheet, "log", base)
+        .SymLog { base } => write_log(mut sheet, "symlog", base)
+    }
+}
+
+priv fn write_log(mut sheet: Sheet, kind: str, base: transform.LogBase) {
+    sheet.say("yBuckets.scale.type", kind)
+    sheet.put("yBuckets.scale.log", if base == .Ten { "10" } else { "2" })
+}
+
+priv fn write_text_style(mut sheet: Sheet, style: transform.TextStyle) {
+    if style is .Substring { start, end } {
+        sheet.say("outputFormat", "Substring")
+        sheet.put("substringStart", "$start")
+        sheet.put("substringEnd", "$end")
+    }
+    for known in TEXT_STYLES { if known.1 == style { sheet.say("outputFormat", known.0) } }
+}
+
+priv fn write_zone(mut sheet: Sheet, zone: str) {
+    sheet.mark("useTimezone", !zone.is_empty())
+    sheet.say("timezone", zone)
+}
+
+priv fn gazetteer_path(gazetteer: transform.Gazetteer) -> str {
+    for known in GAZETTEERS { if known.1 == gazetteer { return known.0.clone() } }
+    ""
+}
+
+priv fn empty_name(empty: transform.EmptyValue) -> str {
+    for known in EMPTY_VALUES { if known.1 == empty { return known.0.clone() } }
+    "null"
+}
+
+priv fn write_spatial(mut sheet: Sheet, action: transform.SpatialAction) {
+    match action {
+        .Prepare { location } => write_step(mut sheet, "prepare", "", location, .None)
+        .Heading { from, to } => write_step(mut sheet, "calculate", "heading", from, to)
+        .Distance { from, to } => write_step(mut sheet, "calculate", "distance", from, to)
+        .Area { location } => write_step(mut sheet, "calculate", "area", location, .None)
+        .AsLine { location } => write_step(mut sheet, "modify", "autoLine", location, .None)
+        .LineBuilder { from, to } => write_step(mut sheet, "modify", "lineBuilder", from, .Some(to.clone()))
+    }
+}
+
+priv fn write_step(mut sheet: Sheet, action: str, step: str, from: transform.Location, to: Option<transform.Location>) {
+    sheet.say("action", action)
+    sheet.say(if action == "modify" { "modify.op" } else { "calculate.calc" }, step)
+    sheet.put("source", written_location(from))
+    if to is .Some(target) { sheet.put("$action.target", written_location(target)) }
+}
+
+priv fn written_location(location: transform.Location) -> str {
+    let sheet = Sheet.new()
+    match location {
+        .Auto => sheet.say("mode", "auto")
+        .Coordinates { latitude, longitude } => {
+            sheet.say("mode", "coords")
+            sheet.say("latitude", latitude)
+            sheet.say("longitude", longitude)
+        }
+        .Geohash { field } => {
+            sheet.say("mode", "geohash")
+            sheet.say("geohash", field)
+        }
+        .Lookup { field, gazetteer } => {
+            sheet.say("mode", "lookup")
+            sheet.say("lookup", field)
+            sheet.say("gazetteer", gazetteer_path(gazetteer))
+        }
+    }
+    sheet.close()
+}

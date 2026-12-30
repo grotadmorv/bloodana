@@ -7,20 +7,26 @@ priv fn read_transforms(mut draft: Draft, node: Node) -> Vec<transform.Transform
     let all: Vec<transform.Transform> = []
     for item in draft.items(node, "transformations", MOST_TRANSFORMS) {
         let id = draft.text(item, "id")
-        if draft.flag(item, "disabled") {
-            draft.note(item, "the transformation ${quoted(id)} was off, it is left out")
-            draft.ignore(item)
-            continue
+        let disabled = draft.flag(item, "disabled")
+        let only = read_scope(mut draft, item)
+        for read in read_transform(mut draft, item, id, draft.at(item, "options")) {
+            let step = read.clone()
+            all.push(if disabled || !only.is_empty() { .Configured { step, disabled, only: only.clone() } } else { step })
         }
-        for name in ["filter", "topic"] {
-            let found = draft.at(item, name)
-            if draft.tree.is_blank(found) { continue }
-            draft.note(found, "this transformation applies to every query here")
-            draft.ignore(found)
-        }
-        for read in read_transform(mut draft, item, id, draft.at(item, "options")) { all.push(read.clone()) }
     }
     all
+}
+
+priv fn read_scope(mut draft: Draft, item: Node) -> str {
+    let topic = draft.text(item, "topic")
+    if topic != "" && topic != "series" { draft.note(draft.at(item, "topic"), "a transformation applies to the data, not to ${quoted(topic)}") }
+    let filter = draft.at(item, "filter")
+    let id = draft.text(filter, "id")
+    if id.is_empty() { return "" }
+    if id == "byRefId" { return bare_pattern(draft.text(filter, "options")) }
+    draft.note(filter, "a transformation is limited by its query only, the rule ${quoted(id)} is left out")
+    draft.ignore(filter)
+    ""
 }
 
 priv fn read_transform(mut draft: Draft, item: Node, id: str, options: Node) -> Vec<transform.Transform> {
@@ -29,12 +35,14 @@ priv fn read_transform(mut draft: Draft, item: Node, id: str, options: Node) -> 
         "concatenate" => [.Concatenate]
         "convertFieldType" => read_conversions(mut draft, options)
         "extractFields" => {
-            let format = draft.text(options, "format")
-            if format != "" && format != "auto" && format != "json" && format != "kvp" {
-                draft.note(draft.at(options, "format"), "the format ${quoted(format)} is not read here")
+            let format = read_extract_format(mut draft, options)
+            let paths: Vec<transform.JsonPath> = []
+            for path in draft.items(options, "jsonPaths", MOST_FIELDS) {
+                let alias = draft.text(path, "alias")
+                paths.push(transform.JsonPath { path: draft.text(path, "path"), alias })
             }
-            draft.ignore(draft.at(options, "keepTime"))
-            [.ExtractFields { field: draft.text(options, "source"), keep: !draft.flag(options, "replace") }]
+            let keep = !draft.flag(options, "replace")
+            [.ExtractFields { field: draft.text(options, "source"), keep, format, paths, keep_time: draft.flag(options, "keepTime") }]
         }
         "filterByRefId" | "filterFrameByRefId" => {
             let pattern = draft.text(options, "include")
@@ -43,12 +51,14 @@ priv fn read_transform(mut draft: Draft, item: Node, id: str, options: Node) -> 
         }
         "filterByValue" => read_row_filter(mut draft, options)
         "filterFieldsByName" => read_name_filter(mut draft, options)
-        "groupBy" => [read_group(mut draft, options)]
+        "groupBy" => {
+            let (keys, aggregates) = read_group(mut draft, options)
+            [.GroupBy { keys, aggregates }]
+        }
         "groupingToMatrix" => {
-            draft.expect(options, "emptyValue", "empty")
             [.GroupToMatrix {
                 column: draft.text(options, "columnField"), row: draft.text(options, "rowField")
-                cell: draft.text(options, "valueField")
+                cell: draft.text(options, "valueField"), empty: read_empty(mut draft, options)
             }]
         }
         "histogram" => {
@@ -59,11 +69,13 @@ priv fn read_transform(mut draft: Draft, item: Node, id: str, options: Node) -> 
         }
         "joinByField" | "seriesToColumns" => {
             let mode = draft.text(options, "mode")
-            if mode == "outerTabular" {
-                draft.note(draft.at(options, "mode"), "the outer join for tables is run as an outer join")
+            let join: transform.JoinMode = match mode {
+                "inner" => .Inner
+                "outerTabular" => .OuterTabular
+                _ => .Outer
             }
             let field = draft.text(options, "byField")
-            [.JoinByField { field: if field.is_empty() { frame.TIME } else { field }, mode: if mode == "inner" { .Inner } else { .Outer } }]
+            [.JoinByField { field: if field.is_empty() { frame.TIME } else { field }, mode: join }]
         }
         "labelsToFields" => {
             let mode: transform.LabelsMode = if draft.text(options, "mode") == "rows" { .Rows } else { .Columns }
@@ -92,7 +104,10 @@ priv fn read_transform(mut draft: Draft, item: Node, id: str, options: Node) -> 
         "rowsToFields" => [read_rows_to_fields(mut draft, options)]
         "seriesToRows" => [.SeriesToRows]
         "sortBy" => read_sorts(mut draft, options)
-        "transpose" => [.Transpose]
+        "transpose" => {
+            draft.ignore_all(options, ["firstFieldName", "restFieldsName"])
+            [.Transpose { empty: read_empty(mut draft, options) }]
+        }
         "regression" => {
             let model = draft.text(options, "modelType")
             draft.ignore_all(options, ["xFieldName", "yFieldName"])
@@ -102,6 +117,8 @@ priv fn read_transform(mut draft: Draft, item: Node, id: str, options: Node) -> 
             [.Trendline { degree: degree.to_u64(), points: points.to_u64() }]
         }
         _ => {
+            if read_new_transform(mut draft, id, options) is .Some(found) { return [found] }
+            if id == "spatial" { return [] }
             draft.note(item, "the transformation ${quoted(id)} does not exist here")
             draft.ignore(item)
             []
@@ -150,12 +167,22 @@ priv fn read_conversions(mut draft: Draft, options: Node) -> Vec<transform.Trans
             "number" => .Number
             "string" => .Text
             "boolean" => .Truth
+            "enum" => {
+                all.push(.ConvertToEnum { field, names: draft.texts(draft.at(item, "enumConfig"), "text", MOST_FIELDS) })
+                continue
+            }
+            "other" => {
+                all.push(.ConvertToJson { field })
+                continue
+            }
             _ => {
                 draft.note(item, "the type ${quoted(wanted)} does not exist here")
                 continue
             }
         }
-        all.push(.Convert { field, kind })
+        let format = draft.text(item, "dateFormat")
+        draft.expect(item, "joinWith", "")
+        all.push(.Convert { field, kind, format, zone: read_zone(mut draft, item) })
     }
     all
 }
@@ -164,7 +191,7 @@ priv fn read_name_filter(mut draft: Draft, options: Node) -> Vec<transform.Trans
     let all: Vec<transform.Transform> = []
     let kept = draft.at(options, "include")
     if draft.flag(options, "byVariable") {
-        all.push(.FilterFields { pattern: "", names: [draft.text(kept, "variable")] })
+        all.push(.FilterFields { pattern: "", names: [], variable: draft.text(kept, "variable") })
         return all
     }
     draft.ignore(draft.at(kept, "variable"))
@@ -176,7 +203,7 @@ priv fn read_name_filter(mut draft: Draft, options: Node) -> Vec<transform.Trans
     all
 }
 
-priv fn read_group(mut draft: Draft, options: Node) -> transform.Transform {
+priv fn read_group(mut draft: Draft, options: Node) -> (Vec<str>, Vec<transform.Aggregate>) {
     let keys: Vec<str> = []
     let aggregates: Vec<transform.Aggregate> = []
     for member in draft.members(draft.at(options, "fields")) {
@@ -187,7 +214,7 @@ priv fn read_group(mut draft: Draft, options: Node) -> transform.Transform {
             _ => {}
         }
     }
-    .GroupBy { keys, aggregates }
+    (keys, aggregates)
 }
 
 priv fn read_organize(mut draft: Draft, options: Node) -> transform.Transform {
@@ -205,22 +232,54 @@ priv fn read_organize(mut draft: Draft, options: Node) -> transform.Transform {
         let to = draft.scalar(member.1)
         if !to.is_empty() { renames.push(transform.Rename { field: member.0.clone(), to }) }
     }
-    .Organize { order: [place.1.clone() for place in places], hidden, renames }
+    .Organize { order: [place.1.clone() for place in places], hidden, renames, sort: read_field_orders(mut draft, options) }
+}
+
+priv fn read_field_orders(mut draft: Draft, options: Node) -> Vec<transform.FieldOrder> {
+    let mode = draft.text(options, "orderByMode")
+    if mode != "auto" {
+        draft.ignore(draft.at(options, "orderBy"))
+        return []
+    }
+    let all: Vec<transform.FieldOrder> = []
+    for item in draft.items(options, "orderBy", 20) {
+        let kind = draft.text(item, "type")
+        all.push(transform.FieldOrder { label: if kind == "label" { draft.text(item, "labelName") } else { "" }, descending: draft.flag(item, "desc") })
+    }
+    all
+}
+
+priv fn read_empty(mut draft: Draft, options: Node) -> transform.EmptyValue {
+    let written = draft.text(options, "emptyValue")
+    for known in EMPTY_VALUES { if known.0 == written { return known.1 } }
+    .Empty
+}
+
+priv fn read_extract_format(mut draft: Draft, options: Node) -> transform.ExtractFormat {
+    let format = draft.text(options, "format")
+    let expression = draft.text(options, "regExp")
+    let separator = draft.text(options, "delimiter")
+    match format {
+        "json" => .Json
+        "kvp" => .KeyValue
+        "regexp" => .Regex { pattern: bare_pattern(expression) }
+        "delimiter" => .Delimited { separator }
+        _ => .Auto
+    }
 }
 
 priv fn read_rows_to_fields(mut draft: Draft, options: Node) -> transform.Transform {
     let name = ""
     let value = ""
-    for item in draft.items(options, "mappings", MOST_FIELDS) {
-        let field = draft.text(item, "fieldName")
-        match draft.text(item, "handlerKey") {
-            "field.name" => name = field
-            "field.value" => value = field
-            "field.label" | "__ignore" => {}
-            other => draft.note(item, "a row cannot give the setting ${quoted(other)}")
+    let mappings: Vec<transform.ConfigMapping> = []
+    for mapping in read_property_mappings(mut draft, options) {
+        match mapping.use_as {
+            .FieldName => name = mapping.field.clone()
+            .FieldValue => value = mapping.field.clone()
+            _ => mappings.push(mapping.clone())
         }
     }
-    .RowsToFields { name, value }
+    .RowsToFields { name, value, mappings }
 }
 
 priv fn read_sorts(mut draft: Draft, options: Node) -> Vec<transform.Transform> {

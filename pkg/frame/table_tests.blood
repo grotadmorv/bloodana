@@ -31,3 +31,14 @@ test "rows are picked in the order asked for" {
 test "a table without time has no series" {
     assert Table.new("A", [Field.new("x", .Number, [])]).to_series().is_empty()
 }
+
+test "a field keeps its own settings and rich cells when rows are picked" {
+    let inner = Table.new("A", [Field.new("x", .Number, [.Number { value: 1.0 }])])
+    let trend = Cell.Sparkline { points: sample().points, value: .Some(2.0) }
+    let field = Field.new("trend", .Number, [trend.clone(), .Nested { table: inner }])
+    field.config.insert("max", "100")
+    let picked = Table.new("A", [field]).pick_rows([1, 0])
+    assert picked.fields[0].config.lookup("max") == .Some("100")
+    assert picked.fields[0].cells[1] == trend
+    assert picked.fields[0].numbers() == [.None, .Some(2.0)]
+}

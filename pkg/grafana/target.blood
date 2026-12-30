@@ -69,11 +69,11 @@ priv fn read_prometheus(mut draft: Draft, item: Node, mut query: source.Query, v
     match format {
         "table" => query.format = .Table
         "" | "time_series" => {}
-        "heatmap" => query.options.insert("heatmap", "true")
+        "heatmap" => query.options.insert("format", "heatmap")
         _ => draft.note(draft.at(item, "format"), "the format ${quoted(format)} is not known")
     }
     if visual == .Table && format.is_empty() { query.format = .Table }
-    keep_option(mut query, "step", draft.text(item, "interval"))
+    keep_option(mut query, "min_step", draft.text(item, "interval"))
     let factor = draft.text(item, "intervalFactor")
     if factor != "" && factor != "1" {
         draft.note(draft.at(item, "intervalFactor"), "the resolution 1/${clip_to(factor, 10)} is not kept, write a step")
@@ -92,8 +92,8 @@ priv fn read_loki(mut draft: Draft, item: Node, mut query: source.Query, visual:
     }
     let is_logs = visual == .Logs || query.text.trim().starts_with("{")
     query.format = if is_logs { .Logs } else { .Series }
-    keep_option(mut query, "max_lines", draft.text(item, "maxLines"))
-    keep_option(mut query, "step", draft.text(item, "interval"))
+    keep_option(mut query, "limit", draft.text(item, "maxLines"))
+    keep_option(mut query, "min_step", draft.text(item, "interval"))
     draft.expect(item, "resolution", "1")
 }
 

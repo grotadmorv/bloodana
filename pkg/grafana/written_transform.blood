@@ -4,8 +4,14 @@ priv fn written_transforms(transforms: [transform.Transform]) -> Vec<str> {
     let all: Vec<str> = []
     for one in transforms {
         let sheet = Sheet.new()
-        let id = write_transform(mut sheet, one)
-        all.push(named([("id", std.json.encode(id)), ("options", sheet.close())]))
+        let line = Sheet.new()
+        line.say("id", write_transform(mut sheet, one))
+        if one is .Configured { disabled, only, .. } {
+            line.mark("disabled", disabled)
+            if !only.is_empty() { line.put("filter", named([("id", "\"byRefId\""), ("options", std.json.encode(only))])) }
+        }
+        line.put("options", sheet.close())
+        all.push(line.close())
     }
     all
 }
@@ -17,13 +23,105 @@ priv fn write_transform(mut sheet: Sheet, one: transform.Transform) -> str {
             "calculateField"
         }
         .Concatenate => "concatenate"
-        .Convert { field, kind } => {
-            let conversion = [("targetField", std.json.encode(field)), ("destinationType", std.json.encode(written_kind(kind)))]
-            sheet.put("conversions", listed([named(conversion)]))
+        .ConfigFromQuery { source, target, mappings } => {
+            sheet.say("configRefId", source)
+            let (id, options) = written_field_choice(target)
+            if !id.is_empty() { sheet.put("applyTo", named([("id", std.json.encode(id)), ("options", options)])) }
+            sheet.put("mappings", listed(written_mappings(mappings)))
+            "configFromData"
+        }
+        .Configured { step, .. } => write_transform(mut sheet, step)
+        .Convert { field, kind, format, zone } => {
+            let conversion = Sheet.new()
+            conversion.say("targetField", field)
+            conversion.say("destinationType", written_kind(kind))
+            conversion.say("dateFormat", format)
+            conversion.say("timezone", zone)
+            sheet.put("conversions", listed([conversion.close()]))
             "convertFieldType"
         }
-        .ExtractFields { field, keep } => {
+        .ConvertToEnum { field, names } => {
+            let conversion = Sheet.new()
+            conversion.say("targetField", field)
+            conversion.say("destinationType", "enum")
+            conversion.put("enumConfig.text", listed_texts(names))
+            sheet.put("conversions", listed([conversion.close()]))
+            "convertFieldType"
+        }
+        .ConvertToJson { field } => {
+            sheet.put("conversions", listed([named([("targetField", std.json.encode(field)), ("destinationType", "\"other\"")])]))
+            "convertFieldType"
+        }
+        .CreateHeatmap { x, y } => {
+            write_buckets(mut sheet, x, y)
+            "heatmap"
+        }
+        .FormatText { field, style } => {
+            sheet.say("stringField", field)
+            write_text_style(mut sheet, style)
+            "formatString"
+        }
+        .FormatTime { field, format, zone } => {
+            sheet.say("timeField", field)
+            sheet.say("outputFormat", format)
+            write_zone(mut sheet, zone)
+            "formatTime"
+        }
+        .GroupToNested { keys, aggregates, headers, .. } => {
+            write_groups(mut sheet, keys, aggregates)
+            sheet.put("showSubframeHeaders", if headers { "true" } else { "false" })
+            "groupToNestedTable"
+        }
+        .JoinByLabels { value, labels } => {
+            sheet.say("value", value)
+            sheet.put("join", listed_texts(labels))
+            "joinByLabels"
+        }
+        .LookupFields { field, gazetteer } => {
+            sheet.say("lookupField", field)
+            sheet.say("gazetteer", gazetteer_path(gazetteer))
+            "fieldLookup"
+        }
+        .PrepareSeries { shape } => {
+            sheet.say("format", match shape {
+                .Wide => "wide"
+                .Multi => "multi"
+                .Long => "long"
+            })
+            "prepareTimeSeries"
+        }
+        .SeriesToTable { calculations } => {
+            for trend in calculations { sheet.lines.push((trend.source.replace(".", "_"), named([("stat", std.json.encode(trend.calculation.name()))]))) }
+            "timeSeriesTable"
+        }
+        .Smooth { resolution } => {
+            sheet.say("algorithm", "asap")
+            sheet.put("resolution", "$resolution")
+            "smoothing"
+        }
+        .Spatial { action } => {
+            write_spatial(mut sheet, action)
+            "spatial"
+        }
+        .ExtractFields { field, keep, format, paths, keep_time } => {
             sheet.say("source", field)
+            sheet.mark("keepTime", keep_time)
+            match format {
+                .Auto => sheet.say("format", "auto")
+                .Json => sheet.say("format", "json")
+                .KeyValue => sheet.say("format", "kvp")
+                .Regex { pattern } => {
+                    sheet.say("format", "regexp")
+                    sheet.say("regExp", "/$pattern/")
+                }
+                .Delimited { separator } => {
+                    sheet.say("format", "delimiter")
+                    sheet.say("delimiter", separator)
+                }
+            }
+            if !paths.is_empty() {
+                sheet.put("jsonPaths", listed([named([("path", std.json.encode(path.path)), ("alias", std.json.encode(path.alias))]) for path in paths]))
+            }
             sheet.put("replace", if keep { "false" } else { "true" })
             "extractFields"
         }
@@ -37,21 +135,21 @@ priv fn write_transform(mut sheet: Sheet, one: transform.Transform) -> str {
             sheet.say("type", if exclude { "exclude" } else { "include" })
             "filterByValue"
         }
-        .FilterFields { pattern, names } => {
+        .FilterFields { pattern, names, variable } => {
+            if !variable.is_empty() {
+                sheet.mark("byVariable", true)
+                sheet.say("include.variable", variable)
+            }
             if !pattern.is_empty() { sheet.say("include.pattern", "/$pattern/") }
             sheet.put("include.names", listed_texts(names))
             "filterFieldsByName"
         }
         .GroupBy { keys, aggregates } => {
-            let fields = [(key.clone(), "{\"operation\":\"groupby\",\"aggregations\":[]}") for key in keys]
-            for aggregate in aggregates {
-                let calculations = listed_texts([calculation.name() for calculation in aggregate.calculations])
-                fields.push((aggregate.field.clone(), "{\"operation\":\"aggregate\",\"aggregations\":$calculations}"))
-            }
-            sheet.put("fields", named(fields))
+            write_groups(mut sheet, keys, aggregates)
             "groupBy"
         }
-        .GroupToMatrix { column, row, cell } => {
+        .GroupToMatrix { column, row, cell, empty } => {
+            sheet.say("emptyValue", empty_name(empty))
             sheet.say("columnField", column)
             sheet.say("rowField", row)
             sheet.say("valueField", cell)
@@ -63,9 +161,13 @@ priv fn write_transform(mut sheet: Sheet, one: transform.Transform) -> str {
             sheet.mark("combine", combine)
             "histogram"
         }
-        .JoinByField { field, mode } => {
+        .JoinByField { field, mode, .. } => {
             sheet.say("byField", field)
-            sheet.say("mode", if mode == .Inner { "inner" } else { "outer" })
+            sheet.say("mode", match mode {
+                .Inner => "inner"
+                .Outer => "outer"
+                .OuterTabular => "outerTabular"
+            })
             "joinByField"
         }
         .LabelsToFields { mode, value_label } => {
@@ -73,12 +175,16 @@ priv fn write_transform(mut sheet: Sheet, one: transform.Transform) -> str {
             sheet.say("valueLabel", value_label)
             "labelsToFields"
         }
-        .Limit { rows } => {
+        .Limit { rows, .. } => {
             sheet.put("limitField", "$rows")
             "limit"
         }
         .Merge => "merge"
-        .Organize { order, hidden, renames } => {
+        .Organize { order, hidden, renames, sort } => {
+            if !sort.is_empty() {
+                sheet.say("orderByMode", "auto")
+                sheet.put("orderBy", listed([written_order(key) for key in sort]))
+            }
             sheet.put("excludeByName", named([(name.clone(), "true") for name in hidden]))
             sheet.put("indexByName", named([(order[i].clone(), "$i") for i in 0..order.len()]))
             sheet.put("renameByName", named([(rename.field.clone(), std.json.encode(rename.to)) for rename in renames]))
@@ -98,11 +204,13 @@ priv fn write_transform(mut sheet: Sheet, one: transform.Transform) -> str {
             sheet.put("renamePattern", std.json.encode(template))
             "renameByRegex"
         }
-        .RowsToFields { name, value } => {
-            sheet.put("mappings", listed([
+        .RowsToFields { name, value, mappings } => {
+            let texts = [
                 named([("fieldName", std.json.encode(name)), ("handlerKey", "\"field.name\"")])
                 named([("fieldName", std.json.encode(value)), ("handlerKey", "\"field.value\"")])
-            ]))
+            ].to_vec()
+            texts.append_move(written_mappings(mappings))
+            sheet.put("mappings", listed(texts))
             "rowsToFields"
         }
         .SeriesToRows => "seriesToRows"
@@ -110,7 +218,10 @@ priv fn write_transform(mut sheet: Sheet, one: transform.Transform) -> str {
             sheet.put("sort", listed([named([("field", std.json.encode(key.field)), ("desc", if key.descending { "true" } else { "false" })])]))
             "sortBy"
         }
-        .Transpose => "transpose"
+        .Transpose { empty } => {
+            sheet.say("emptyValue", empty_name(empty))
+            "transpose"
+        }
         .Trendline { degree, points } => {
             sheet.say("modelType", if degree > 1 { "polynomial" } else { "linear" })
             sheet.put("degree", "$degree")
@@ -175,6 +286,7 @@ priv fn write_calculated(mut sheet: Sheet, calculation: transform.Calculated) {
 priv fn written_operand(operand: transform.Operand) -> str {
     match operand {
         .Field { name } => "{\"matcher\":{\"id\":\"byName\",\"options\":${std.json.encode(name)}}}"
+        .EveryNumber => "{\"matcher\":{\"id\":\"byType\",\"options\":\"number\"}}"
         .Constant { value } => "{\"fixed\":\"${plain_number(value)}\"}"
     }
 }
@@ -193,6 +305,13 @@ priv fn written_row_condition(condition: transform.RowCondition) -> str {
         .GreaterOrEqual { value: limit } => written_test("greaterOrEqual", plain_number(limit))
         .Lower { value: limit } => written_test("lower", plain_number(limit))
         .LowerOrEqual { value: limit } => written_test("lowerOrEqual", plain_number(limit))
+        .Compared { comparison, text } => written_test(match comparison {
+            .Greater => "greater"
+            .GreaterOrEqual => "greaterOrEqual"
+            .Lower => "lower"
+            .LowerOrEqual => "lowerOrEqual"
+        }, std.json.encode(text))
+        .Within { low, high } => "{\"id\":\"between\",\"options\":{\"from\":${std.json.encode(low)},\"to\":${std.json.encode(high)}}}"
         .Between { low, high } => "{\"id\":\"between\",\"options\":{\"from\":${plain_number(low)},\"to\":${plain_number(high)}}}"
     }
     config.say("fieldName", condition.field)
@@ -202,4 +321,21 @@ priv fn written_row_condition(condition: transform.RowCondition) -> str {
 
 priv fn written_test(id: str, value: str) -> str {
     named([("id", std.json.encode(id)), ("options", named([("value", value.clone())]))])
+}
+
+priv fn write_groups(mut sheet: Sheet, keys: [str], aggregates: [transform.Aggregate]) {
+    let fields = [(key.clone(), "{\"operation\":\"groupby\",\"aggregations\":[]}") for key in keys]
+    for aggregate in aggregates {
+        let calculations = listed_texts([calculation.name() for calculation in aggregate.calculations])
+        fields.push((aggregate.field.clone(), "{\"operation\":\"aggregate\",\"aggregations\":$calculations}"))
+    }
+    sheet.put("fields", named(fields))
+}
+
+priv fn written_order(key: transform.FieldOrder) -> str {
+    let sheet = Sheet.new()
+    sheet.say("type", if key.label.is_empty() { "name" } else { "label" })
+    sheet.say("labelName", key.label)
+    sheet.put("desc", if key.descending { "true" } else { "false" })
+    sheet.close()
 }

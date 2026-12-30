@@ -14,7 +14,6 @@ priv fn settings_of(visual: dashboard.Visual) -> Vec<Setting> {
         }
         .BarChart => {
             add_settings(mut all, BAR_CHART_SETTINGS)
-            add_settings(mut all, TEXT_SIZE_SETTINGS)
             add_graph(mut all)
         }
         .Histogram => {

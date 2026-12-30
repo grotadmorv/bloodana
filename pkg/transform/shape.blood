@@ -1,7 +1,5 @@
 namespace transform
 
-priv const MOST_BUCKETS: f64 = 10_000.0
-
 priv fn concatenate(tables: [frame.Table]) -> Vec<frame.Table> {
     if tables.is_empty() { return [] }
     let fields: Vec<frame.Field> = []
@@ -9,103 +7,23 @@ priv fn concatenate(tables: [frame.Table]) -> Vec<frame.Table> {
     [with_fields(tables[0], fields)]
 }
 
-priv fn convert(table: frame.Table, name: str, kind: frame.Kind) -> frame.Table {
-    let fields = table.fields.clone()
-    for field in mut fields {
-        if field.name != name && field.title() != name { continue }
-        field.cells = [convert_cell(cell, kind) for cell in field.cells.clone()]
-        field.kind = kind
-    }
-    with_fields(table, fields)
+priv fn limit(table: frame.Table, rows: u64, from_end: bool) -> frame.Table {
+    let all = table.rows()
+    let kept = std.num.min(rows, all)
+    let start = if from_end { all - kept } else { 0 }
+    table.pick_rows([row for row in start..start + kept])
 }
 
-priv fn convert_cell(cell: frame.Cell, kind: frame.Kind) -> frame.Cell {
-    if cell == .Null { return .Null }
-    match kind {
-        .Number => frame.Cell.of(to_number(cell))
-        .Text => text_of(cell_text(cell))
-        .Truth => match cell_text(cell) {
-            "true" | "1" => .Truth { value: true }
-            "false" | "0" | "" => .Truth { value: false }
-            _ => .Null
-        }
-        .Time => to_time(cell)
-    }
-}
-
-priv fn to_number(cell: frame.Cell) -> Option<f64> {
-    if cell is .Text { value } {
-        let number = std.num.parse_f64(value.trim()) catch { std.Malformed { .. } => return .None }
-        return .Some(number)
-    }
-    cell.as_number()
-}
-
-priv fn to_time(cell: frame.Cell) -> frame.Cell {
-    if cell is .Text { value } {
-        let time = std.time.parse_rfc3339(value) catch { std.Malformed { .. } => return .Null }
-        return .Time { ms: time.ns / 1_000_000 }
-    }
-    match cell.as_number() {
-        .Some(ms) => .Time { ms: ms.to_i64() }
-        .None => .Null
-    }
-}
-
-priv fn extract_fields(table: frame.Table, name: str, keep: bool) -> frame.Table {
-    let .Some(at) = index_of(table, name) else { return table.clone() }
-    let names: Vec<str> = []
-    let found: Vec<Vec<frame.Cell>> = []
-    let rows = table.rows()
-    for row in 0..rows {
-        for pair in read_pairs(cell_text(table.fields[at].cell(row))) {
-            let column = names.find_index({ known => known == pair.0 }) ?? names.len()
-            if column == names.len() {
-                names.push(pair.0.clone())
-                found.push(Vec.filled<frame.Cell>(rows, .Null))
-            }
-            found[column][row] = pair.1.clone()
-        }
-    }
-    let fields: Vec<frame.Field> = []
-    if keep { fields = table.fields.clone() }
-    for i in 0..names.len() { fields.push(frame.Field.new(names[i], kind_of(found[i]), found[i])) }
-    with_fields(table, fields)
-}
-
-priv fn read_pairs(text: str) -> Vec<(str, frame.Cell)> {
-    let pairs: Vec<(str, frame.Cell)> = []
-    let decoded = std.json.decode<std.json.Value>(text) catch { std.json.Bad { .. } => return read_key_values(text) }
-    if decoded is .Object { keys, values } {
-        for i in 0..keys.len() { pairs.push((keys[i].clone(), from_json(values[i]))) }
-    }
-    pairs
-}
-
-priv fn read_key_values(text: str) -> Vec<(str, frame.Cell)> {
-    let pairs: Vec<(str, frame.Cell)> = []
-    for part in text.split(" ") {
-        let at = part.find("=") catch { std.NotFound { .. } => continue }
-        if at > 0 { pairs.push((part[0..at].clone(), text_of(part[at + 1..part.len()].clone().replace("\"", "")))) }
-    }
-    pairs
-}
-
-priv fn from_json(value: std.json.Value) -> frame.Cell {
-    if value.is_null() { return .Null }
-    if value.as_bool() is .Some(truth) { return .Truth { value: truth } }
-    if value.as_f64() is .Some(number) { return number_of(number) }
-    if value.as_str() is .Some(text) { return text_of(text) }
-    text_of(value.encode())
-}
-
-priv fn organize(table: frame.Table, order: [str], hidden: Vec<str>, renames: [Rename]) -> frame.Table {
+priv fn organize(
+    table: frame.Table, order: [str], hidden: Vec<str>, renames: [Rename], sort: [FieldOrder],
+) -> frame.Table {
     let fields: Vec<frame.Field> = []
     let placed: Set<u64> = Set.new()
     for name in order {
         if index_of(table, name) is .Some(at) { if placed.insert(at) { fields.push(table.fields[at].clone()) } }
     }
     for i in 0..table.fields.len() { if placed.insert(i) { fields.push(table.fields[i].clone()) } }
+    if !sort.is_empty() { fields.sort_by({ (a: frame.Field, b: frame.Field) -> std.Ordering => compare_fields(a, b, sort) }) }
     fields.retain({ field => !hidden.contains(field.name) && !hidden.contains(field.title()) })
     for field in mut fields {
         for rename in renames {
@@ -119,15 +37,32 @@ priv fn organize(table: frame.Table, order: [str], hidden: Vec<str>, renames: [R
     with_fields(table, fields)
 }
 
+priv fn compare_fields(left: frame.Field, right: frame.Field, sort: [FieldOrder]) -> std.Ordering {
+    for key in sort {
+        let (a, b) = (sort_text(left, key.label), sort_text(right, key.label))
+        let order = if key.descending { b.cmp(a) } else { a.cmp(b) }
+        if order != .Equal { return order }
+    }
+    .Equal
+}
+
+priv fn sort_text(field: frame.Field, label: str) -> str {
+    if label.is_empty() { field.name.clone() } else { field.labels.get(label) ?? "" }
+}
+
 priv fn rename_by_regex(tables: [frame.Table], text: str, template: str) -> Vec<frame.Table> fails { Invalid } {
-    let wanted = compile(text)?
+    let finder = finder_of(text)?
     let renamed: Vec<frame.Table> = []
     for table in tables {
         let fields = table.fields.clone()
         for field in mut fields {
             let title = field.title()
-            if field.kind == .Time || !wanted.is_match(title) { continue }
-            field.name = wanted.replace(title, template)
+            if field.kind == .Time || !finder.pattern.is_match(title) { continue }
+            field.name = if finder.every {
+                finder.pattern.replace(title, template)
+            } else {
+                finder.pattern.replace_first(title, template)
+            }
             field.labels = frame.Labels.empty()
         }
         renamed.push(with_fields(table, fields))
@@ -146,95 +81,30 @@ priv fn sort_by(table: frame.Table, key: SortKey) -> frame.Table {
     table.pick_rows(rows)
 }
 
-priv fn transpose(table: frame.Table) -> frame.Table {
+priv fn transpose(table: frame.Table, empty: EmptyValue) -> frame.Table {
     if table.fields.is_empty() { return table.clone() }
     let head = table.fields[0].clone()
     let rest = [table.fields[i].clone() for i in 1..table.fields.len()]
+    let all: Vec<frame.Cell> = []
+    for field in rest { for cell in field.cells { all.push(cell.clone()) } }
+    let kind = kind_of(all)
     let fields: Vec<frame.Field> = [frame.Field.new("Field", .Text, [text_of(field.title()) for field in rest])]
     for row in 0..table.rows() {
-        let cells = [field.cell(row) for field in rest]
-        let kind = kind_of(cells)
-        let same = if kind == .Text { [convert_cell(cell, .Text) for cell in cells] } else { cells }
-        fields.push(frame.Field.new(cell_text(head.cell(row)), kind, same))
+        let cells: Vec<frame.Cell> = []
+        for field in rest {
+            let cell = field.cell(row)
+            cells.push(if cell == .Null { empty_cell(empty) } else if kind == .Text { text_of(cell_text(cell)) } else { cell })
+        }
+        fields.push(frame.Field.new(cell_text(head.cell(row)), kind, cells))
     }
     with_fields(table, fields)
 }
 
-priv fn rows_to_fields(table: frame.Table, name: str, value: str) -> frame.Table {
-    let names = index_of(table, name) ?? first_index(table, .Text) ?? table.fields.len()
-    let values = index_of(table, value) ?? first_index(table, .Number) ?? table.fields.len()
-    if names == table.fields.len() || values == table.fields.len() { return table.clone() }
-    let fields: Vec<frame.Field> = []
-    for row in 0..table.rows() {
-        let field = frame.Field.new(
-            cell_text(table.fields[names].cell(row)), table.fields[values].kind, [table.fields[values].cell(row)],
-        )
-        for i in 0..table.fields.len() {
-            if i != names && i != values { field.labels.set(table.fields[i].name, cell_text(table.fields[i].cell(row))) }
-        }
-        fields.push(field)
+priv fn empty_cell(empty: EmptyValue) -> frame.Cell {
+    match empty {
+        .Null => .Null
+        .True => .Truth { value: true }
+        .False => .Truth { value: false }
+        .Empty => text_of("")
     }
-    with_fields(table, fields)
-}
-
-priv fn first_index(table: frame.Table, kind: frame.Kind) -> Option<u64> {
-    table.fields.find_index({ field => field.kind == kind })
-}
-
-priv fn histogram(tables: [frame.Table], size: Option<f64>, offset: f64, combine: bool) -> Vec<frame.Table> fails { Invalid } {
-    let names: Vec<str> = []
-    let samples: Vec<Vec<f64>> = []
-    for table in tables {
-        for field in table.fields {
-            if field.kind != .Number { continue }
-            let numbers: Vec<f64> = []
-            for value in field.numbers() { if value is .Some(x) { if std.f64.is_finite(x) { numbers.push(x) } } }
-            if combine && !samples.is_empty() {
-                for x in numbers { samples[0].push(x) }
-            } else {
-                names.push(if combine { "Count" } else { field.title() })
-                samples.push(numbers)
-            }
-        }
-    }
-    let (low, high) = bounds(samples)
-    if low > high { return [] }
-    let width = size ?? natural_size(high - low)
-    if width <= 0.0 { fail Invalid { reason: "a bucket needs a size above zero" } }
-    let first = std.f64.floor((low - offset) / width)
-    let last = std.f64.floor((high - offset) / width)
-    if last - first > MOST_BUCKETS { fail Invalid { reason: "the bucket size makes too many buckets" } }
-    let buckets = (last - first).to_u64() + 1
-    let starts = [number_of((first + i.to_f64()) * width + offset) for i in 0..buckets]
-    let ends = [number_of((first + i.to_f64() + 1.0) * width + offset) for i in 0..buckets]
-    let fields: Vec<frame.Field> = [frame.Field.new("xMin", .Number, starts), frame.Field.new("xMax", .Number, ends)]
-    for i in 0..samples.len() {
-        let counts = Vec.filled<u64>(buckets, 0)
-        for x in samples[i] {
-            let at = (std.f64.floor((x - offset) / width) - first).to_u64()
-            counts[at] += 1
-        }
-        fields.push(frame.Field.new(names[i], .Number, [number_of(count.to_f64()) for count in counts]))
-    }
-    [frame.Table.new(if tables.is_empty() { "" } else { tables[0].source }, fields)]
-}
-
-priv fn bounds(samples: [Vec<f64>]) -> (f64, f64) {
-    let low = std.f64.INFINITY
-    let high = std.f64.NEG_INFINITY
-    for numbers in samples {
-        for x in numbers {
-            low = std.f64.min(low, x)
-            high = std.f64.max(high, x)
-        }
-    }
-    (low, high)
-}
-
-priv fn natural_size(span: f64) -> f64 {
-    if span <= 0.0 { return 1.0 }
-    let raw = span / 30.0
-    let power = std.f64.pow(10.0, std.f64.floor(std.f64.log10(raw)))
-    for factor in [1.0f64, 2.0, 5.0, 10.0] { if factor * power >= raw { return factor * power } }
-    raw
 }

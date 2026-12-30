@@ -1,0 +1,72 @@
+namespace transform
+
+priv const MOST_COMPARISONS: u64 = 100_000_000
+
+priv fn merge(tables: [frame.Table]) -> Vec<frame.Table> fails { Invalid } {
+    let present: Vec<frame.Table> = [table.clone() for table in tables if !table.fields.is_empty()]
+    if present.is_empty() { return [] }
+    let titles: Vec<str> = []
+    let fields: Vec<frame.Field> = []
+    for table in present {
+        for field in table.fields {
+            let title = field.title()
+            if titles.contains(title) { continue }
+            titles.push(title)
+            fields.push(frame.Field { cells: [], ..field.clone() })
+        }
+    }
+    let shared = [title.clone() for title in titles if in_every(present, title)]
+    let rows: Vec<Vec<frame.Cell>> = []
+    let filled_by: Vec<u64> = []
+    let places: Map<str, Vec<u64>> = Map.new()
+    let compared: u64 = 0
+    for t in 0..present.len() {
+        let columns = columns_titled(present[t], shared)
+        let sources = [titled_index(present[t], title) for title in titles]
+        for row in 0..present[t].rows() {
+            let cells: Vec<frame.Cell> = []
+            for source in sources { cells.push(if source is .Some(at) { present[t].fields[at].cell(row) } else { .Null }) }
+            let key = key_of(present[t], columns, row)
+            let candidates: Vec<u64> = if t == 0 { [] } else { places.lookup(key) ?? [] }
+            compared += candidates.len()
+            if compared > MOST_COMPARISONS { fail Invalid { reason: "too many rows share the same values to be merged" } }
+            let target: Option<u64> = .None
+            for at in candidates {
+                if target.is_none() && filled_by[at] < t && fits(rows[at], cells) { target = .Some(at) }
+            }
+            if target is .Some(at) {
+                for i in 0..cells.len() { if cells[i] != .Null { rows[at][i] = cells[i].clone() } }
+                filled_by[at] = t
+                continue
+            }
+            check_size(rows.len() + 1, titles.len())?
+            if !shared.is_empty() { places.push_entry(key, rows.len()) }
+            rows.push(cells)
+            filled_by.push(t)
+        }
+    }
+    for i in 0..fields.len() { fields[i].cells = [row[i].clone() for row in rows] }
+    [frame.Table.new(joined_source("merge", tables), fields)]
+}
+
+priv fn titled_index(table: frame.Table, title: str) -> Option<u64> {
+    table.fields.find_index({ field => field.title() == title })
+}
+
+priv fn columns_titled(table: frame.Table, titles: [str]) -> Vec<u64> {
+    let columns: Vec<u64> = []
+    for title in titles { if titled_index(table, title) is .Some(at) { columns.push(at) } }
+    columns
+}
+
+priv fn in_every(tables: [frame.Table], title: str) -> bool {
+    for table in tables { if titled_index(table, title).is_none() { return false } }
+    true
+}
+
+priv fn fits(known: [frame.Cell], added: [frame.Cell]) -> bool {
+    for i in 0..known.len() {
+        if known[i] != .Null && added[i] != .Null && known[i] != added[i] { return false }
+    }
+    true
+}

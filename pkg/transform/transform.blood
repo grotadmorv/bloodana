@@ -15,11 +15,23 @@ pub struct Rename {
     pub to: str
 }
 
+@derive(Eq, Show)
+pub struct FieldOrder {
+    pub label: str
+    pub descending: bool
+}
+
 @derive(Copy, Eq, Show)
-pub enum JoinMode { Inner, Outer }
+pub enum JoinMode { Inner, Outer, OuterTabular }
 
 @derive(Copy, Eq, Show)
 pub enum LabelsMode { Columns, Rows }
+
+@derive(Copy, Eq, Show)
+pub enum EmptyValue { Null, True, False, Empty }
+
+@derive(Copy, Eq, Show)
+pub enum SeriesShape { Wide, Multi, Long }
 
 @derive(Eq, Show)
 pub struct Aggregate {
@@ -31,59 +43,105 @@ pub struct Aggregate {
 pub enum Transform {
     Calculate { calculation: Calculated }
     Concatenate
-    Convert { field: str, kind: frame.Kind }
-    ExtractFields { field: str, keep: bool }
+    ConfigFromQuery { source: str, target: FieldChoice, mappings: Vec<ConfigMapping> = [] }
+    Configured { step: Transform, disabled: bool = false, only: str = "", name: str = "" }
+    Convert { field: str, kind: frame.Kind, format: str = "", zone: str = "" }
+    ConvertToEnum { field: str, names: Vec<str> }
+    ConvertToJson { field: str }
+    CreateHeatmap { x: BucketsX, y: BucketsY }
+    ExtractFields { field: str, keep: bool, format: ExtractFormat = .Auto, paths: Vec<JsonPath> = [], keep_time: bool = false }
     FilterBySource { pattern: str }
     FilterByValue { conditions: Vec<RowCondition>, all: bool, exclude: bool }
-    FilterFields { pattern: str, names: Vec<str> }
+    FilterFields { pattern: str, names: Vec<str>, variable: str = "" }
+    FormatText { field: str, style: TextStyle }
+    FormatTime { field: str, format: str, zone: str = "" }
     GroupBy { keys: Vec<str>, aggregates: Vec<Aggregate> }
-    GroupToMatrix { column: str, row: str, cell: str }
+    GroupToMatrix { column: str, row: str, cell: str, empty: EmptyValue = .Null }
+    GroupToNested { keys: Vec<str>, aggregates: Vec<Aggregate>, headers: bool = true, expanded: bool = false }
     Histogram { size: Option<f64>, offset: f64, combine: bool }
-    JoinByField { field: str, mode: JoinMode }
+    JoinByField { field: str, mode: JoinMode, keep_unjoined: bool = false }
+    JoinByLabels { value: str, labels: Vec<str> = [] }
     LabelsToFields { mode: LabelsMode, value_label: str }
-    Limit { rows: u64 }
+    Limit { rows: u64, from_end: bool = false }
+    LookupFields { field: str, gazetteer: Gazetteer }
     Merge
-    Organize { order: Vec<str>, hidden: Vec<str>, renames: Vec<Rename> }
+    Organize { order: Vec<str>, hidden: Vec<str>, renames: Vec<Rename>, sort: Vec<FieldOrder> = [] }
     PartitionByValues { keys: Vec<str> }
+    PrepareSeries { shape: SeriesShape }
     Reduce { calculations: Vec<frame.Calculation>, keep_shape: bool }
     RenameByRegex { pattern: str, template: str }
-    RowsToFields { name: str, value: str }
+    RowsToFields { name: str, value: str, mappings: Vec<ConfigMapping> = [] }
     SeriesToRows
+    SeriesToTable { calculations: Vec<TrendCalculation> = [] }
+    Smooth { resolution: u64 = 100 }
     SortBy { key: SortKey }
-    Transpose
+    Spatial { action: SpatialAction }
+    Transpose { empty: EmptyValue = .Null }
     Trendline { degree: u64, points: u64 }
 }
 
 pub fn Transform.apply(chosen: Transform, tables: [frame.Table]) -> Vec<frame.Table> fails { Invalid } {
+    chosen.apply_in(tables, Context.plain())?
+}
+
+pub fn Transform.apply_in(chosen: Transform, tables: [frame.Table], context: Context) -> Vec<frame.Table> fails { Invalid } {
     match chosen {
         .Calculate { calculation } => [calculate(table, calculation)? for table in tables]
         .Concatenate => concatenate(tables)
-        .Convert { field, kind } => [convert(table, field, kind) for table in tables]
-        .ExtractFields { field, keep } => [extract_fields(table, field, keep) for table in tables]
+        .ConfigFromQuery { source, target, mappings } => config_from_query(tables, source, target, mappings)?
+        .Configured { step, disabled, only, name } => apply_configured(step, disabled, only, name, tables, context)?
+        .Convert { field, kind, format, zone } => {
+            let place = context.zone(zone)?
+            [convert(table, field, kind, format, place) for table in tables]
+        }
+        .ConvertToEnum { field, names } => [convert_to_enum(table, field, names) for table in tables]
+        .ConvertToJson { field } => [convert_to_json(table, field) for table in tables]
+        .CreateHeatmap { x, y } => create_heatmap(tables, x, y)?
+        .ExtractFields { field, keep, format, paths, keep_time } => {
+            [extract_fields(table, field, keep, format, paths, keep_time)? for table in tables]
+        }
         .FilterBySource { pattern } => filter_by_source(tables, pattern)?
-        .FilterByValue { conditions, all, exclude } => [filter_by_value(table, conditions, all, exclude)? for table in tables]
-        .FilterFields { pattern, names } => filter_fields(tables, pattern, names)?
+        .FilterByValue { conditions, all, exclude } => [filter_by_value(table, conditions, all, exclude) for table in tables]
+        .FilterFields { pattern, names, variable } => filter_fields(tables, pattern, names, variable, context.scope)?
+        .FormatText { field, style } => [format_text(table, field, style) for table in tables]
+        .FormatTime { field, format, zone } => {
+            let place = context.zone(zone)?
+            [format_time(table, field, format, place) for table in tables]
+        }
         .GroupBy { keys, aggregates } => [group_by(table, keys, aggregates) for table in tables]
-        .GroupToMatrix { column, row, cell } => [to_matrix(table, column, row, cell) for table in tables]
+        .GroupToMatrix { column, row, cell, empty } => [to_matrix(table, column, row, cell, empty)? for table in tables]
+        .GroupToNested { keys, aggregates, headers, expanded } => {
+            [group_to_nested(table, keys, aggregates, headers, expanded) for table in tables]
+        }
         .Histogram { size, offset, combine } => histogram(tables, size, offset, combine)?
-        .JoinByField { field, mode } => join_by_field(tables, field, mode)
-        .LabelsToFields { mode, value_label } => labels_to_fields(tables, mode, value_label)
-        .Limit { rows } => [table.pick_rows([row for row in 0..std.num.min(rows, table.rows())]) for table in tables]
-        .Merge => merge(tables)
-        .Organize { order, hidden, renames } => [organize(table, order, hidden, renames) for table in tables]
+        .JoinByField { field, mode, keep_unjoined } => join_by_field(tables, field, mode, keep_unjoined)?
+        .JoinByLabels { value, labels } => join_by_labels(tables, value, labels)?
+        .LabelsToFields { mode, value_label } => labels_to_fields(tables, mode, value_label)?
+        .Limit { rows, from_end } => [limit(table, rows, from_end) for table in tables]
+        .LookupFields { field, gazetteer } => [lookup_fields(table, field, gazetteer) for table in tables]
+        .Merge => merge(tables)?
+        .Organize { order, hidden, renames, sort } => [organize(table, order, hidden, renames, sort) for table in tables]
         .PartitionByValues { keys } => partition(tables, keys)
+        .PrepareSeries { shape } => prepare_series(tables, shape)?
         .Reduce { calculations, keep_shape } => reduce(tables, calculations, keep_shape)
         .RenameByRegex { pattern, template } => rename_by_regex(tables, pattern, template)?
-        .RowsToFields { name, value } => [rows_to_fields(table, name, value) for table in tables]
-        .SeriesToRows => series_to_rows(tables)
+        .RowsToFields { name, value, mappings } => [rows_to_fields(table, name, value, mappings) for table in tables]
+        .SeriesToRows => series_to_rows(tables)?
+        .SeriesToTable { calculations } => series_to_table(tables, calculations)
+        .Smooth { resolution } => [smooth(table, resolution)? for table in tables]
         .SortBy { key } => [sort_by(table, key) for table in tables]
-        .Transpose => [transpose(table) for table in tables]
+        .Spatial { action } => [apply_spatial(table, action) for table in tables]
+        .Transpose { empty } => [transpose(table, empty) for table in tables]
         .Trendline { degree, points } => trendline(tables, degree, points)?
     }
 }
 
 pub fn apply_all(transforms: [Transform], tables: [frame.Table]) -> Vec<frame.Table> fails { Invalid } {
+    apply_all_in(transforms, tables, Context.plain())?
+}
+
+pub fn apply_all_in(transforms: [Transform], tables: [frame.Table], context: Context) -> Vec<frame.Table> fails { Invalid } {
     let current = tables.to_vec()
-    for chosen in transforms { current = chosen.apply(current)? }
+    for chosen in transforms { current = chosen.filled(context.scope).apply_in(current, context)? }
     current
 }

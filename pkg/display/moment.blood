@@ -5,15 +5,6 @@ priv const MINUTE_MS: f64 = 60_000.0
 priv const HOUR_MS: f64 = 3_600_000.0
 priv const DAY_MS: f64 = 86_400_000.0
 priv const LONGEST_MS: f64 = 9_000_000_000_000.0
-priv const MONTHS: [str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November"
-    "December"
-]
-priv const WEEKDAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-priv const TOKENS: [str; 32] = [
-    "YYYY", "YY", "MMMM", "MMM", "MM", "M", "DDDD", "DDD", "DD", "Do", "D", "dddd", "ddd", "HH", "H", "hh", "h", "mm", "m"
-    "ss", "s", "SSS", "A", "a", "ZZ", "Z", "X", "x", "LTS", "LT", "LL", "L"
-]
 
 priv fn show_time(ms: f64) -> (f64, str) {
     let size = std.f64.abs(ms)
@@ -92,105 +83,8 @@ priv fn is_today(ms: f64, clock: Clock) -> bool {
 }
 
 priv fn show_date(ms: f64, form: str, clock: Clock) -> str {
-    let offset = std.num.clamp(clock.offset_minutes, -1_440, 1_440)
-    if ms < 0.0 || ms > LONGEST_MS { return show_number(ms, .None) }
-    let local = ms.to_i64() + offset * 60_000
-    if local < 0 { return show_number(ms, .None) }
-    let date = std.time.utc(std.time.Timestamp { ns: local * 1_000_000 })
-    let out = ""
-    let at: u64 = 0
-    while at < form.len() {
-        let rest = form[at..form.len()].clone()
-        if rest.starts_with("[") && rest.contains("]") {
-            let end = rest.find("]") ?? 1
-            out.push(rest[1..end])
-            at += end + 1
-        } else if token_at(rest) is .Some(token) {
-            out.push(token_text(token, date, local, offset))
-            at += token.len()
-        } else {
-            let size = first_size(rest)
-            out.push(rest[0..size])
-            at += size
-        }
-    }
-    out
-}
-
-priv fn token_at(text: str) -> Option<str> {
-    for token in TOKENS { if text.starts_with(token) { return .Some(token.clone()) } }
-    .None
-}
-
-priv fn first_size(text: str) -> u64 {
-    let size: u64 = 1
-    while size < text.len() && text.byte(size) >= 128 && text.byte(size) < 192 { size += 1 }
-    size
-}
-
-priv fn token_text(token: str, date: std.time.DateTime, local_ms: i64, offset: i64) -> str {
-    let year = date.date.year.to_i64()
-    let month = date.date.month.to_u64()
-    let day = date.date.day.to_u64()
-    let hour = date.time.hour.to_u64()
-    let half = if hour % 12 == 0 { 12 } else { hour % 12 }
-    let weekday = WEEKDAYS[((local_ms / 86_400_000 + 4) % 7).to_u64()].clone()
-    let clock = "${two(hour)}:${two(date.time.minute.to_u64())}"
-    match token {
-        "YYYY" => "$year"
-        "YY" => two((year % 100).to_u64())
-        "MMMM" => MONTHS[month - 1].clone()
-        "MMM" => MONTHS[month - 1][0..3].clone()
-        "MM" => two(month)
-        "M" => "$month"
-        "DDDD" | "DDD" => "${day_of_year(date.date)}"
-        "DD" => two(day)
-        "Do" => ordinal(day)
-        "D" => "$day"
-        "dddd" => weekday
-        "ddd" => weekday[0..3].clone()
-        "HH" => two(hour)
-        "H" => "$hour"
-        "hh" => two(half)
-        "h" => "$half"
-        "mm" => two(date.time.minute.to_u64())
-        "m" => "${date.time.minute.to_u64()}"
-        "ss" => two(date.time.second.to_u64())
-        "s" => "${date.time.second.to_u64()}"
-        "SSS" => three((local_ms % 1_000).to_u64())
-        "A" => if hour < 12 { "AM" } else { "PM" }
-        "a" => if hour < 12 { "am" } else { "pm" }
-        "Z" => offset_text(offset, ":")
-        "ZZ" => offset_text(offset, "")
-        "X" => "${(local_ms - offset * 60_000) / 1_000}"
-        "x" => "${local_ms - offset * 60_000}"
-        "LT" => clock
-        "LTS" => "$clock:${two(date.time.second.to_u64())}"
-        "L" => "$year-${two(month)}-${two(day)}"
-        "LL" => "${MONTHS[month - 1]} $day, $year"
-        _ => ""
-    }
-}
-
-priv fn day_of_year(date: std.time.Date) -> i64 {
-    let first = std.time.Date { month: 1, day: 1, ..date }
-    std.time.days_from_civil(date) - std.time.days_from_civil(first) + 1
-}
-
-priv fn ordinal(day: u64) -> str {
-    let teen = day >= 11 && day <= 13
-    let ending = match day % 10 {
-        1 if !teen => "st"
-        2 if !teen => "nd"
-        3 if !teen => "rd"
-        _ => "th"
-    }
-    "$day$ending"
-}
-
-priv fn offset_text(minutes: i64, between: str) -> str {
-    let size = std.num.max(minutes, -minutes).to_u64()
-    "${if minutes < 0 { "-" } else { "+" }}${two(size / 60)}$between${two(size % 60)}"
+    if !(std.f64.abs(ms) <= LONGEST_MS) { return show_number(ms, .None) }
+    window.show_moment(ms.to_i64(), form, window.Zone.fixed(clock.offset_minutes))
 }
 
 priv fn two(number: u64) -> str { if number < 10 { "0$number" } else { "$number" } }

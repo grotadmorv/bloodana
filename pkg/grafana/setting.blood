@@ -1,6 +1,7 @@
 namespace grafana
 
 priv const RAW: str = "json"
+priv const TINT: str = "color"
 priv const LARGEST_RAW: u64 = 262_144
 priv const FIELD: str = "fieldConfig.defaults."
 
@@ -47,6 +48,10 @@ priv fn read_settings(mut draft: Draft, panel: Node, settings: [Setting]) -> Map
     for setting in settings {
         let found = draft.reach(panel, setting.path)
         if draft.tree.value(found) is .Nothing { continue }
+        if setting.words == TINT && !setting.key.is_empty() {
+            if read_color(mut draft, found) is .Some(color) { options.insert(setting.key.clone(), color.name()) }
+            continue
+        }
         let value = if setting.words == RAW { raw_text(mut draft, found) } else { setting_text(draft, found) }
         if value.is_empty() || put_setting(mut options, settings, setting.path, value) == .Unknown { continue }
         draft.ignore(found)

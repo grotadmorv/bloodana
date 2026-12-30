@@ -51,6 +51,7 @@ priv fn read_binary(mut draft: Draft, binary: Node) -> Option<transform.Calculat
 priv fn read_operand(mut draft: Draft, node: Node) -> transform.Operand {
     let matcher = draft.at(node, "matcher")
     let id = draft.text(matcher, "id")
+    if id == "byType" && draft.text(matcher, "options") == "number" { return .EveryNumber }
     if id != "" && id != "byName" { draft.note(matcher, "only one named field can be calculated here") }
     let text = if !draft.is_object(node) {
         draft.scalar(node)

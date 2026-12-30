@@ -1,0 +1,228 @@
+namespace dashboard
+
+impl Coded for transform.Comparison {
+    fn blank() -> transform.Comparison { .Greater }
+    fn code(x: transform.Comparison, mut coder: Coder) -> transform.Comparison fails { Unreadable } { coder.one_of(x, [.Greater, .GreaterOrEqual, .Lower, .LowerOrEqual])? }
+}
+
+impl Coded for transform.EmptyValue {
+    fn blank() -> transform.EmptyValue { .Null }
+    fn code(x: transform.EmptyValue, mut coder: Coder) -> transform.EmptyValue fails { Unreadable } { coder.one_of(x, [.Null, .True, .False, .Empty])? }
+}
+
+impl Coded for transform.SeriesShape {
+    fn blank() -> transform.SeriesShape { .Wide }
+    fn code(x: transform.SeriesShape, mut coder: Coder) -> transform.SeriesShape fails { Unreadable } { coder.one_of(x, [.Wide, .Multi, .Long])? }
+}
+
+impl Coded for transform.LogBase {
+    fn blank() -> transform.LogBase { .Two }
+    fn code(x: transform.LogBase, mut coder: Coder) -> transform.LogBase fails { Unreadable } { coder.one_of(x, [.Two, .Ten])? }
+}
+
+impl Coded for transform.Gazetteer {
+    fn blank() -> transform.Gazetteer { .Countries }
+    fn code(x: transform.Gazetteer, mut coder: Coder) -> transform.Gazetteer fails { Unreadable } { coder.one_of(x, [.Countries, .States, .Airports])? }
+}
+
+impl Coded for transform.Property {
+    fn blank() -> transform.Property { .FieldName }
+    fn code(x: transform.Property, mut coder: Coder) -> transform.Property fails { Unreadable } { coder.one_of(x, [.FieldName, .FieldValue, .Label, .Ignored, .Min, .Max, .Unit, .Decimals, .DisplayName, .Color, .NoValue, .Threshold, .ThresholdColor, .MappingValue, .MappingText, .MappingColor])? }
+}
+
+impl Coded for transform.FieldOrder {
+    fn blank() -> transform.FieldOrder { transform.FieldOrder { label: "", descending: false } }
+    fn code(x: transform.FieldOrder, mut coder: Coder) -> transform.FieldOrder fails { Unreadable } {
+        transform.FieldOrder {
+            label: coder.field("label", x.label)?
+            descending: coder.field("descending", x.descending)?
+        }
+    }
+}
+
+impl Coded for transform.JsonPath {
+    fn blank() -> transform.JsonPath { transform.JsonPath { path: "", alias: "" } }
+    fn code(x: transform.JsonPath, mut coder: Coder) -> transform.JsonPath fails { Unreadable } {
+        transform.JsonPath {
+            path: coder.needed("path", x.path)?
+            alias: coder.field("alias", x.alias)?
+        }
+    }
+}
+
+impl Coded for transform.TrendCalculation {
+    fn blank() -> transform.TrendCalculation { transform.TrendCalculation { source: "", calculation: .LastNotNull } }
+    fn code(x: transform.TrendCalculation, mut coder: Coder) -> transform.TrendCalculation fails { Unreadable } {
+        transform.TrendCalculation {
+            source: coder.needed("source", x.source)?
+            calculation: coder.needed("calculation", x.calculation)?
+        }
+    }
+}
+
+impl Coded for transform.ConfigMapping {
+    fn blank() -> transform.ConfigMapping { transform.ConfigMapping { field: "", use_as: .Ignored } }
+    fn code(x: transform.ConfigMapping, mut coder: Coder) -> transform.ConfigMapping fails { Unreadable } {
+        transform.ConfigMapping {
+            field: coder.needed("field", x.field)?
+            use_as: coder.needed("use_as", x.use_as)?
+            select: coder.field("select", x.select)?
+        }
+    }
+}
+
+impl Coded for transform.Select {
+    fn blank() -> transform.Select { .Every }
+    fn code(x: transform.Select, mut coder: Coder) -> transform.Select fails { Unreadable } {
+        let all: Vec<transform.Select> = [
+            .Every
+            .One { calculation: .LastNotNull }
+        ]
+        match coder.variant(x, all)? {
+            .Every => .Every
+            .One { calculation } => .One { calculation: coder.needed("calculation", calculation)? }
+        }
+    }
+}
+
+impl Coded for transform.FieldChoice {
+    fn blank() -> transform.FieldChoice { .Every }
+    fn code(x: transform.FieldChoice, mut coder: Coder) -> transform.FieldChoice fails { Unreadable } {
+        let all: Vec<transform.FieldChoice> = [
+            .Every
+            .Named { name: "" }
+            .Like { pattern: "" }
+            .OfKind { kind: .Number }
+            .FromQuery { source: "" }
+        ]
+        match coder.variant(x, all)? {
+            .Every => .Every
+            .Named { name } => .Named { name: coder.needed("name", name)? }
+            .Like { pattern } => .Like { pattern: coder.needed("pattern", pattern)? }
+            .OfKind { kind } => .OfKind { kind: coder.needed("of", kind)? }
+            .FromQuery { source } => .FromQuery { source: coder.needed("source", source)? }
+        }
+    }
+}
+
+impl Coded for transform.ExtractFormat {
+    fn blank() -> transform.ExtractFormat { .Auto }
+    fn code(x: transform.ExtractFormat, mut coder: Coder) -> transform.ExtractFormat fails { Unreadable } {
+        let all: Vec<transform.ExtractFormat> = [
+            .Auto
+            .Json
+            .KeyValue
+            .Regex { pattern: "" }
+            .Delimited { separator: "" }
+        ]
+        match coder.variant(x, all)? {
+            .Auto => .Auto
+            .Json => .Json
+            .KeyValue => .KeyValue
+            .Regex { pattern } => .Regex { pattern: coder.needed("pattern", pattern)? }
+            .Delimited { separator } => .Delimited { separator: coder.needed("separator", separator)? }
+        }
+    }
+}
+
+impl Coded for transform.TextStyle {
+    fn blank() -> transform.TextStyle { .Upper }
+    fn code(x: transform.TextStyle, mut coder: Coder) -> transform.TextStyle fails { Unreadable } {
+        let all: Vec<transform.TextStyle> = [
+            .Upper
+            .Lower
+            .Sentence
+            .Title
+            .Pascal
+            .Camel
+            .Snake
+            .Kebab
+            .Trim
+            .Substring { start: 0, end: 0 }
+        ]
+        match coder.variant(x, all)? {
+            .Upper => .Upper
+            .Lower => .Lower
+            .Sentence => .Sentence
+            .Title => .Title
+            .Pascal => .Pascal
+            .Camel => .Camel
+            .Snake => .Snake
+            .Kebab => .Kebab
+            .Trim => .Trim
+            .Substring { start, end } => .Substring { start: coder.needed("start", start)?, end: coder.needed("end", end)? }
+        }
+    }
+}
+
+impl Coded for transform.BucketsX {
+    fn blank() -> transform.BucketsX { .Auto }
+    fn code(x: transform.BucketsX, mut coder: Coder) -> transform.BucketsX fails { Unreadable } {
+        let all: Vec<transform.BucketsX> = [
+            .Auto
+            .Size { text: "" }
+            .Count { elements: 1 }
+        ]
+        match coder.variant(x, all)? {
+            .Auto => .Auto
+            .Size { text } => .Size { text: coder.needed("text", text)? }
+            .Count { elements } => .Count { elements: coder.needed("elements", elements)? }
+        }
+    }
+}
+
+impl Coded for transform.BucketsY {
+    fn blank() -> transform.BucketsY { .Linear { size: .None } }
+    fn code(x: transform.BucketsY, mut coder: Coder) -> transform.BucketsY fails { Unreadable } {
+        let all: Vec<transform.BucketsY> = [
+            .Linear { size: .None }
+            .Log { base: .Two }
+            .SymLog { base: .Two }
+        ]
+        match coder.variant(x, all)? {
+            .Linear { size } => .Linear { size: coder.field("size", size)? }
+            .Log { base } => .Log { base: coder.needed("base", base)? }
+            .SymLog { base } => .SymLog { base: coder.needed("base", base)? }
+        }
+    }
+}
+
+impl Coded for transform.Location {
+    fn blank() -> transform.Location { .Auto }
+    fn code(x: transform.Location, mut coder: Coder) -> transform.Location fails { Unreadable } {
+        let all: Vec<transform.Location> = [
+            .Auto
+            .Coordinates { latitude: "", longitude: "" }
+            .Geohash { field: "" }
+            .Lookup { field: "", gazetteer: .Countries }
+        ]
+        match coder.variant(x, all)? {
+            .Auto => .Auto
+            .Coordinates { latitude, longitude } => .Coordinates { latitude: coder.needed("latitude", latitude)?, longitude: coder.needed("longitude", longitude)? }
+            .Geohash { field } => .Geohash { field: coder.needed("field", field)? }
+            .Lookup { field, gazetteer } => .Lookup { field: coder.needed("field", field)?, gazetteer: coder.needed("gazetteer", gazetteer)? }
+        }
+    }
+}
+
+impl Coded for transform.SpatialAction {
+    fn blank() -> transform.SpatialAction { .Prepare { location: .Auto } }
+    fn code(x: transform.SpatialAction, mut coder: Coder) -> transform.SpatialAction fails { Unreadable } {
+        let all: Vec<transform.SpatialAction> = [
+            .Prepare { location: .Auto }
+            .Heading { from: .Auto, to: .None }
+            .Distance { from: .Auto, to: .None }
+            .Area { location: .Auto }
+            .AsLine { location: .Auto }
+            .LineBuilder { from: .Auto, to: .Auto }
+        ]
+        match coder.variant(x, all)? {
+            .Prepare { location } => .Prepare { location: coder.needed("location", location)? }
+            .Heading { from, to } => .Heading { from: coder.needed("from", from)?, to: coder.field("to", to)? }
+            .Distance { from, to } => .Distance { from: coder.needed("from", from)?, to: coder.field("to", to)? }
+            .Area { location } => .Area { location: coder.needed("location", location)? }
+            .AsLine { location } => .AsLine { location: coder.needed("location", location)? }
+            .LineBuilder { from, to } => .LineBuilder { from: coder.needed("from", from)?, to: coder.needed("to", to)? }
+        }
+    }
+}

@@ -4,7 +4,7 @@ priv const MOST_DECIMALS: u64 = 15
 priv const MOST_STEPS: u64 = 50
 
 pub fn Panel.settings_for(panel: Panel, table: frame.Table, field: frame.Field) -> Map<str, str> {
-    let settings: Map<str, str> = Map.new()
+    let settings = field.config.clone()
     for rule in panel.overrides {
         if !rule.when.covers(table, field) { continue }
         for entry in rule.settings.entries() { settings.insert(entry.0.clone(), entry.1.clone()) }

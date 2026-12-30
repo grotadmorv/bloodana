@@ -34,3 +34,10 @@ test "escaped text matches itself" {
     }
     assert !Pattern.anchored(escape("a.b"))?.is_match("axb")
 }
+
+test "group names and a single replacement" {
+    let pattern = Pattern.compile(r#"(?<day>\d+)/(?P<month>\d+)"#)?
+    assert pattern.names() == ["day", "month"]
+    assert Pattern.compile("a")?.replace_first("banana", "o") == "bonana"
+    assert Pattern.compile("(?i)B")?.replace("abc", "") == "ac"
+}

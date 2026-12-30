@@ -3,14 +3,7 @@ namespace widget
 priv const LATEST: i64 = 9_000_000_000_000
 
 priv fn moment_text(ms: i64, view: dashboard.View, precise: bool) -> str {
-    if ms < 0 || ms > LATEST { return std.text.show(ms) }
-    let local_ms = std.num.max(shift_ms(ms, view.offset_minutes), 0)
-    let text = std.time.format_civil(std.time.utc(std.time.Timestamp { ns: local_ms * 1_000_000 }), "%Y-%m-%d %H:%M:%S")
-    if !precise { return text }
-    text.push(".")
-    let rest = "${1_000 + local_ms % 1_000}"
-    text.push(rest[1..4])
-    text
+    window.show_moment(ms, if precise { "YYYY-MM-DD HH:mm:ss.SSS" } else { "YYYY-MM-DD HH:mm:ss" }, window.Zone.fixed(view.offset_minutes))
 }
 
 priv fn ago(ms: i64, view: dashboard.View) -> str {
@@ -33,7 +26,7 @@ priv fn time_at(table: frame.Table, column: Option<u64>, row: u64) -> Option<i64
             let parsed = std.time.parse_rfc3339(value.trim()) catch { std.Malformed { .. } => return number_ms(value) }
             .Some(parsed.ns / 1_000_000)
         }
-        .Null | .Truth { .. } => .None
+        .Null | .Truth { .. } | .Nested { .. } | .Sparkline { .. } => .None
     }
 }
 

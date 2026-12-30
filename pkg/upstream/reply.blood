@@ -1,0 +1,34 @@
+namespace upstream
+
+pub fn parse_reply(text: str) -> std.json.Doc fails { source.Failure } {
+    let doc = std.json.Doc.parse(text) catch { std.json.Bad { .. } => fail source.Failure { reason: "the answer is not valid JSON" } }
+    if text_at(doc.root(), "status") == "success" { return doc }
+    let said = text_at(doc.root(), "error")
+    fail source.Failure { reason: if said.is_empty() { "the answer has no success status" } else { said } }
+}
+
+pub fn text_at(node: std.json.DocNode, key: str) -> str {
+    let .Some(found) = node.get(key) else { return "" }
+    found.as_str() ?? ""
+}
+
+pub fn texts_in(node: std.json.DocNode) -> Vec<str> {
+    let all: Vec<str> = []
+    if !node.is_array() { return all }
+    let walk = node.elems()
+    while walk.next(node) is .Some(item) { if item.as_str() is .Some(text) { all.push(text) } }
+    all
+}
+
+pub fn labels_in(node: std.json.DocNode) -> frame.Labels {
+    let labels = frame.Labels.empty()
+    if !node.is_object() { return labels }
+    let walk = node.fields()
+    while walk.next(node) is .Some(field) {
+        if labels.len() == MOST_LABELS { break }
+        if field.value.as_str() is .Some(text) { labels.set(field.key_str(), text) }
+    }
+    labels
+}
+
+priv const MOST_LABELS: u64 = 256

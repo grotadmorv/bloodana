@@ -1,0 +1,67 @@
+namespace transform
+
+test "each text style" {
+    let text = "hello big World"
+    let expected: Vec<(TextStyle, str)> = [
+        (.Upper, "HELLO BIG WORLD"), (.Lower, "hello big world"), (.Sentence, "Hello big World"), (.Title, "Hello Big World")
+        (.Pascal, "HelloBigWorld"), (.Camel, "helloBigWorld"), (.Snake, "hello_big_world"), (.Kebab, "hello-big-world")
+        (.Substring { start: 6, end: 9 }, "big"), (.Substring { start: 9, end: 2 }, ""), (.Substring { start: 10, end: 999 }, "World")
+    ]
+    for pair in expected { assert styled(text, pair.0) == pair.1 }
+    assert styled("  a b ", .Trim) == "a b" && styled("éa", .Sentence) == "Éa" && styled("éàü", .Substring { start: 1, end: 2 }) == "à"
+    assert run_one(.FormatText { field: "x", style: .Upper }, [from("A", [texts_field("x", ["a"]), texts_field("y", ["b"])])])? == "x|y\nA|b"
+}
+
+test "documented time format" {
+    let source = from("A", [times_field([1_636_678_740_000]), texts_field("Event", ["System Start"])])
+    let chosen = Transform.FormatTime { field: "Time", format: "YYYY-MM-DD HH:mm:ss" }
+    assert run_one(chosen, [source.clone()])? == "Time|Event\n2021-11-12 00:59:00|System Start"
+    let context = Context { zones: [window.Zone.fixed(60)], ..Context.plain() }
+    let there = Transform.FormatTime { field: "Time", format: "HH:mm", zone: "UTC+01:00" }
+    assert show(apply_all_in([there.clone()], [source.clone()], context)?[0]) == "Time|Event\n01:59|System Start"
+    assert (try there.apply([source])).is_err()
+    assert zone_names([.FormatTime { field: "", format: "", zone: "Europe/Paris" }, there]).contains("Europe/Paris")
+}
+
+test "documented time conversion" {
+    let source = from("A", [texts_field("Time", ["2017-07-01", "2018-08-02"])])
+    let made = Transform.Convert { field: "Time", kind: .Time, format: "YYYY" }.apply([source.clone()])?
+    let chosen = Transform.FormatTime { field: "Time", format: "YYYY-MM-DD HH:mm:ss" }
+    assert run_one(chosen, made)? == "Time\n2017-01-01 00:00:00\n2018-01-01 00:00:00"
+    let plain_dates = Transform.Convert { field: "Time", kind: .Time }.apply([source])?
+    assert run_one(chosen, plain_dates)? == "Time\n2017-07-01 00:00:00\n2018-08-02 00:00:00"
+    let seconds = from("A", [numbers_field("t", [1_636_678_740.0])])
+    assert Transform.Convert { field: "t", kind: .Time, format: "X" }.apply([seconds])?[0].fields[0].cell(0) == .Time { ms: 1_636_678_740_000 }
+    assert to_time(number_of(1.0e300), "", window.Zone.utc()) == .Null && to_time(text_of("soon"), "", window.Zone.utc()) == .Null
+}
+
+test "conversion to enum and to JSON" {
+    let source = from("A", [frame.Field.new("x", .Text, [text_of("low"), number_of(1.0), text_of("other"), .Null])])
+    let made = Transform.ConvertToEnum { field: "x", names: ["low", "high"] }.apply([source])?
+    assert made[0].fields[0].cells == [text_of("low"), text_of("high"), .Null, .Null]
+    let raw = from("A", [texts_field("x", ["1", "[1, 2]", "{"])])
+    assert Transform.ConvertToJson { field: "x" }.apply([raw])?[0].fields[0].cells == [number_of(1.0), text_of("[1,2]"), .Null]
+}
+
+test "documented JSON extraction" {
+    let source = from("A", [times_field([3, 2]), texts_field("json_data", [r#"{"value": 1}"#, r#"{"value": 5}"#])])
+    let chosen = Transform.ExtractFields {
+        field: "json_data", keep: false, format: .Json, paths: [JsonPath { path: "value", alias: "my_value" }], keep_time: true
+    }
+    assert run_one(chosen, [source])? == "Time|my_value\n3|1\n2|5"
+}
+
+priv fn extracted(text: str, format: ExtractFormat, paths: [JsonPath]) -> str {
+    let chosen = Transform.ExtractFields { field: "x", keep: false, format: format.clone(), paths: paths.to_vec() }
+    run_one(chosen, [from("A", [texts_field("x", [text.clone()])])]) ?? "failed"
+}
+
+test "each extraction format" {
+    let deep = [JsonPath { path: "a.b[1].c", alias: "" }, JsonPath { path: "a.b[9]", alias: "none" }]
+    assert extracted(r#"{"a":{"b":[0,{"c":"z"}]}}"#, .Json, deep) == "a.b[1].c|none\nz|"
+    assert extracted("a=1 c:d, e=\"f g\";h= junk", .KeyValue, []) == "a|c|e|h\n1|d|f g|"
+    assert extracted("GET /home 200", .Regex { pattern: "/(?<verb>\\w+) (?<path>\\S+) (?<code>\\d+)/" }, []) == "verb|path|code\nGET|/home|200"
+    assert extracted("a; b;c", .Delimited { separator: ";" }, []) == "1|2|3\na|b|c"
+    assert extracted("é=ü", .Auto, []) == "é\nü" && extracted("=:=\"", .KeyValue, []) == ""
+    assert extracted("x", .Regex { pattern: "(" }, []) == "failed"
+}

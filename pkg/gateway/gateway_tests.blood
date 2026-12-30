@@ -1,0 +1,166 @@
+namespace gateway
+
+priv const REQUEST: source.Request = source.Request {
+    range: window.TimeRange { from_ms: 1_000_000_000, to_ms: 1_000_300_000 }, interval_ms: 30_000, max_points: 100
+}
+
+priv layer NoMonitor: host.Monitor {
+    fn sample() {}
+
+    fn tables(_query: source.Query, _request: source.Request) -> Vec<frame.Table> fails { source.Failure } { [] }
+
+    fn values(_text: str) -> Vec<str> fails { source.Failure } { [] }
+
+    fn check() -> str fails { source.Failure } { "" }
+}
+
+priv layer NoFiles: filedata.Reader {
+    fn read(config: source.Config) -> str fails { source.Failure } {
+        if config.url == "good" { return "n,who\n1,ann\n3,bob\n" }
+        fail source.Failure { reason: "cannot open ${config.secret}" }
+    }
+}
+
+bundle Edges = { NoMonitor, NoFiles }
+
+priv fn configs() -> Vec<source.Config> {
+    let all = builtins()
+    all.push(source.Config { url: "http://ann:hidden@prom", secret: "hush", ..source.Config.new("bad", "Bad", .Prometheus) })
+    all.push(source.Config { url: "http://prom", secret: "hush", ..source.Config.new("p", "Metrics", .Prometheus) })
+    all.push(source.Config { url: "good", ..source.Config.new("people", "People", .Csv) })
+    all.push(source.Config { url: "gone", secret: "hush", ..source.Config.new("lost", "Lost", .Csv) })
+    all
+}
+
+priv fn pulse(ref_id: str) -> source.Query {
+    let query = source.Query.new(ref_id, "testdata", "")
+    query.options.insert("scenario", "csv_metric_values")
+    query.text = "1,2,3"
+    query
+}
+
+priv fn formula(ref_id: str, text: str) -> source.Query {
+    source.Query { operation: .Some(.Math { formula: text.clone() }), ..source.Query.new(ref_id, "expression", "") }
+}
+
+priv fn reason_of(answer: source.Answer) -> str {
+    let .Some(failure) = answer.failure else { return "" }
+    failure.reason.clone()
+}
+
+test "a mixed panel keeps the good answers beside the failures" {
+    provide { Edges, http.Client.Stub(.empty()), Registry.Fixed(configs()), Router } {
+        http.ClientStubCtrl.on_post("/api/v1/query_range", 500, "the token hush is wrong")
+        let answers = source.Gateway.run([
+            pulse("A"), source.Query.new("B", "p", "up"), source.Query.new("C", "bad", "up"), source.Query.new("D", "nowhere", "up")
+            source.Query.new("E", "people", ""), source.Query.new("F", "lost", ""), source.Query.new("G", "mixed", ""), pulse("A")
+        ], REQUEST)
+        let reasons: Map<str, str> = Map.new()
+        for answer in answers { if answer.failure.is_some() { reasons.insert(answer.ref_id.clone(), reason_of(answer)) } }
+        assert reasons.lookup("A") == .Some("A is used twice")
+        assert reasons.lookup("B") == .Some("the data source answered 500: the token *** is wrong")
+        assert reasons.lookup("C") == .Some("put the user name and the password in their own fields, not in the address")
+        assert reasons.lookup("D") == .Some("there is no data source nowhere")
+        assert reasons.lookup("E") == .None
+        assert reasons.lookup("F") == .Some("cannot open ***")
+        assert reasons.lookup("G") == .Some("choose a data source for the query G")
+        assert !"$answers".contains("hush")
+        assert answers.len() == 8
+    }
+}
+
+test "expressions use the queries and each other" {
+    provide { Edges, http.Client.Stub(.empty()), Registry.Fixed(configs()), Router } {
+        let hidden = pulse("A")
+        hidden.hidden = true
+        let reduced = source.Query { operation: .Some(.Reduce { input: "A", reducer: .Sum, mode: .Strict }), ..formula("C", "") }
+        let answers = source.Gateway.run([
+            formula("D", "$$C + 1"), hidden, formula("B", "$$A * 10"), reduced, formula("E", "$$E + 1"), formula("F", "$$Z"), formula("G", "1 +")
+            source.Query.new("H", "nowhere", "x"), formula("I", "$$H"), source.Query.new("J", "people", ""), formula("K", "$$J * 2")
+        ], REQUEST)
+        assert [answer.ref_id.clone() for answer in answers] == ["D", "B", "C", "E", "F", "G", "H", "I", "J", "K"]
+        assert answers[0].tables[0].fields[1].numbers() == [Option.Some(7.0)]
+        assert answers[0].tables[0].name == "D"
+        assert answers[1].tables[0].fields[1].numbers() == [Option.Some(10.0), .Some(20.0), .Some(30.0)]
+        assert reason_of(answers[3]) == "E depends on itself"
+        assert reason_of(answers[4]) == "Z does not exist"
+        assert !reason_of(answers[5]).is_empty()
+        assert reason_of(answers[7]) == "H failed"
+        assert [table.fields[1].labels.text() for table in answers[9].tables] == ["{who=\"ann\"}", "{who=\"bob\"}"]
+        assert answers[9].tables[1].fields[1].numbers() == [Option.Some(6.0)]
+    }
+}
+
+test "hidden queries run only when an expression needs them" {
+    provide { Edges, http.Client.Stub(.empty()), Registry.Fixed(configs()), Router } {
+        let hidden = source.Query.new("A", "p", "up")
+        hidden.hidden = true
+        assert source.Gateway.run([hidden], REQUEST).is_empty()
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "a panel reuses the answers of another one" {
+    provide { Edges, http.Client.Stub(.empty()), Registry.Fixed(configs()), Router } {
+        let panels: Map<u64, Vec<frame.Table>> = Map.new()
+        panels.insert(3, source.Gateway.run([pulse("Z")], REQUEST)[0].tables.clone())
+        let again = source.Query.new("A", "panel", "3")
+        let answers = source.Gateway.run_after([again.clone(), formula("B", "$$A + 1")], REQUEST, panels)
+        assert answers[0].tables[0].source == "A"
+        assert answers[1].tables[0].fields[1].numbers()[0] == .Some(2.0)
+        assert reason_of(source.Gateway.run([again], REQUEST)[0]) == "the panel 3 has no answer to reuse"
+    }
+}
+
+test "sources are listed without their secrets" {
+    provide { Edges, http.Client.Stub(.empty()), Registry.Fixed(configs()), Router } {
+        let listed = source.Gateway.sources()
+        assert listed.len() == configs().len()
+        for config in listed { assert config.secret.is_empty() && !config.url.contains("hidden") }
+        assert listed[5].url == "http://prom"
+        assert source.Gateway.values("people", "who", REQUEST)? == ["ann", "bob"]
+        assert source.Gateway.check("testdata")?.ends_with("scenarios are ready")
+        assert (try source.Gateway.check("nowhere")) is .Err
+        assert find_config(configs(), "")?.uid == "host"
+        assert find_config(configs(), "Metrics")?.uid == "p"
+    }
+}
+
+test "too many queries are refused one by one" {
+    provide { Edges, http.Client.Stub(.empty()), Registry.Fixed(configs()), Router } {
+        let queries = [pulse("Q$i") for i in 0..70]
+        let answers = source.Gateway.run(queries, REQUEST)
+        assert answers.len() == 70
+        assert reason_of(answers[63]).is_empty()
+        assert reason_of(answers[64]) == "a panel runs 64 queries at most"
+    }
+}
+
+test "files stay inside the data folder" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()), Files("/data") } {
+        std.sys.Fs.make_dir_all("/data/in")?
+        std.sys.Fs.write("/data/in/a.csv", std.bytes.of_str("a\n1\n"))?
+        std.sys.Fs.write("/secret", std.bytes.of_str("x"))?
+        std.sys.Fs.symlink("/secret", "/data/link")?
+        http.ClientStubCtrl.on_get("/a.csv", 200, "b\n2\n")
+        let config = source.Config.new("f", "File", .Csv)
+        assert filedata.Reader.read(source.Config { url: "in/a.csv", ..config.clone() })? == "a\n1\n"
+        assert filedata.Reader.read(source.Config { url: "https://files.test/a.csv", ..config.clone() })? == "b\n2\n"
+        for url in ["", "/secret", "../secret", "in/../../secret", "link", "gone.csv", "in"] {
+            assert (try filedata.Reader.read(source.Config { url: url.clone(), ..config.clone() })) is .Err
+        }
+    }
+}
+
+test "the starter dashboard only asks for known metrics" {
+    let board = starter()
+    let ids: Set<u64> = Set.new()
+    for panel in board.panels {
+        assert ids.insert(panel.id)
+        assert panel.place.x + panel.place.w <= dashboard.COLUMNS
+        for query in panel.queries {
+            let selector = host.Selector.parse(query.text)?
+            assert selector.name == host.PROCESSES || host.Metric.find(selector.name).is_some()
+        }
+    }
+}

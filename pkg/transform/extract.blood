@@ -1,0 +1,151 @@
+namespace transform
+
+@derive(Eq, Show)
+pub enum ExtractFormat { Auto, Json, KeyValue, Regex { pattern: str }, Delimited { separator: str } }
+
+@derive(Eq, Show)
+pub struct JsonPath {
+    pub path: str
+    pub alias: str
+}
+
+priv struct Extractor {
+    format: ExtractFormat
+    paths: Vec<JsonPath>
+    matcher: Option<pattern.Pattern>
+}
+
+priv fn extract_fields(
+    table: frame.Table, name: str, keep: bool, format: ExtractFormat, paths: [JsonPath], keep_time: bool,
+) -> frame.Table fails { Invalid } {
+    let .Some(at) = index_of(table, name) else { return table.clone() }
+    let matcher: Option<pattern.Pattern> = .None
+    if format is .Regex { pattern } { matcher = .Some(compile(pattern)?) }
+    let extractor = Extractor { format: format.clone(), paths: paths.to_vec(), matcher }
+    let names: Vec<str> = []
+    let places: Map<str, u64> = Map.new()
+    let found: Vec<Vec<frame.Cell>> = []
+    let rows = table.rows()
+    for row in 0..rows {
+        for pair in read_pairs(extractor, cell_text(table.fields[at].cell(row))) {
+            let column = places.lookup(pair.0) ?? names.len()
+            if column == names.len() {
+                check_size(rows, names.len() + 1)?
+                places.insert(pair.0.clone(), column)
+                names.push(pair.0.clone())
+                found.push(Vec.filled<frame.Cell>(rows, .Null))
+            }
+            found[column][row] = pair.1.clone()
+        }
+    }
+    let fields = [field.clone() for field in table.fields if keep || (keep_time && field.kind == .Time)]
+    for i in 0..names.len() { fields.push(frame.Field.new(names[i], kind_of(found[i]), found[i])) }
+    with_fields(table, fields)
+}
+
+priv fn read_pairs(extractor: Extractor, text: str) -> Vec<(str, frame.Cell)> {
+    match extractor.format {
+        .Auto => {
+            let decoded = std.json.decode<std.json.Value>(text) catch { std.json.Bad { .. } => return read_key_values(text) }
+            read_json(decoded, extractor.paths)
+        }
+        .Json => {
+            let decoded = std.json.decode<std.json.Value>(text) catch { std.json.Bad { .. } => return [] }
+            read_json(decoded, extractor.paths)
+        }
+        .KeyValue => read_key_values(text)
+        .Regex { .. } => {
+            let .Some(matcher) = extractor.matcher else { return [] }
+            read_groups(matcher, text)
+        }
+        .Delimited { separator } => read_parts(text, separator)
+    }
+}
+
+priv fn read_groups(matcher: pattern.Pattern, text: str) -> Vec<(str, frame.Cell)> {
+    let pairs: Vec<(str, frame.Cell)> = []
+    for name in matcher.names() {
+        if matcher.named(text, name) is .Some(value) { pairs.push((name.clone(), text_of(value))) }
+    }
+    pairs
+}
+
+priv fn read_parts(text: str, separator: str) -> Vec<(str, frame.Cell)> {
+    let pairs: Vec<(str, frame.Cell)> = []
+    if text.is_empty() { return pairs }
+    for part in text.split(if separator.is_empty() { "," } else { separator }) {
+        pairs.push(("${pairs.len() + 1}", text_of(part.trim())))
+    }
+    pairs
+}
+
+priv fn read_json(value: std.json.Value, paths: [JsonPath]) -> Vec<(str, frame.Cell)> {
+    let pairs: Vec<(str, frame.Cell)> = []
+    if !paths.is_empty() {
+        for one in paths {
+            let title = if one.alias.is_empty() { one.path.clone() } else { one.alias.clone() }
+            pairs.push((title, if value_at(value, one.path) is .Some(found) { from_json(found) } else { .Null }))
+        }
+        return pairs
+    }
+    match value {
+        .Object { keys, values } => { for i in 0..keys.len() { pairs.push((keys[i].clone(), from_json(values[i]))) } }
+        .List { items } => { for i in 0..items.len() { pairs.push(("$i", from_json(items[i]))) } }
+        _ => {}
+    }
+    pairs
+}
+
+priv fn value_at(value: std.json.Value, path: str) -> Option<std.json.Value> {
+    if value.get_view(path) is .Some(whole) { return .Some(whole.to_owned()) }
+    let current = value.clone()
+    for part in path.replace("[", ".").replace("]", "").split(".") {
+        if part.is_empty() { continue }
+        let next: Option<std.json.Value> = if current.is_array() {
+            let index = std.num.parse_u64(part) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+            if current.at_view(index) is .Some(found) { .Some(found.to_owned()) } else { .None }
+        } else {
+            if current.get_view(part) is .Some(found) { .Some(found.to_owned()) } else { .None }
+        }
+        let .Some(found) = next else { return .None }
+        current = found
+    }
+    .Some(current)
+}
+
+priv fn from_json(value: std.json.Value) -> frame.Cell {
+    if value.is_null() { return .Null }
+    if value.as_bool() is .Some(truth) { return .Truth { value: truth } }
+    if value.as_f64() is .Some(number) { return number_of(number) }
+    if value.as_str() is .Some(text) { return text_of(text) }
+    text_of(value.encode())
+}
+
+priv fn read_key_values(text: str) -> Vec<(str, frame.Cell)> {
+    let pairs: Vec<(str, frame.Cell)> = []
+    let at: u64 = 0
+    while at < text.len() {
+        if is_gap(text.byte(at)) {
+            at += 1
+            continue
+        }
+        let start = at
+        while at < text.len() && !is_gap(text.byte(at)) && text.byte(at) != 61 && text.byte(at) != 58 { at += 1 }
+        if at >= text.len() || is_gap(text.byte(at)) || at == start {
+            at += 1
+            continue
+        }
+        let name = text[start..at].clone().replace("\"", "")
+        at += 1
+        while at < text.len() && text.byte(at) == 32 && text.byte(at - 1) == 58 { at += 1 }
+        let quoted = at < text.len() && text.byte(at) == 34
+        if quoted { at += 1 }
+        let from = at
+        while at < text.len() && (if quoted { text.byte(at) != 34 } else { !is_gap(text.byte(at)) }) { at += 1 }
+        pairs.push((name, text_of(text[from..at].clone())))
+        at += 1
+    }
+    pairs
+}
+
+priv fn is_gap(byte: u8) -> bool { byte == 32 || (byte >= 9 && byte <= 13) || byte == 44 || byte == 59 }

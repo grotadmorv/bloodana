@@ -21,10 +21,16 @@ priv fn spark_values(text: str) -> Vec<Option<f64>> {
     values
 }
 
+priv fn cell_sparks(cell: frame.Cell) -> Vec<Option<f64>> {
+    let .Sparkline { points, .. } = cell else { return spark_values(plain(cell)) }
+    let step = (points.len() + MOST_SPARKS - 1) / MOST_SPARKS
+    [points[i].value for i in 0..points.len() if i % std.num.max(step, 1) == 0 || i + 1 == points.len()]
+}
+
 @derive(Copy)
 priv struct Dot { x: f64, y: f64, value: f64, place: u64 }
 
-priv fn put_spark(mut out: str, column: Column, values: [Option<f64>], view: dashboard.View) {
+priv fn put_spark(mut out: str, column: Column, values: [Option<f64>], stated: Option<f64>) {
     let settings = column.settings
     let numbers = frame.Calculation.LastNotNull.apply(values)
     let .Some(last) = numbers else {
@@ -33,7 +39,7 @@ priv fn put_spark(mut out: str, column: Column, values: [Option<f64>], view: das
     }
     let low = column.style.low ?? frame.Calculation.Min.apply(values) ?? 0.0
     let high = column.style.high ?? frame.Calculation.Max.apply(values) ?? 0.0
-    let shown = column.style.show(frame.Cell.Number { value: last }, low, high)
+    let shown = column.style.show(frame.Cell.Number { value: stated ?? last }, low, high)
     out.push("<span class=\"wd-spark\">")
     open(mut out, "svg", [
         ("viewBox", "0 0 ${num(SPARK_WIDTH)} ${num(SPARK_HEIGHT)}"), ("preserveAspectRatio", "none"), ("role", "img")

@@ -1,0 +1,61 @@
+namespace loki
+
+priv const REQUEST: source.Request = source.Request {
+    range: window.TimeRange { from_ms: 1_000_000, to_ms: 1_060_000 }, interval_ms: 5_000, max_points: 100
+}
+
+priv fn sample() -> source.Config { source.Config { url: "http://loki:3100", ..source.Config.new("l", "Logs", .Loki) } }
+
+test "streams become one table, newest first" {
+    let reply = r#"{"status":"success","data":{"resultType":"streams","result":[
+        {"stream":{"job":"api","level":"warn"},"values":[["1000000000001","slow"],["1000000000000","old",{"trace":"t1"}]]},
+        {"stream":{"job":"db"},"values":[["1050000000000","ts=1 level=error msg=info"],["x","bad"],[],3]}],"stats":{}}}"#
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/loki/api/v1/query_range", 200, reply)
+        let config = sample()
+        config.options.insert("tenant", "blue")
+        let query = source.Query.new("A", "l", "{job=~\".+\"}")
+        query.options.insert("limit", "99999999")
+        let table = answer(config, query, REQUEST)?[0].clone()
+        assert [field.name.clone() for field in table.fields] == ["Time", "Line", "level", "labels", "id"]
+        assert table.fields[0].cells == [frame.Cell.Time { ms: 1_050_000 }, .Time { ms: 1_000_000 }, .Time { ms: 1_000_000 }]
+        assert table.fields[1].cells[1] == .Text { value: "slow" }
+        assert table.fields[2].cells == [frame.Cell.Text { value: "error" }, .Text { value: "warning" }, .Text { value: "warning" }]
+        assert table.fields[3].cells[2] == .Text { value: "{job=\"api\", level=\"warn\", trace=\"t1\"}" }
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("X-Scope-OrgID") == .Some("blue")
+        assert sent[0].url.contains("limit=5000&direction=backward&start=1000000000000&end=1060000000000&step=5")
+    }
+}
+
+test "metric queries become series" {
+    let reply = r#"{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"job":"api"},"values":[[1000,"2"]]}]}}"#
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/loki/api/v1/query_range", 200, reply)
+        let query = source.Query.new("A", "l", "rate({job=\"api\"}[1m])")
+        query.legend = "{{job}}"
+        assert answer(sample(), query, REQUEST)?[0].name == "api"
+    }
+}
+
+test "variables and health read labels" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/loki/api/v1/labels", 200, r#"{"status":"success","data":["job","level"]}"#)
+        http.ClientStubCtrl.on_get("/loki/api/v1/label/job/values", 200, r#"{"status":"success","data":["api"]}"#)
+        assert values(sample(), "label_names()", REQUEST)? == ["job", "level"]
+        assert values(sample(), "label_values({level=\"x\"}, job)", REQUEST)? == ["api"]
+        assert (try values(sample(), "other", REQUEST)) is .Err
+        assert check(sample())? == "Loki answers with 2 labels"
+    }
+}
+
+test "levels come from labels, then keys, then words" {
+    let none = frame.Labels.empty()
+    assert detect_level(frame.Labels.from_pairs([("severity", "FATAL")]), "info") == .Critical
+    assert detect_level(none, r#"{"msg":"error ignored","level":"debug"}"#) == .Debug
+    assert detect_level(none, "2026-01-02 [WARN] disk is full") == .Warning
+    assert detect_level(none, "terror and information") == .Info
+    assert detect_level(none, "héllo wörld") == .Unknown
+    assert detect_level(none, "é".repeat(3_000)) == .Unknown
+    assert detect_level(none, "") == .Unknown
+}

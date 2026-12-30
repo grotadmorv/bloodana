@@ -17,11 +17,12 @@ priv fn put_cell(mut out: str, table: frame.Table, row: u64, at: u64, columns: [
         }
         "data_links" => for link in links { put_link(mut out, "wd-link", link.url, link.new_tab, link.title) }
         "gauge" => put_gauge(mut out, column, cell, shown)
-        "sparkline" => put_spark(mut out, column, spark_values(plain(cell)), view)
+        "sparkline" => put_spark(mut out, column, cell_sparks(cell), cell.as_number())
         "json" => put_json(mut out, plain(cell))
         "pill" => put_pills(mut out, plain(cell))
         "markdown" => put_markdown(mut out, plain(cell))
         "image" => put_image(mut out, column, plain(cell))
+        "auto" if cell is .Sparkline { .. } => put_spark(mut out, column, cell_sparks(cell), cell.as_number())
         _ => if links.len() < 2 { put_linked(mut out, links, shown.text) } else { say(mut out, shown.text) }
     }
     out.push("</div>")

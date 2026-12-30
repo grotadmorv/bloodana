@@ -54,5 +54,7 @@ priv fn plain(cell: frame.Cell) -> str {
         .Number { value } => display.show_number(value, .None)
         .Truth { value } => if value { "true" } else { "false" }
         .Time { ms } => std.text.show(ms)
+        .Sparkline { value, .. } => plain(frame.Cell.of(value))
+        .Nested { .. } => ""
     }
 }

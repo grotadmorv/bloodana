@@ -107,3 +107,25 @@ test "names with commas can be sorted" {
     assert sorts_text([SortBy { at: 0, down: true }], table) == "-a,b\n"
     assert sorts_in("-a,b\n", table).len() == 1
 }
+
+priv fn grouped_table(expanded: str) -> frame.Table {
+    let inner = frame.Table.new("A", [texts("pod", ["p1", HOSTILE]), numbers("cpu", [3.0, 4.0])])
+    let nested = frame.Field.new("", .Text, [frame.Cell.Nested { table: inner }, frame.Cell.Nested { table: frame.Table.new("A", []) }])
+    nested.config.insert("nested_headers", "on")
+    nested.config.insert("nested_expanded", expanded.clone())
+    frame.Table.new("A", [texts("host", ["a", "b"]), nested])
+}
+
+test "nested tables open under their row" {
+    let markup = drawn(test_panel(.Table, []), [grouped_table("off")])
+    assert count_of(markup, "<tr class=\"wd-nest\"><td colspan=\"1\"><details>") == 2 && markup.contains(">2 rows</summary>")
+    assert comes_before(markup, ">a<", ">pod<") && comes_before(markup, ">pod<", ">b<") && is_harmless(markup)
+    assert drawn(test_panel(.Table, []), [grouped_table("on")]).contains("<details open>")
+}
+
+test "sparkline cells draw themselves and keep their value" {
+    let points = [frame.Point { at_ms: i, value: .Some(i.to_f64()) } for i in 0i64..4_000]
+    let cells = [frame.Cell.Sparkline { points, value: .Some(42.0) }, frame.Cell.Sparkline { points: [], value: .None }]
+    let markup = drawn(test_panel(.Table, []), [frame.Table.new("A", [frame.Field.new("Trend", .Number, cells)])])
+    assert count_of(markup, "class=\"wd-spark\"") == 1 && markup.contains("<span class=\"wd-num\">42</span>") && markup.len() < 60_000
+}

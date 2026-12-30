@@ -26,7 +26,7 @@ priv fn draw_news(mut out: str, panel: dashboard.Panel, tables: [frame.Table], v
         }
         out.push("<div class=\"wd-item\">")
         if time_at(table, when, row) is .Some(ms) {
-            put(mut out, "time", "wd-dim", moment_text(ms, view, false)[0..10])
+            put(mut out, "time", "wd-dim", window.show_moment(ms, "YYYY-MM-DD", window.Zone.fixed(view.offset_minutes)))
         } else if when.is_some() {
             put(mut out, "time", "wd-dim", shorten(text_at(table, when, row), 60))
         }

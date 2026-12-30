@@ -1,0 +1,145 @@
+namespace transform
+
+@derive(Eq, Show)
+pub enum BucketsX { Auto, Size { text: str }, Count { elements: u64 } }
+
+@derive(Copy, Eq, Show)
+pub enum LogBase { Two, Ten }
+
+@derive(Copy, Eq, Show)
+pub enum BucketsY { Linear { size: Option<f64> = .None }, Log { base: LogBase }, SymLog { base: LogBase } }
+
+@derive(Copy)
+priv struct Spot {
+    x: f64
+    row: u64
+    y: f64
+}
+
+priv fn create_heatmap(tables: [frame.Table], x: BucketsX, y: BucketsY) -> Vec<frame.Table> fails { Invalid } {
+    let made: Vec<frame.Table> = []
+    for source in sources_of(tables) {
+        let spots: Vec<Spot> = []
+        let timed = false
+        for table in tables {
+            if table.source != source { continue }
+            if table.first_of(.Time).is_some() { timed = true }
+            spots.append_move(spots_of(table))
+        }
+        if !spots.is_empty() { made.push(frame.Table.new(source, heatmap_fields(spots, timed, x, y)?)) }
+    }
+    made
+}
+
+priv fn spots_of(table: frame.Table) -> Vec<Spot> {
+    let across = first_index(table, .Time)
+    if across.is_none() && table.fields.count({ field => field.kind == .Number }) > 1 { across = first_index(table, .Number) }
+    let spots: Vec<Spot> = []
+    for i in 0..table.fields.len() {
+        if table.fields[i].kind != .Number || across == .Some(i) { continue }
+        for row in 0..table.fields[i].cells.len() {
+            let x: Option<f64> = if across is .Some(at) { table.fields[at].cell(row).as_number() } else { .Some(row.to_f64()) }
+            let .Some(place) = x else { continue }
+            let .Some(value) = table.fields[i].cell(row).as_number() else { continue }
+            if std.f64.is_finite(place) && std.f64.is_finite(value) { spots.push(Spot { x: place, row, y: value }) }
+        }
+    }
+    spots
+}
+
+priv fn heatmap_fields(spots: [Spot], timed: bool, x: BucketsX, y: BucketsY) -> Vec<frame.Field> fails { Invalid } {
+    let columns = columns_across(spots, timed, x)?
+    let height = if y is .Linear { size } { size ?? natural_size(spread([spot.y for spot in spots])) } else { 1.0 }
+    if !(height > 0.0) { fail Invalid { reason: "a bucket needs a size above zero" } }
+    let places: Map<str, u64> = Map.new()
+    let found: Vec<(f64, f64, f64, f64, u64)> = []
+    for i in 0..spots.len() {
+        let .Some((low, high)) = bucket_up(spots[i].y, y, height) else { continue }
+        let (left, right) = columns[i]
+        let key = "$left|$low"
+        if places.lookup(key) is .Some(at) {
+            found[at].4 += 1
+        } else {
+            places.insert(key, found.len())
+            found.push((left, right, low, high, 1))
+        }
+    }
+    found.sort_by({ (a: (f64, f64, f64, f64, u64), b: (f64, f64, f64, f64, u64)) -> std.Ordering =>
+        if a.0 == b.0 { compare_numbers(a.2, b.2) } else { compare_numbers(a.0, b.0) }
+    })
+    let kind: frame.Kind = if timed { .Time } else { .Number }
+    [
+        frame.Field.new("xMin", kind, [across_cell(one.0, timed) for one in found])
+        frame.Field.new("xMax", kind, [across_cell(one.1, timed) for one in found])
+        frame.Field.new("yMin", .Number, [number_of(one.2) for one in found])
+        frame.Field.new("yMax", .Number, [number_of(one.3) for one in found])
+        frame.Field.new("Count", .Number, [number_of(one.4.to_f64()) for one in found])
+    ]
+}
+
+priv fn across_cell(value: f64, timed: bool) -> frame.Cell { if timed { time_cell(value) } else { number_of(value) } }
+
+priv fn columns_across(spots: [Spot], timed: bool, x: BucketsX) -> Vec<(f64, f64)> fails { Invalid } {
+    if x is .Count { elements } { return columns_by_count(spots, elements)? }
+    let width = natural_size(spread([spot.x for spot in spots]))
+    if timed { width = window.round_step(width.to_i64()).to_f64() }
+    if x is .Size { text } {
+        width = if timed { duration_of(text)? } else { to_number(text_of(text)) ?? 0.0 }
+    }
+    if !(width > 0.0) { fail Invalid { reason: "a bucket needs a size above zero" } }
+    let columns: Vec<(f64, f64)> = []
+    for spot in spots {
+        let start = std.f64.floor(spot.x / width) * width
+        columns.push((start, start + width))
+    }
+    columns
+}
+
+priv fn duration_of(text: str) -> f64 fails { Invalid } {
+    let ms = window.parse_duration(text.trim()) catch { std.Malformed { .. } => fail Invalid { reason: "$text is not a duration" } }
+    ms.to_f64()
+}
+
+priv fn columns_by_count(spots: [Spot], elements: u64) -> Vec<(f64, f64)> fails { Invalid } {
+    if elements == 0 { fail Invalid { reason: "a bucket holds at least one element" } }
+    let edges: Map<u64, (f64, f64)> = Map.new()
+    for spot in spots {
+        let bucket = spot.row / elements
+        let (low, high) = edges.lookup(bucket) ?? (spot.x, spot.x)
+        edges.insert(bucket, (std.f64.min(low, spot.x), std.f64.max(high, spot.x)))
+    }
+    [edges.lookup(spot.row / elements) ?? (spot.x, spot.x) for spot in spots]
+}
+
+priv fn bucket_up(value: f64, y: BucketsY, height: f64) -> Option<(f64, f64)> {
+    match y {
+        .Linear { .. } => {
+            let start = std.f64.floor(value / height) * height
+            .Some((start, start + height))
+        }
+        .Log { base } => {
+            if value <= 0.0 { return .None }
+            let step = power_below(value, base)
+            .Some((raised(base, step), raised(base, step + 1.0)))
+        }
+        .SymLog { base } => {
+            let size = std.f64.abs(value) + 1.0
+            let step = power_below(size, base)
+            let (near, far) = (raised(base, step) - 1.0, raised(base, step + 1.0) - 1.0)
+            .Some(if value < 0.0 { (-far, 0.0 - near) } else { (near, far) })
+        }
+    }
+}
+
+priv fn power_below(value: f64, base: LogBase) -> f64 {
+    let step = std.f64.floor(if base == .Two { std.f64.log2(value) } else { std.f64.log10(value) })
+    if raised(base, step + 1.0) <= value { return step + 1.0 }
+    if raised(base, step) > value { step - 1.0 } else { step }
+}
+
+priv fn raised(base: LogBase, step: f64) -> f64 { std.f64.pow(if base == .Two { 2.0 } else { 10.0 }, step) }
+
+priv fn spread(values: [f64]) -> f64 {
+    let (low, high) = bounds([values.to_vec()])
+    if low > high { 0.0 } else { high - low }
+}

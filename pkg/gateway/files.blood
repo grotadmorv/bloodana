@@ -1,0 +1,29 @@
+namespace gateway
+
+priv const MOST_BYTES: u64 = 8_388_608
+
+pub layer Files(move root: str): filedata.Reader needs { std.sys.Fs, http.Client } {
+    fn read(config: source.Config) -> str fails { source.Failure } {
+        if config.url.starts_with("http://") || config.url.starts_with("https://") { return upstream.download(config)? }
+        read_file(root, config.url)?
+    }
+}
+
+priv fn read_file(root: str, name: str) -> str needs { std.sys.Fs } fails { source.Failure } {
+    if root.is_empty() { fail source.Failure { reason: "this server reads no local file, use an http:// or https:// address" } }
+    if name.is_empty() || name.starts_with("/") || name.contains("\0") || name.split("/").contains("..") {
+        fail source.Failure { reason: "the file must be a name inside the data folder of the server" }
+    }
+    let bytes = try {
+        let folder = std.sys.Fs.resolve(root)?
+        let path = std.sys.Fs.resolve("$folder/$name")?
+        if !path.starts_with("$folder/") {
+            fail source.Failure { reason: "the file must be inside the data folder of the server" }
+        }
+        std.sys.Fs.read_regular_bounded_nofollow(path, MOST_BYTES)?
+    } catch {
+        source.Failure { reason } => fail source.Failure { reason }
+        std.sys.IoError { .. } => fail source.Failure { reason: "$name cannot be read, or is larger than ${MOST_BYTES / 1_048_576} MB" }
+    }
+    std.text.from_utf8_lossy(bytes.view_of())
+}

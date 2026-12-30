@@ -1,0 +1,70 @@
+namespace transform
+
+@derive(Eq, Show)
+pub struct Context {
+    pub scope: variable.Scope
+    pub local: window.Zone
+    pub zones: Vec<window.Zone> = []
+}
+
+pub fn Context.plain() -> Context { Context { scope: variable.Scope.empty(), local: window.Zone.utc() } }
+
+pub fn Context.zone(context: Context, name: str) -> window.Zone fails { Invalid } {
+    if name.is_empty() || name == "browser" { return context.local.clone() }
+    if name == "utc" || name == "UTC" { return window.Zone.utc() }
+    for zone in context.zones { if zone.name == name { return zone.clone() } }
+    fail Invalid { reason: "the time zone $name is not known" }
+}
+
+pub fn zone_names(transforms: [Transform]) -> Vec<str> {
+    let names: Vec<str> = []
+    for chosen in transforms {
+        let name = zone_name(chosen)
+        if window.is_zone_name(name) && name != "browser" && !names.contains(name) { names.push(name) }
+    }
+    names
+}
+
+priv fn zone_name(chosen: Transform) -> str {
+    match chosen {
+        .Convert { zone, .. } | .FormatTime { zone, .. } => zone.clone()
+        .Configured { step, .. } => zone_name(step)
+        _ => ""
+    }
+}
+
+priv fn apply_configured(
+    step: Transform, disabled: bool, only: str, name: str, tables: [frame.Table], context: Context,
+) -> Vec<frame.Table> fails { Invalid } {
+    if disabled { return tables.to_vec() }
+    let chosen = tables.to_vec()
+    let others: Vec<frame.Table> = []
+    if !only.is_empty() {
+        chosen = filter_by_source(tables, only)?
+        others = [table.clone() for table in tables if !chosen.contains(table)]
+    }
+    let made = step.apply_in(chosen, context)?
+    if !name.is_empty() && step.takes_name() && made.len() == 1 { made[0].source = name.clone() }
+    made.append_move(others)
+    made
+}
+
+pub fn Transform.takes_name(chosen: Transform) -> bool {
+    match chosen {
+        .Merge | .JoinByField { .. } | .JoinByLabels { .. } | .SeriesToRows | .Reduce { keep_shape: false, .. } => true
+        .Configured { step, .. } => step.takes_name()
+        _ => false
+    }
+}
+
+pub fn check_names(transforms: [Transform], queries: Vec<str>) fails { Invalid } {
+    let taken = queries.clone()
+    for chosen in transforms {
+        let .Configured { name, .. } = chosen else { continue }
+        if name.is_empty() { continue }
+        if !chosen.takes_name() { fail Invalid { reason: "this transformation takes no name" } }
+        if !variable.Scope.names_in(name).is_empty() { fail Invalid { reason: "the name $name holds a variable" } }
+        if taken.contains(name) { fail Invalid { reason: "the name $name is already used" } }
+        taken.push(name.clone())
+    }
+}

@@ -1,0 +1,168 @@
+namespace upstream
+
+priv const MEGABYTE: u64 = 1_048_576
+priv const LONGEST_REASON: u64 = 400
+
+@derive(Copy, Eq, Show)
+pub enum Verb { Get, Post }
+
+@derive(Eq, Show)
+pub struct Call {
+    pub verb: Verb
+    pub path: str
+    pub params: Vec<(str, str)>
+    pub headers: Vec<(str, str)>
+}
+
+pub fn Call.get(path: str, params: [(str, str)]) -> Call {
+    Call { verb: .Get, path: path.clone(), params: params.to_vec(), headers: [] }
+}
+
+pub fn Call.post(path: str, params: [(str, str)]) -> Call {
+    Call { verb: .Post, path: path.clone(), params: params.to_vec(), headers: [] }
+}
+
+pub fn send(config: source.Config, call: Call) -> str needs { http.Client } fails { source.Failure } {
+    let base = base_of(config.url)?
+    let form = encode_form(call.params)
+    let url = if call.verb == .Post || form.is_empty() { "$base${call.path}" } else { "$base${call.path}?$form" }
+    let request = match call.verb {
+        .Get => http.ClientRequest.get(url)
+        .Post => http.ClientRequest.post(url).with_text_body(form)
+    }
+    let headers = call.headers.clone()
+    headers.push(("Accept", "application/json"))
+    if call.verb == .Post { headers.push(("Content-Type", "application/x-www-form-urlencoded")) }
+    receive(config, move request, headers)?
+}
+
+pub fn download(config: source.Config) -> str needs { http.Client } fails { source.Failure } {
+    check_address(config.url)?
+    receive(config, http.ClientRequest.get(config.url), [])?
+}
+
+pub fn scrub(text: str, config: source.Config) -> str {
+    if config.secret.is_empty() { return text.clone() }
+    let encoded = ""
+    std.enc.push_percent(mut encoded, config.secret, .Form)
+    let basic = basic_token(config)
+    text.replace(config.secret, "***").replace(encoded, "***").replace(basic, "***")
+}
+
+pub fn encode_form(params: [(str, str)]) -> str {
+    let out = ""
+    for param in params {
+        if !out.is_empty() { out.push("&") }
+        std.enc.push_percent(mut out, param.0, .Form)
+        out.push("=")
+        std.enc.push_percent(mut out, param.1, .Form)
+    }
+    out
+}
+
+pub fn encode_segment(text: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, text, .Component)
+    out
+}
+
+priv fn receive(config: source.Config, move request: http.ClientRequest, headers: [(str, str)]) -> str
+    needs { http.Client } fails { source.Failure } {
+    let ready = authorize(config, move request, headers)?
+        .with_timeout(http.ClientTimeout { connect_ms: 5_000, total_ms: number_option(config, "timeout_seconds", 20, 60) * 1_000 })
+        .with_max_response_bytes(number_option(config, "max_megabytes", 8, 64) * MEGABYTE)
+    let response = try { http.Client.execute(ready)? } catch {
+        refused => fail source.Failure { reason: explain(refused) }
+    }
+    let body = std.text.from_utf8_lossy(response.bytes())
+    if response.is_ok() { return body }
+    fail source.Failure { reason: scrub(explain_status(response.status, body), config) }
+}
+
+priv fn authorize(config: source.Config, move request: http.ClientRequest, headers: [(str, str)]) -> http.ClientRequest
+    fails { source.Failure } {
+    let ready = move request
+    try {
+        for header in headers { ready = (move ready).with_header(header.0, header.1)? }
+        if !config.user.is_empty() {
+            ready = (move ready).with_header("Authorization", "Basic ${basic_token(config)}")?
+        } else if !config.secret.is_empty() {
+            ready = (move ready).with_bearer(config.secret)?
+        }
+    } catch {
+        _ => fail source.Failure { reason: "a header or the credentials hold a character that HTTP does not allow" }
+    }
+    ready
+}
+
+priv fn basic_token(config: source.Config) -> str {
+    std.enc.base64_str(std.bytes.of_str("${config.user}:${config.secret}"), .Standard)
+}
+
+priv fn number_option(config: source.Config, name: str, otherwise: u64, most: u64) -> u64 {
+    std.num.clamp(std.num.parse_u64(config.option(name, "$otherwise")) ?? otherwise, 1, most)
+}
+
+priv fn base_of(url: str) -> str fails { source.Failure } {
+    check_address(url)?
+    if url.contains("?") || url.contains("#") {
+        fail source.Failure { reason: "the address of the data source must not hold ? or #" }
+    }
+    url.trim_matches("/")
+}
+
+priv fn check_address(url: str) fails { source.Failure } {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        fail source.Failure { reason: "the address of the data source must start with http:// or https://" }
+    }
+    let parts = url.splitn("/", 4)
+    if parts.len() < 3 || parts[2].is_empty() { fail source.Failure { reason: "the address of the data source has no host" } }
+    if parts[2].contains("@") {
+        fail source.Failure { reason: "put the user name and the password in their own fields, not in the address" }
+    }
+}
+
+priv fn explain(refused: http.ClientError) -> str {
+    match refused {
+        .Request { kind, .. } => explain_request(kind)
+        .Response { kind: .BodyTooLarge { max, .. }, .. } => "the answer is larger than ${max / MEGABYTE} MB, narrow the query"
+        .Response { .. } => "the answer could not be read"
+    }
+}
+
+priv fn explain_request(kind: http.RequestError) -> str {
+    match kind {
+        .InvalidUrl { .. } => "the address of the data source is not valid"
+        .Dns { .. } => "the host of the data source is unknown"
+        .Connect { .. } => "the data source does not accept connections"
+        .Timeout { .. } => "the data source took too long to answer"
+        .Tls { .. } => "the certificate or the TLS connection was refused"
+        .Insecure => "http:// addresses are not allowed here"
+        .PrivateAddress { .. } => "private addresses are not allowed here"
+        .Cancelled => "the request was cancelled"
+        _ => "the connection to the data source failed"
+    }
+}
+
+@derive(std.Json)
+priv struct Refusal { error: str = "", message: str = "" }
+
+priv fn explain_status(status: u16, body: str) -> str {
+    let said = std.json.decode<Refusal>(body) catch { std.json.Bad { .. } => Refusal { error: if is_plain(body) { body.trim() } else { "" } } }
+    let words = if said.error.is_empty() { said.message.clone() } else { said.error.clone() }
+    let summary = match status {
+        401 => "the data source asks for valid credentials (401)"
+        403 => "the data source refuses these credentials (403)"
+        404 => "the data source does not know this address (404)"
+        429 => "the data source receives too many requests (429)"
+        _ => if status >= 300 && status < 400 {
+            "the data source redirects elsewhere ($status), use its final address"
+        } else {
+            "the data source answered $status"
+        }
+    }
+    if words.is_empty() { return summary }
+    "$summary: ${words[0..words.floor_char_boundary(std.num.min(words.len(), LONGEST_REASON))]}"
+}
+
+priv fn is_plain(body: str) -> bool { body.len() <= LONGEST_REASON && !body.contains("<") }

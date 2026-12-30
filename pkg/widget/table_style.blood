@@ -61,5 +61,10 @@ a.wd-step:hover{color:var(--text);background:var(--raised)}
 .wd-choices{display:grid;gap:4px;max-height:160px;overflow:auto}
 .wd-choices label{display:flex;gap:8px;align-items:center;cursor:pointer}
 .wd-pop input[type=checkbox]{accent-color:var(--accent)}
+.wd-table tbody tr.wd-nest>td{height:auto;padding:0 10px 0 22px;background:none}
+.wd-nest summary{padding:4px 0;cursor:pointer;color:var(--muted);font-size:.75rem}
+.wd-nest summary:hover{color:var(--text)}
+.wd-nest .wd-table{margin:0 0 10px;table-layout:auto}
+.wd-nest .wd-table thead th{position:static}
 .wd-inspect .wd-pop{width:max-content}
 "#

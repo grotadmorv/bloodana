@@ -1,0 +1,58 @@
+namespace filedata
+
+@derive(Eq, Show)
+priv enum Hop { Key { name: str }, Index { at: u64 } }
+
+pub fn select(root: std.json.Value, selector: str) -> std.json.Value fails { source.Failure } {
+    let current = root.clone()
+    for hop in parse_selector(selector)? {
+        let next = match hop {
+            .Key { name } => current.get_first_view(name)
+            .Index { at } => current.at_view(at)
+        }
+        let .Some(found) = next else { fail source.Failure { reason: "the JSON has nothing at ${show_hop(hop)}" } }
+        current = found.to_owned()
+    }
+    current
+}
+
+priv fn parse_selector(text: str) -> Vec<Hop> fails { source.Failure } {
+    let path = text.trim()
+    let hops: Vec<Hop> = []
+    let at: u64 = if path.starts_with("$$") { 1 } else { 0 }
+    while at < path.len() {
+        if hops.len() == 32 { fail source.Failure { reason: "the selector is too long" } }
+        if path.byte(at) == 46 {
+            at += 1
+        } else if path.byte(at) == 91 {
+            let close = path.find_from("]", at) catch {
+                std.NotFound { .. } => fail source.Failure { reason: "a bracket is not closed in the selector" }
+            }
+            hops.push(bracketed(path[at + 1..close].trim())?)
+            at = close + 1
+        } else {
+            let end = at
+            while end < path.len() && path.byte(end) != 46 && path.byte(end) != 91 { end += 1 }
+            hops.push(.Key { name: path[at..end].trim() })
+            at = end
+        }
+    }
+    hops
+}
+
+priv fn bracketed(inside: str) -> Hop fails { source.Failure } {
+    if inside.len() >= 2 && (inside.starts_with("\"") || inside.starts_with("'")) {
+        return .Key { name: inside[1..inside.len() - 1].clone() }
+    }
+    let at = std.num.parse_u64(inside) catch {
+        std.Malformed { .. } | std.Overflow { .. } => fail source.Failure { reason: "[$inside] is not an index in the selector" }
+    }
+    .Index { at }
+}
+
+priv fn show_hop(hop: Hop) -> str {
+    match hop {
+        .Key { name } => name.clone()
+        .Index { at } => "[$at]"
+    }
+}

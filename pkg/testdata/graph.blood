@@ -1,0 +1,66 @@
+namespace testdata
+
+pub fn node_graph(query: source.Query) -> Vec<frame.Table> {
+    let ids: Vec<str> = ["gateway", "api", "auth", "orders", "payments", "database", "cache", "queue"]
+    let kinds: Vec<str> = ["edge", "service", "service", "service", "service", "storage", "storage", "storage"]
+    let errors: Vec<f64> = [0.01, 0.04, 0.0, 0.12, 0.31, 0.02, 0.0, 0.05]
+    let rates: Vec<f64> = [420.0, 390.0, 120.0, 210.0, 64.0, 510.0, 830.0, 75.0]
+    let nodes = frame.Table.new(query.ref_id, [
+        texts("id", ids)
+        texts("title", ids)
+        texts("subtitle", kinds)
+        numbers("mainstat", rates)
+        texts("secondarystat", ["${std.f64.round(rate * 100.0)}% errors" for rate in errors])
+        numbers("arc__success", [round2(1.0 - rate) for rate in errors])
+        numbers("arc__errors", errors)
+        texts("detail__kind", kinds)
+    ])
+    nodes.name = "nodes"
+    let links: Vec<(str, str, f64)> = [
+        ("gateway", "api", 390.0), ("api", "auth", 120.0), ("api", "orders", 210.0), ("orders", "payments", 64.0)
+        ("orders", "database", 180.0), ("payments", "database", 60.0), ("auth", "cache", 118.0), ("api", "cache", 300.0)
+        ("orders", "queue", 75.0)
+    ]
+    let edges = frame.Table.new(query.ref_id, [
+        texts("id", ["${link.0}-${link.1}" for link in links])
+        texts("source", [link.0.clone() for link in links])
+        texts("target", [link.1.clone() for link in links])
+        numbers("mainstat", [link.2 for link in links])
+    ])
+    edges.name = "edges"
+    [nodes, edges]
+}
+
+pub fn flame_graph(query: source.Query) -> frame.Table {
+    let calls: Vec<(f64, str, f64, f64)> = [
+        (0.0, "total", 1_000.0, 10.0), (1.0, "main.serve", 720.0, 30.0), (2.0, "http.handle", 640.0, 40.0)
+        (3.0, "orders.list", 380.0, 60.0), (4.0, "sql.query", 260.0, 200.0), (5.0, "net.read", 60.0, 60.0)
+        (4.0, "json.encode", 60.0, 60.0), (3.0, "auth.check", 220.0, 90.0), (4.0, "crypto.hash", 130.0, 130.0)
+        (2.0, "http.log", 50.0, 50.0), (1.0, "gc.sweep", 180.0, 180.0), (1.0, "timer.run", 90.0, 90.0)
+    ]
+    frame.Table.new(query.ref_id, [
+        numbers("level", [call.0 for call in calls]), numbers("value", [call.2 for call in calls])
+        numbers("self", [call.3 for call in calls]), texts("label", [call.1.clone() for call in calls])
+    ])
+}
+
+pub fn trace(query: source.Query, request: source.Request) -> frame.Table {
+    let spans: Vec<(str, str, str, str, i64, f64, str)> = [
+        ("a1", "", "GET /orders", "gateway", 0, 184.0, "ok"), ("b1", "a1", "authorize", "auth", 4, 22.0, "ok")
+        ("b2", "b1", "GET session", "cache", 8, 6.0, "ok"), ("c1", "a1", "list orders", "orders", 30, 148.0, "ok")
+        ("c2", "c1", "SELECT orders", "database", 36, 71.0, "ok"), ("c3", "c1", "price orders", "payments", 112, 58.0, "error")
+        ("c4", "c3", "SELECT prices", "database", 118, 40.0, "ok")
+    ]
+    let start = request.range.to_ms - window.MINUTE
+    frame.Table.new(query.ref_id, [
+        texts("traceID", ["4bf92f3577b34da6" for _ in spans])
+        texts("spanID", [span.0.clone() for span in spans])
+        texts("parentSpanID", [span.1.clone() for span in spans])
+        texts("operationName", [span.2.clone() for span in spans])
+        texts("serviceName", [span.3.clone() for span in spans])
+        frame.Field.new("startTime", .Time, [frame.Cell.Time { ms: start + span.4 } for span in spans])
+        numbers("duration", [span.5 for span in spans])
+        texts("status", [span.6.clone() for span in spans])
+        texts("tags", ["{\"status\":\"${span.6}\",\"service\":\"${span.3}\"}" for span in spans])
+    ])
+}

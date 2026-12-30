@@ -1,0 +1,66 @@
+namespace host
+
+priv const SECTOR: f64 = 512.0
+priv const MOST_DEVICES: u64 = 64
+
+pub fn read_disks(text: str, devices: Vec<str>) -> Vec<Raw> {
+    let all: Vec<Raw> = []
+    let seen: u64 = 0
+    for line in text.lines() {
+        let words = line.split_whitespace()
+        if words.len() < 14 || seen == MOST_DEVICES || is_virtual(words[2]) || !devices.contains(words[2]) { continue }
+        seen += 1
+        let counts = numbers_in(words[3..14])
+        let labels: Vec<(str, str)> = [("device", words[2].clone())]
+        all.push(Raw.new("disk_reads_per_second", labels, .PerSecond { count: counts[0], scale: 1.0 }))
+        all.push(Raw.new("disk_read_bytes_per_second", labels, .PerSecond { count: counts[2], scale: SECTOR }))
+        all.push(Raw.new("disk_writes_per_second", labels, .PerSecond { count: counts[4], scale: 1.0 }))
+        all.push(Raw.new("disk_written_bytes_per_second", labels, .PerSecond { count: counts[6], scale: SECTOR }))
+        all.push(Raw.gauge("disk_requests_in_flight", labels, counts[8]))
+        all.push(Raw.new("disk_busy_percent", labels, .PerSecond { count: counts[9], scale: 0.1 }))
+    }
+    all
+}
+
+priv fn is_virtual(device: str) -> bool {
+    device.starts_with("loop") || device.starts_with("ram") || device.starts_with("zram")
+}
+
+pub fn read_network(text: str) -> Vec<Raw> {
+    let all: Vec<Raw> = []
+    let seen: u64 = 0
+    for line in text.lines() {
+        let colon = line.rfind(":") catch { std.NotFound { .. } => continue }
+        let counts = numbers_in(line[colon + 1..line.len()].split_whitespace())
+        if counts.len() < 16 || seen == MOST_DEVICES { continue }
+        seen += 1
+        let interface = line[0..colon].trim()
+        for (at, direction) in [(0u64, "received"), (8u64, "sent")] {
+            let labels: Vec<(str, str)> = [("interface", interface.clone())]
+            all.push(Raw.new("network_${direction}_bytes_per_second", labels, .PerSecond { count: counts[at], scale: 1.0 }))
+            all.push(Raw.new("network_${direction}_packets_per_second", labels, .PerSecond { count: counts[at + 1], scale: 1.0 }))
+            labels.push(("direction", direction.clone()))
+            all.push(Raw.new("network_errors_per_second", labels, .PerSecond { count: counts[at + 2], scale: 1.0 }))
+            all.push(Raw.new("network_drops_per_second", labels, .PerSecond { count: counts[at + 3], scale: 1.0 }))
+        }
+    }
+    all
+}
+
+pub fn read_filesystems(text: str) -> Vec<Raw> {
+    let all: Vec<Raw> = []
+    let seen: u64 = 0
+    for line in text.lines() {
+        let words = line.split_whitespace()
+        if words.len() < 6 || seen == MOST_DEVICES || !words[0].starts_with("/") || words[0].starts_with("/dev/loop") { continue }
+        seen += 1
+        let sizes = numbers_in(words[1..4])
+        let labels: Vec<(str, str)> = [("device", words[0].clone()), ("mount", std.text.join(words[5..words.len()].to_vec(), " "))]
+        let usable = sizes[1] + sizes[2]
+        all.push(Raw.gauge("filesystem_size_bytes", labels, sizes[0] * 1_024.0))
+        all.push(Raw.gauge("filesystem_used_bytes", labels, sizes[1] * 1_024.0))
+        all.push(Raw.gauge("filesystem_available_bytes", labels, sizes[2] * 1_024.0))
+        all.push(Raw.gauge("filesystem_used_percent", labels, if usable > 0.0 { sizes[1] / usable * 100.0 } else { 0.0 }))
+    }
+    all
+}

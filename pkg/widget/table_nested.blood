@@ -1,0 +1,53 @@
+namespace widget
+
+priv const MOST_NESTED_ROWS: u64 = 5_000
+priv const MOST_NESTED_COLUMNS: u64 = 50
+
+priv fn holds_tables(field: frame.Field) -> bool {
+    for cell in field.cells { if cell is .Nested { .. } { return true } }
+    false
+}
+
+priv fn put_nested_rows(mut out: str, panel: dashboard.Panel, table: frame.Table, row: u64, columns: [Column], shared_by: u64, view: dashboard.View) {
+    for at in 0..table.fields.len() {
+        if row >= table.fields[at].cells.len() { continue }
+        let .Nested { table: inner } = table.fields[at].cell(row) else { continue }
+        let settings = columns[at].settings
+        let across = columns.to_vec().filter { column => !is_hidden(column) }.len() + if flag(panel.options, "show_row_numbers", false) { 1 } else { 0 }
+        out.push("<tr class=\"wd-nest\"><td colspan=\"${std.num.max(across, 1)}\">")
+        out.push(if flag(settings, "nested_expanded", false) { "<details open>" } else { "<details>" })
+        put(mut out, "summary", "", if inner.rows() == 1 { "1 row" } else { "${inner.rows()} rows" })
+        put_inner_table(mut out, panel, inner, flag(settings, "nested_headers", true), std.num.max(MOST_NESTED_ROWS / std.num.max(shared_by, 1), 10), view)
+        out.push("</details></td></tr>")
+    }
+}
+
+priv fn put_inner_table(mut out: str, panel: dashboard.Panel, table: frame.Table, headers: bool, most: u64, view: dashboard.View) {
+    let columns = [column_of(panel, table, at) for at in 0..std.num.min(table.fields.len(), MOST_NESTED_COLUMNS)]
+    let shown = [at for at in 0..columns.len() if !is_hidden(columns[at]) && !holds_tables(table.fields[at])]
+    if table.rows() == 0 || shown.is_empty() { return }
+    out.push("<table class=\"wd-table\">")
+    if headers {
+        out.push("<thead><tr>")
+        for at in shown {
+            open(mut out, "th", [("scope", "col"), ("class", cell_class(columns[at], table.fields[at]))])
+            say(mut out, columns[at].title)
+            out.push("</th>")
+        }
+        out.push("</tr></thead>")
+    }
+    out.push("<tbody>")
+    for row in 0..std.num.min(table.rows(), most) {
+        out.push("<tr>")
+        for at in shown {
+            let filled = cell_kind(columns[at]) == "color_background"
+            let paint = if filled { " ${background_class(columns[at], table.fields[at].cell(row), view)}" } else { "" }
+            open(mut out, "td", [("class", "${cell_class(columns[at], table.fields[at])}$paint")])
+            put_cell(mut out, table, row, at, columns, view, "")
+            out.push("</td>")
+        }
+        out.push("</tr>")
+    }
+    out.push("</tbody></table>")
+    if table.rows() > most { put(mut out, "p", "wd-foot", "$most of ${table.rows()} rows shown.") }
+}

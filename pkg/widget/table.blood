@@ -20,6 +20,7 @@ priv fn draw_table(mut out: str, panel: dashboard.Panel, tables: [frame.Table], 
         return
     }
     let columns = [column_of(panel, table, at) for at in 0..table.fields.len()]
+    for at in 0..columns.len() { if holds_tables(table.fields[at]) { columns[at].settings.insert("hidden", "true") } }
     let asked = state(panel, "sort")
     let sorts = sorts_in(if asked.is_empty() { panel.option("sort_by", "") } else { asked }, table)
     let rows = [row for row in 0..table.rows()]
@@ -252,6 +253,7 @@ priv fn put_body(mut out: str, panel: dashboard.Panel, table: frame.Table, colum
             out.push("</td>")
         }
         out.push("</tr>")
+        put_nested_rows(mut out, panel, table, row, columns, page.rows.len(), view)
     }
     out.push("</tbody>")
 }

@@ -11,6 +11,8 @@ priv fn cell_text(cell: frame.Cell) -> str {
         .Text { value } => value.clone()
         .Truth { value } => if value { "true" } else { "false" }
         .Time { ms } => "$ms"
+        .Sparkline { value, .. } => cell_text(frame.Cell.of(value))
+        .Nested { table } => "${table.rows()} rows"
     }
 }
 
@@ -42,8 +44,8 @@ priv fn kind_of(cells: [frame.Cell]) -> frame.Kind {
     for cell in cells {
         let own: frame.Kind = match cell {
             .Null => continue
-            .Number { .. } => .Number
-            .Text { .. } => .Text
+            .Number { .. } | .Sparkline { .. } => .Number
+            .Text { .. } | .Nested { .. } => .Text
             .Truth { .. } => .Truth
             .Time { .. } => .Time
         }

@@ -63,7 +63,7 @@ priv fn to_number(cell: frame.Cell) -> Option<frame.Cell> {
             let number = std.num.parse_f64(trimmed) catch { std.Malformed { .. } => return .None }
             if std.f64.is_finite(number) { .Some(.Number { value: number }) } else { .None }
         }
-        .Null | .Truth { .. } | .Time { .. } => .None
+        _ => .None
     }
 }
 
@@ -75,7 +75,7 @@ priv fn to_truth(cell: frame.Cell) -> Option<frame.Cell> {
             "false" => .Some(.Truth { value: false })
             _ => .None
         }
-        .Null | .Number { .. } | .Time { .. } => .None
+        _ => .None
     }
 }
 
@@ -97,7 +97,7 @@ priv fn to_text(cell: frame.Cell) -> frame.Cell {
         .Number { value } => .Text { value: "$value" }
         .Truth { value } => .Text { value: "$value" }
         .Time { ms } => .Text { value: "$ms" }
-        .Null | .Text { .. } => cell.clone()
+        _ => cell.clone()
     }
 }
 

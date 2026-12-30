@@ -1,0 +1,127 @@
+namespace testdata
+
+priv const STATES: [str; 4] = ["up", "up", "degraded", "down"]
+priv const SERVICES: [str; 4] = ["api", "worker", "database", "cache"]
+
+pub fn random_walk_table(query: source.Query, request: source.Request) -> frame.Table {
+    let all = moments(request)
+    let seed = seed_of(query.ref_id)
+    let values = [round2(50.0 + walk(seed, at) * number(query, "spread", 1.0)) for at in all]
+    let margins = [1.0 + chance(seed, at.to_u64()) * 4.0 for at in all]
+    let least: Vec<f64> = []
+    let most: Vec<f64> = []
+    let info: Vec<str> = []
+    for i in 0..values.len() {
+        least.push(round2(values[i] - margins[i]))
+        most.push(round2(values[i] + margins[i]))
+        info.push(if values[i] >= 50.0 { "up" } else { "down" })
+    }
+    frame.Table.new(query.ref_id, [times(all), numbers("Value", values), numbers("Min", least), numbers("Max", most), texts("Info", info)])
+}
+
+pub fn static_table(query: source.Query, request: source.Request) -> frame.Table {
+    let hosts: Vec<str> = ["web-1", "web-2", "db-1", "cache-1", "queue-1"]
+    let loads: Vec<f64> = [0.42, 1.75, 3.2, 0.08, 0.9]
+    let seen = [request.range.to_ms - i.to_i64() * window.MINUTE for i in 0..hosts.len()]
+    frame.Table.new(query.ref_id, [
+        times(seen)
+        texts("Host", hosts)
+        texts("Zone", ["eu", "us", "eu", "us", "eu"])
+        numbers("Load", loads)
+        numbers("Memory", [2.1e9, 3.9e9, 1.4e10, 6.5e8, 1.2e9])
+        frame.Field.new("Healthy", .Truth, [frame.Cell.Truth { value: load < 3.0 } for load in loads])
+    ])
+}
+
+pub fn states(query: source.Query, request: source.Request) -> frame.Table {
+    let all = moments(request)
+    let slot = std.num.max(std.num.max(request.range.length_ms(), 0) / 12, 1)
+    let fields: Vec<frame.Field> = [times(all)]
+    for service in SERVICES {
+        let seed = seed_of(service)
+        fields.push(texts(service, [STATES[pick(seed, (std.num.max(at, 0) / slot).to_u64(), STATES.len())].clone() for at in all]))
+    }
+    frame.Table.new(query.ref_id, fields)
+}
+
+pub fn ohlc(query: source.Query, request: source.Request) -> frame.Table {
+    let coarse = source.Request { max_points: std.num.min(request.max_points, 120), ..request }
+    let all = moments(coarse)
+    let seed = seed_of(query.ref_id)
+    let step = coarse.step_ms(1, std.num.clamp(coarse.max_points, 1, MOST_POINTS))
+    let open: Vec<f64> = []
+    let high: Vec<f64> = []
+    let low: Vec<f64> = []
+    let close: Vec<f64> = []
+    let volume: Vec<f64> = []
+    for at in all {
+        let first = round2(100.0 + walk(seed, at))
+        let last = round2(100.0 + walk(seed, at + step))
+        let reach = chance(seed, at.to_u64())
+        open.push(first)
+        close.push(last)
+        high.push(round2(std.num.max(first, last) + reach))
+        low.push(round2(std.num.min(first, last) - chance(seed + 1, at.to_u64())))
+        volume.push(std.f64.round(500.0 + reach * 4_500.0))
+    }
+    frame.Table.new(query.ref_id, [
+        times(all), numbers("open", open), numbers("high", high), numbers("low", low), numbers("close", close)
+        numbers("volume", volume)
+    ])
+}
+
+pub fn scatter(query: source.Query) -> frame.Table {
+    let many = count(query, "points", 120, 2_000)
+    let seed = seed_of(query.ref_id)
+    let x = [round2(chance(seed, i * 3) * 100.0) for i in 0..many]
+    let y: Vec<f64> = []
+    for i in 0..many { y.push(round2(x[i] * 0.6 + chance(seed, i * 3 + 1) * 40.0)) }
+    frame.Table.new(query.ref_id, [
+        numbers("x", x), numbers("y", y), numbers("size", [round2(2.0 + chance(seed, i * 3 + 2) * 18.0) for i in 0..many])
+        texts("group", [if i % 2 == 0 { "even" } else { "odd" } for i in 0..many])
+    ])
+}
+
+pub fn trend(query: source.Query) -> frame.Table {
+    let speeds = [i.to_f64() * 250.0 for i in 4..33]
+    let torque = [round2(420.0 - std.f64.pow((speed - 4_500.0) / 260.0, 2.0)) for speed in speeds]
+    let power: Vec<f64> = []
+    for i in 0..speeds.len() { power.push(round2(torque[i] * speeds[i] / 9_549.0)) }
+    frame.Table.new(query.ref_id, [numbers("rpm", speeds), numbers("torque", torque), numbers("power", power)])
+}
+
+pub fn heatmap(query: source.Query, request: source.Request, exponential: bool) -> frame.Table {
+    let coarse = source.Request { max_points: std.num.min(request.max_points, 200), ..request }
+    let all = moments(coarse)
+    let fields: Vec<frame.Field> = [times(all)]
+    for bucket in 0u64..10 {
+        let limit = if exponential { std.f64.exp2(bucket.to_f64()) } else { (bucket + 1).to_f64() * 10.0 }
+        let seed = mix(seed_of(query.ref_id), bucket)
+        let middle = 1.0 - std.f64.abs(bucket.to_f64() - 4.5) / 6.0
+        fields.push(numbers("$limit", [std.f64.floor(chance(seed, at.to_u64()) * 40.0 * middle) for at in all]))
+    }
+    frame.Table.new(query.ref_id, fields)
+}
+
+pub fn annotations(query: source.Query, request: source.Request) -> frame.Table {
+    let many = count(query, "count", 5, 100)
+    let gap = std.num.max(request.range.length_ms(), 0) / (many + 1).to_i64()
+    let starts = [request.range.from_ms + gap * (i + 1).to_i64() for i in 0..many]
+    let ends = [if i % 2 == 0 { starts[i] } else { starts[i] + gap / 3 } for i in 0..many]
+    frame.Table.new(query.ref_id, [
+        frame.Field.new("time", .Time, [frame.Cell.Time { ms } for ms in starts])
+        frame.Field.new("timeEnd", .Time, [frame.Cell.Time { ms } for ms in ends])
+        texts("title", [if i % 2 == 0 { "Deployment ${i + 1}" } else { "Incident ${i + 1}" } for i in 0..many])
+        texts("text", [if i % 2 == 0 { "Version 1.$i is live" } else { "Errors above the limit" } for i in 0..many])
+        texts("tags", [if i % 2 == 0 { "deploy,api" } else { "incident" } for i in 0..many])
+    ])
+}
+
+pub fn places(query: source.Query) -> frame.Table {
+    frame.Table.new(query.ref_id, [
+        texts("name", ["Paris", "London", "New York", "San Francisco", "Tokyo", "Sydney", "Dakar", "Rio de Janeiro"])
+        numbers("latitude", [48.8566, 51.5072, 40.7128, 37.7749, 35.6762, -33.8688, 14.7167, -22.9068])
+        numbers("longitude", [2.3522, -0.1276, -74.006, -122.4194, 139.6503, 151.2093, -17.4677, -43.1729])
+        numbers("value", [82.0, 64.0, 91.0, 47.0, 73.0, 28.0, 36.0, 55.0])
+    ])
+}

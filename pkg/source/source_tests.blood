@@ -18,13 +18,13 @@ test "a legend takes its labels" {
 }
 
 test "an automatic legend keeps what differs" {
-    let all: Vec<frame.Series> = [api_in("eu"), api_in("us")]
+    let all: Vec<frame.Table> = [api_in("eu"), api_in("us")]
     apply_legend(mut all, AUTO_LEGEND)
-    assert all[0].name == "eu"
+    assert all[0].fields[1].title() == "eu"
     assert all[1].name == "us"
-    let one: Vec<frame.Series> = [api_in("eu")]
+    let one: Vec<frame.Table> = [api_in("eu")]
     apply_legend(mut one, AUTO_LEGEND)
-    assert one[0].name == "{job=\"api\", zone=\"eu\"}"
+    assert one[0].fields[1].title() == "{job=\"api\", zone=\"eu\"}"
 }
 
 test "lookups read the variable functions" {
@@ -45,6 +45,7 @@ test "a step keeps the points under the limit" {
     assert empty.step_ms(0, 0) == 1
 }
 
-priv fn api_in(zone: str) -> frame.Series {
-    frame.Series.new("", frame.Labels.from_pairs([("job", "api"), ("zone", zone.clone())]), [])
+priv fn api_in(zone: str) -> frame.Table {
+    let labels = frame.Labels.from_pairs([("job", "api"), ("zone", zone.clone())])
+    frame.Table.from_series("A", frame.Series.new("", labels, []))
 }

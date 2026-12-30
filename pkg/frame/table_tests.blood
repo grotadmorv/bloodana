@@ -31,3 +31,11 @@ test "rows are picked in the order asked for" {
 test "a table without time has no series" {
     assert Table.new("A", [Field.new("x", .Number, [])]).to_series().is_empty()
 }
+
+test "a display name replaces the title and keeps the labels" {
+    let table = Table.from_series("A", Series.new("", Labels.from_pairs([("job", "api")]), [Point { at_ms: 1, value: .Some(2.0) }]))
+    table.fields[1].config.insert(DISPLAY_NAME.clone(), "API")
+    assert table.fields[1].title() == "API"
+    let kept = table.pick_rows([0]).fields[1].clone()
+    assert kept.labels.len() == 1
+}

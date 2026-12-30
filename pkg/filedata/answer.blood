@@ -17,11 +17,11 @@ pub fn values(config: source.Config, column: str) -> Vec<str> needs { Reader } f
     let found: Vec<str> = []
     for cell in field.cells {
         let text = match cell {
-            .Null => continue
             .Text { value } => value.clone()
             .Number { value } => "$value"
             .Truth { value } => "$value"
             .Time { ms } => "$ms"
+            _ => continue
         }
         if seen.insert(text.clone()) { found.push(text) }
     }

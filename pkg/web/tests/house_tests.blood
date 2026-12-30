@@ -71,7 +71,7 @@ priv fn send_plain(caller: Caller, path: str, pairs: [(str, str)]) -> http.Respo
 }
 
 priv fn send(caller: Caller, path: str, pairs: [(str, str)]) -> http.Response needs { http.App } {
-    let all: Vec<(str, str)> = [("token", caller.token.clone())]
+    let all: Vec<(str, str)> = [("token", "${std.text.repeat("0", 64)}${caller.token}")]
     for pair in pairs { all.push(pair.clone()) }
     send_plain(caller, path, all)
 }

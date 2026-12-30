@@ -1,0 +1,40 @@
+namespace web
+
+priv fn see_as(caller: Caller, path: str, accepted: str) -> http.Response needs { http.App } {
+    http.call(.Get, path, "Cookie: ${caller.cookies}\r\nAccept-Encoding: $accepted\r\n")
+}
+
+test "a page is compressed only for a browser that accepts it" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        let small = see_as(boss, "/d/one", "br, gzip;q=0.8")
+        assert small.header("content-encoding") == .Some("gzip")
+        assert small.header("vary") == .Some("Accept-Encoding")
+        assert small.header("content-security-policy").is_some()
+        assert small.content_type.starts_with("text/html")
+        assert small.body.as_bytes().len() * 2 < see(boss, "/d/one").body.as_bytes().len()
+        for refused in ["", "br", "gzip;q=0", "gzip; q=0.0"] { assert see_as(boss, "/d/one", refused).header("content-encoding").is_none() }
+        assert see_as(boss, "/d/one/share", "gzip").header("content-encoding").is_none()
+        assert see_as(boss, "/app.css", "gzip").header("content-encoding") == .Some("gzip")
+        assert (see_as(boss, "/app.css", "gzip").header("cache-control") ?? "").contains("immutable")
+        assert see_as(boss, "/icon.svg", "gzip").header("content-encoding").is_none()
+    }
+}
+
+test "the form token differs on each page and still opens the form" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        let first = value_of(fields_in(body_of(see(boss, "/profile"))), "token")
+        let second = value_of(fields_in(body_of(see(boss, "/profile"))), "token")
+        assert first != second
+        assert unmasked(first) == boss.token
+        assert unmasked(second) == boss.token
+        assert !first.contains(boss.token)
+        assert send_plain(boss, "/d/one/star", [("token", second)]).status == 303
+        for bad in ["", "x", boss.token.clone(), std.text.repeat("0", 128), std.text.repeat("z", 128), std.text.repeat("é", 64)] {
+            assert send_plain(boss, "/d/one/star", [("token", bad.clone())]).status == 403
+        }
+    }
+}

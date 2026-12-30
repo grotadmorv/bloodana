@@ -18,7 +18,8 @@ priv fn add_ways(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 priv fn answer_safely(settings: Settings, req: http.Request) -> http.Response needs { Reach } {
     let nonce = random_name()
     let answer = answer_to(settings, req, nonce)
-    protect(move answer, nonce)
+    let page = if req.route_id.to_u64() < WAYS.len() { WAYS[req.route_id.to_u64()].page } else { Page.Home }
+    packed(protect(move answer, nonce), req.header("accept-encoding") ?? "", page)
 }
 
 priv fn answer_to(settings: Settings, req: http.Request, nonce: str) -> http.Response needs { Reach } {
@@ -39,7 +40,7 @@ priv fn begin_visit(settings: Settings, req: http.Request, name: str, nonce: str
     let known_screen = cookie_of(req, SCREEN_COOKIE)
     Visit {
         page: .Home, path: std.text.from_utf8_slice(req.path()) ?? "/", slots: [], query: [], form: []
-        person: person_of(who), who, parents: Map.new(), token, nonce: nonce.clone(), session
+        person: person_of(who), who, parents: Map.new(), token: masked(token), nonce: nonce.clone(), session
         address: name.clone(), agent: req.header("user-agent") ?? "", now_ms
         stars: stars_in(cookie_of(req, STARS_COOKIE)), screen: if known_screen.is_empty() { 0 } else { screen_step(known_screen) }, offset_minutes: minutes_of(settings.zone, now_ms), zone: settings.zone.name.clone(), site_url: settings.url.clone()
     }
@@ -59,7 +60,7 @@ priv fn serve(settings: Settings, req: http.Request, mut visit: Visit) -> http.R
         return http.Response.empty(204).with_header("Set-Cookie", cookie_line(settings, SCREEN_COOKIE, "${screen_step(visit.slots[0])}", SESSION_SECONDS))
     }
     if way.page == .Login {
-        if !access.csrf_matches(visit.address, visit.sent("token")) { fail .Expired }
+        if !access.csrf_matches(visit.address, unmasked(visit.sent("token"))) { fail .Expired }
         return sign_in(settings, visit)
     }
     if way.gate != .Open {
@@ -69,7 +70,7 @@ priv fn serve(settings: Settings, req: http.Request, mut visit: Visit) -> http.R
         if !visit.is_known() && way.method == .Get { return redirect(address("/login", [("next", visit.path.clone())])) }
         fail .Forbidden
     }
-    if way.method == .Post && !visit.who.accepts_form(visit.sent("token")) { fail .Expired }
+    if way.method == .Post && !visit.who.accepts_form(unmasked(visit.sent("token"))) { fail .Expired }
     if RISKY.to_vec().contains(way.page) && needs_second_look(visit) { return ask_again(visit) }
     if way.page == .Logout { return sign_out(settings, visit)? }
     if way.page == .ChangePassword { return change_password(settings, visit)? }

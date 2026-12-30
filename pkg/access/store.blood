@@ -1,0 +1,89 @@
+namespace access
+
+pub service AccessStore {
+    fn directory() -> Directory fails { Refusal }
+    fn save(directory: Directory, based_on: u64) fails { Refusal }
+    fn open_session(session: Session) fails { Refusal }
+    fn session(key: str) -> Option<Session> fails { Refusal }
+    fn sessions_of(user_id: u64) -> Vec<Session> fails { Refusal }
+    fn touch_session(key: str, seen_ms: i64) fails { Refusal }
+    fn close_session(key: str) fails { Refusal }
+    fn close_sessions_of(user_id: u64) fails { Refusal }
+    fn begin_login(user_key: str, address_key: str, now_ms: i64) -> Admission
+    fn end_login(user_key: str, address_key: str, passed: bool)
+    fn note(event: Event) fails { Refusal }
+    fn sign_ins() -> Vec<Event> fails { Refusal }
+}
+
+pub struct State {
+    pub directory: Directory
+    pub sessions: Vec<Session>
+    pub sign_ins: Vec<Event>
+    pub throttle: Throttle
+}
+
+pub fn State.new() -> State {
+    State { directory: Directory.new(), sessions: [], sign_ins: [], throttle: Throttle.new() }
+}
+
+pub fn State.accepts(state: State, based_on: u64) -> bool { state.directory.version == based_on }
+
+pub fn State.open_session(mut state: State, session: Session) { admit_session(mut state.sessions, session.clone()) }
+
+pub fn State.session(state: State, key: str) -> Option<Session> {
+    for held in state.sessions { if held.key == key { return .Some(held.clone()) } }
+    .None
+}
+
+pub fn State.sessions_of(state: State, user_id: u64) -> Vec<Session> {
+    [held.clone() for held in state.sessions if held.user_id == user_id]
+}
+
+pub fn State.touch_session(mut state: State, key: str, seen_ms: i64) {
+    if state.sessions.find_index({ held => held.key == key }) is .Some(at) { state.sessions[at].seen_ms = seen_ms }
+}
+
+pub fn State.close_session(mut state: State, key: str) { state.sessions.retain { held => held.key != key } }
+
+pub fn State.close_sessions_of(mut state: State, user_id: u64) { state.sessions.retain { held => held.user_id != user_id } }
+
+pub fn State.note(mut state: State, event: Event) { remember(mut state.sign_ins, event.clone()) }
+
+pub layer AccessStore.Memory: AccessStore {
+    let held: std.sync.Shared<std.sync.Mutex<State>> = std.sync.Shared.new_mutex<State>(State.new())
+
+    fn directory() -> Directory { std.sync.Shared.with_mutex(held, { state => state.directory.clone() }) }
+
+    fn save(directory: Directory, based_on: u64) fails { Refusal } {
+        let accepted = std.sync.Shared.with_mutex(held, { mut state =>
+            let accepted = state.accepts(based_on)
+            if accepted { state.directory = directory.clone() }
+            accepted
+        })
+        if !accepted { fail Refusal.Conflict }
+    }
+
+    fn open_session(session: Session) { std.sync.Shared.with_mutex(held, { mut state => state.open_session(session) }) }
+
+    fn session(key: str) -> Option<Session> { std.sync.Shared.with_mutex(held, { state => state.session(key) }) }
+
+    fn sessions_of(user_id: u64) -> Vec<Session> { std.sync.Shared.with_mutex(held, { state => state.sessions_of(user_id) }) }
+
+    fn touch_session(key: str, seen_ms: i64) { std.sync.Shared.with_mutex(held, { mut state => state.touch_session(key, seen_ms) }) }
+
+    fn close_session(key: str) { std.sync.Shared.with_mutex(held, { mut state => state.close_session(key) }) }
+
+    fn close_sessions_of(user_id: u64) { std.sync.Shared.with_mutex(held, { mut state => state.close_sessions_of(user_id) }) }
+
+    fn begin_login(user_key: str, address_key: str, now_ms: i64) -> Admission {
+        std.sync.Shared.with_mutex(held, { mut state => state.throttle.begin(user_key, address_key, now_ms) })
+    }
+
+    fn end_login(user_key: str, address_key: str, passed: bool) {
+        std.sync.Shared.with_mutex(held, { mut state => state.throttle.finish(user_key, address_key, passed) })
+    }
+
+    fn note(event: Event) { std.sync.Shared.with_mutex(held, { mut state => state.note(event) }) }
+
+    fn sign_ins() -> Vec<Event> { std.sync.Shared.with_mutex(held, { state => state.sign_ins.clone() }) }
+}

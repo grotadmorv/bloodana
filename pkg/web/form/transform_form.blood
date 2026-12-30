@@ -22,14 +22,14 @@ priv fn kind_named(name: str) -> frame.Kind {
 
 priv fn calculation_choices() -> Vec<Choice> { [choice(item.name(), item.title()) for item in frame.Calculation.all()] }
 
-priv fn commas(items: Vec<str>) -> str { std.text.join(items, ", ") }
+priv fn commas(items: [str]) -> str { std.text.join(items.to_vec(), ", ") }
 
 priv fn calculation_names(items: [frame.Calculation]) -> Vec<str> { [item.name() for item in items] }
 
 priv fn transform_rows(transforms: [transform.Transform]) -> html.Html {
     let rows: Vec<html.Html> = []
     for at in 0..transforms.len() {
-        let kind = transform_kind(transforms[at])
+        let kind = transforms[at].id()
         let label = transform_label(kind)
         rows.push(html"""
             <div class="block"><div class="block-head"><h3>${at + 1}. $label</h3>${row_buttons("t", at, transforms.len(), label)}</div>
@@ -40,33 +40,148 @@ priv fn transform_rows(transforms: [transform.Transform]) -> html.Html {
 }
 
 priv fn transform_fields(chosen: transform.Transform, name: str) -> html.Html {
+    let (step, disabled, only, title) = match chosen {
+        .Configured { step, disabled, only, name: given } => (step.clone(), disabled, only.clone(), given.clone())
+        _ => (chosen.clone(), false, "", "")
+    }
+    html"""
+        ${step_fields(step, name)}
+        <details class="fold"><summary>When to apply</summary>${check("Turned off", "$name.disabled", disabled)}
+        <div class="row">${input("Only for queries", "$name.only", only, help: "A regular expression, for example A|B")}${input("Your name for this step", "$name.title", title)}</div></details>
+        """
+}
+
+priv fn aggregate_lines(aggregates: [transform.Aggregate]) -> str {
+    std.text.join(["${item.field}: ${commas(calculation_names(item.calculations))}" for item in aggregates], "\n")
+}
+
+priv fn group_fields(keys: [str], aggregates: [transform.Aggregate], name: str) -> html.Html {
+    html"${input("Group by", "$name.names", commas(keys))}${area("Calculations", "$name.lines", aggregate_lines(aggregates), 3, help: "One field per line, for example Value: mean, max")}"
+}
+
+priv fn convert_fields(field: str, to: str, format: str, zone: str, names: [str], name: str) -> html.Html {
+    html"""
+        <div class="row">${input("Field", "$name.field", field)}${select("Becomes", "$name.to", pairs_to_choices(TARGETS), to)}</div>
+        <div class="row">${input("Date format", "$name.format", format, help: "Only for a date written as text")}${input("Time zone", "$name.zone", zone, help: "For example Europe/Paris, empty: yours")}</div>
+        ${input("Allowed values", "$name.names", commas(names), help: "Only for a list of values, separated by commas")}
+        """
+}
+
+priv const TARGETS: [(str, str); 6] = [
+    ("time", "Time"), ("number", "Number"), ("text", "Text"), ("truth", "Yes or no"), ("enum", "One of a list of values"), ("json", "JSON")
+]
+
+priv const EXTRACTS: [(str, str); 5] = [
+    ("auto", "Found by itself"), ("json", "JSON"), ("key_value", "key=value pairs"), ("regex", "A regular expression"), ("delimited", "Separated values")
+]
+
+priv fn extract_parts(format: transform.ExtractFormat) -> (str, str) {
+    match format {
+        .Auto => ("auto", "")
+        .Json => ("json", "")
+        .KeyValue => ("key_value", "")
+        .Regex { pattern } => ("regex", pattern.clone())
+        .Delimited { separator } => ("delimited", separator.clone())
+    }
+}
+
+priv fn target_parts(target: transform.FieldChoice) -> (str, str) {
+    match target {
+        .Every => ("every", "")
+        .Named { name } => ("named", name.clone())
+        .Like { pattern } => ("like", pattern.clone())
+        .OfKind { kind } => ("of_kind", kind_name(kind))
+        .FromQuery { source } => ("from_query", source.clone())
+    }
+}
+
+priv fn heatmap_fields(x: transform.BucketsX, y: transform.BucketsY, name: str) -> html.Html {
+    let (across, across_value) = match x {
+        .Auto => ("auto", "")
+        .Size { text } => ("size", text.clone())
+        .Count { elements } => ("count", "$elements")
+    }
+    let (up, up_value) = match y {
+        .Linear { size } => ("linear", shown(size))
+        .Log { base } => (if base == .Two { "log2" } else { "log10" }, "")
+        .SymLog { base } => (if base == .Two { "symlog2" } else { "symlog10" }, "")
+    }
+    html"""
+        <div class="row">${select("Time buckets", "$name.x", [choice("auto", "Automatic"), choice("size", "Of a length"), choice("count", "A number of them")], across)}
+        ${input("Length or number", "$name.x_value", across_value, help: "For example 5m, or 30")}</div>
+        <div class="row">${select("Value buckets", "$name.y", [choice("linear", "Linear"), choice("log2", "Log 2"), choice("log10", "Log 10"), choice("symlog2", "Symmetric log 2"), choice("symlog10", "Symmetric log 10")], up)}
+        ${number("Size", "$name.size", up_value, help: "Empty: automatic")}</div>
+        """
+}
+
+priv fn step_fields(chosen: transform.Transform, name: str) -> html.Html {
     match chosen {
         .Calculate { calculation } => calculate_fields(calculation, name)
-        .Convert { field, kind } => html"<div class='row'>${input("Field", "$name.field", field)}${select("Becomes", "$name.to", pairs_to_choices(KINDS), kind_name(kind))}</div>"
-        .ExtractFields { field, keep } => html"${input("Field", "$name.field", field)}${check("Keep the original field", "$name.keep", keep)}"
+        .ConfigFromQuery { source, target, mappings } => {
+            let (kind, value) = target_parts(target)
+            html"""
+                ${input("Query that holds the settings", "$name.source", source, help: "For example B")}
+                <div class="row">${select("Apply to", "$name.mode", [choice("every", "Every field"), choice("named", "The field named"), choice("like", "Fields that match"), choice("of_kind", "Fields of type"), choice("from_query", "Fields of query")], kind)}${input("Which", "$name.target", value)}</div>
+                ${area("Mappings", "$name.lines", mapping_lines(mappings), 4, help: MAPPING_HELP)}
+                """
+        }
+        .Convert { field, kind, format, zone } => convert_fields(field, kind_name(kind), format, zone, [], name)
+        .ConvertToEnum { field, names } => convert_fields(field, "enum", "", "", names, name)
+        .ConvertToJson { field } => convert_fields(field, "json", "", "", [], name)
+        .CreateHeatmap { x, y } => heatmap_fields(x, y, name)
+        .ExtractFields { field, keep, format, paths, keep_time } => {
+            let (kind, value) = extract_parts(format)
+            let lines = std.text.join(["${path.path} = ${path.alias}" for path in paths], "\n")
+            html"""
+                <div class="row">${input("Field", "$name.field", field)}${select("Format", "$name.format", pairs_to_choices(EXTRACTS), kind)}${input("Expression or separator", "$name.pattern", value)}</div>
+                ${area("JSON paths", "$name.lines", lines, 3, help: "One per line, for example user.name = User")}
+                ${check("Keep the other fields", "$name.keep", keep)}${check("Keep the time", "$name.keep_time", keep_time)}
+                """
+        }
         .FilterBySource { pattern } => input("Keep queries", "$name.pattern", pattern, help: "A regular expression, for example A|B")
         .FilterByValue { conditions, all, exclude } => row_condition_fields(conditions, all, exclude, name)
-        .FilterFields { pattern, names } => html"${input("Names", "$name.names", commas(names), help: "Separated by commas")}${input("Or pattern", "$name.pattern", pattern)}"
-        .GroupBy { keys, aggregates } => {
-            let lines = std.text.join(["${item.field}: ${commas(calculation_names(item.calculations))}" for item in aggregates], "\n")
-            html"${input("Group by", "$name.names", commas(keys))}${area("Calculations", "$name.lines", lines, 3, help: "One field per line, for example Value: mean, max")}"
+        .FilterFields { pattern, names, variable } => html"${input("Names", "$name.names", commas(names), help: "Separated by commas")}<div class='row'>${input("Or pattern", "$name.pattern", pattern)}${input("Or a variable", "$name.variable", variable, help: "It holds the names to keep")}</div>"
+        .FormatText { field, style } => {
+            let (kind, start, end) = style_parts(style)
+            html"<div class='row'>${input("Field", "$name.field", field)}${select("Becomes", "$name.style", pairs_to_choices(STYLES), kind)}${number("Part from", "$name.start", start)}${number("Part to", "$name.end", end)}</div>"
         }
-        .GroupToMatrix { column, row, cell } => html"<div class='row'>${input("Columns from", "$name.column", column)}${input("Rows from", "$name.row", row)}${input("Cells from", "$name.cell", cell)}</div>"
+        .FormatTime { field, format, zone } => html"<div class='row'>${input("Time field", "$name.field", field)}${input("Format", "$name.format", format, help: "For example YYYY-MM-DD HH:mm")}${input("Time zone", "$name.zone", zone, help: "For example Europe/Paris, empty: yours")}</div>"
+        .GroupBy { keys, aggregates } => group_fields(keys, aggregates, name)
+        .GroupToMatrix { column, row, cell, empty } => html"<div class='row'>${input("Columns from", "$name.column", column)}${input("Rows from", "$name.row", row)}${input("Cells from", "$name.cell", cell)}${select("Empty cells", "$name.empty", pairs_to_choices(EMPTIES), empty_name(empty))}</div>"
+        .GroupToNested { keys, aggregates, headers, expanded } => html"${group_fields(keys, aggregates, name)}${check("Name the columns of the inner tables", "$name.headers", headers)}${check("Open the inner tables", "$name.expanded", expanded)}"
         .Histogram { size, offset, combine } => html"<div class='row'>${number("Bucket size", "$name.size", shown(size), help: "Empty: automatic")}${number("Offset", "$name.offset", display.show_number(offset, .None))}</div>${check("Combine every series", "$name.keep", combine)}"
-        .JoinByField { field, mode } => html"<div class='row'>${input("Field", "$name.field", field)}${select("Keep", "$name.mode", [choice("outer", "Every row"), choice("inner", "Rows found everywhere")], if mode == .Inner { "inner" } else { "outer" })}</div>"
+        .JoinByField { field, mode, keep_unjoined } => {
+            let kept = match mode {
+                .Inner => "inner"
+                .Outer => "outer"
+                .OuterTabular => "outer_tabular"
+            }
+            html"<div class='row'>${input("Field", "$name.field", field)}${select("Keep", "$name.mode", [choice("outer", "Every row, for series"), choice("outer_tabular", "Every row, for tables"), choice("inner", "Rows found everywhere")], kept)}</div>${check("Keep results without this field", "$name.keep", keep_unjoined)}"
+        }
+        .JoinByLabels { value, labels } => html"<div class='row'>${input("Label that names the values", "$name.field", value)}${input("Join on", "$name.names", commas(labels), help: "Labels. Empty: every shared label")}</div>"
         .LabelsToFields { mode, value_label } => html"<div class='row'>${select("Labels become", "$name.mode", [choice("columns", "Columns"), choice("rows", "Rows")], if mode == .Rows { "rows" } else { "columns" })}${input("Name values after", "$name.field", value_label)}</div>"
-        .Limit { rows } => number("Rows", "$name.rows", "$rows")
-        .Organize { order, hidden: concealed, renames } => {
+        .Limit { rows, from_end } => html"${number("Rows", "$name.rows", "$rows")}${check("Count from the end", "$name.keep", from_end)}"
+        .LookupFields { field, gazetteer } => html"<div class='row'>${input("Field", "$name.field", field)}${select("Look up in", "$name.mode", pairs_to_choices(GAZETTEERS), gazetteer_name(gazetteer))}</div>"
+        .Organize { order, hidden: concealed, renames, sort } => {
             let lines = std.text.join(["${item.field} = ${item.to}" for item in renames], "\n")
-            html"${input("Order", "$name.names", commas(order))}${input("Hide", "$name.hidden", commas(concealed))}${area("Rename", "$name.lines", lines, 3, help: "One per line, for example Value = CPU")}"
+            let sorting = [if item.descending { "-${item.label}" } else { item.label.clone() } for item in sort]
+            html"${input("Order", "$name.names", commas(order))}${input("Or order by labels", "$name.sort", commas(sorting), help: "Label names, with - for the reverse")}${input("Hide", "$name.hidden", commas(concealed))}${area("Rename", "$name.lines", lines, 3, help: "One per line, for example Value = CPU")}"
         }
         .PartitionByValues { keys } => input("Fields", "$name.names", commas(keys))
+        .PrepareSeries { shape } => select("Shape", "$name.mode", pairs_to_choices(SHAPES), shape_name(shape))
         .Reduce { calculations, keep_shape } => html"${select_many("Calculations", "$name.calculations", calculation_choices(), calculation_names(calculations))}${check("Keep the fields as columns", "$name.keep", keep_shape)}"
         .RenameByRegex { pattern, template } => html"<div class='row'>${input("Match", "$name.pattern", pattern)}${input("Replace with", "$name.template", template, help: "$$1 is the first group")}</div>"
-        .RowsToFields { name: from, value } => html"<div class='row'>${input("Names from", "$name.column", from)}${input("Values from", "$name.cell", value)}</div>"
+        .RowsToFields { name: from, value, mappings } => html"<div class='row'>${input("Names from", "$name.column", from)}${input("Values from", "$name.cell", value)}</div>${area("Other fields", "$name.lines", mapping_lines(mappings), 3, help: MAPPING_HELP)}"
+        .SeriesToTable { calculations } => {
+            let lines = std.text.join(["${item.source} = ${item.calculation.name()}" for item in calculations], "\n")
+            area("Value beside each line", "$name.lines", lines, 3, help: "One per query, for example A = max")
+        }
+        .Smooth { resolution } => number("Points to keep", "$name.rows", "$resolution")
         .SortBy { key } => html"${input("Field", "$name.field", key.field)}${check("Largest first", "$name.keep", key.descending)}"
+        .Spatial { action } => spatial_fields(action, name)
+        .Transpose { empty } => select("Empty cells", "$name.empty", pairs_to_choices(EMPTIES), empty_name(empty))
         .Trendline { degree, points } => html"<div class='row'>${number("Degree", "$name.degree", "$degree", help: "1 is a straight line")}${number("Points", "$name.rows", "$points")}</div>"
-        .Concatenate | .Merge | .SeriesToRows | .Transpose => html"<p class='quiet'>Nothing to set.</p>"
+        .Concatenate | .Merge | .SeriesToRows | .Configured { .. } => html"<p class='quiet'>Nothing to set.</p>"
     }
 }
 
@@ -89,7 +204,18 @@ priv fn test_parts(asked: transform.Test) -> (str, str, str) {
         .GreaterOrEqual { value } => ("greater_equal", display.show_number(value, .None), "")
         .Lower { value } => ("lower", display.show_number(value, .None), "")
         .LowerOrEqual { value } => ("lower_equal", display.show_number(value, .None), "")
+        .Compared { comparison, text } => (comparison_name(comparison), text.clone(), "")
+        .Within { low, high } => ("between", low.clone(), high.clone())
         .Between { low, high } => ("between", display.show_number(low, .None), display.show_number(high, .None))
+    }
+}
+
+priv fn comparison_name(comparison: transform.Comparison) -> str {
+    match comparison {
+        .Greater => "greater"
+        .GreaterOrEqual => "greater_equal"
+        .Lower => "lower"
+        .LowerOrEqual => "lower_equal"
     }
 }
 

@@ -1,7 +1,9 @@
 namespace web
 
+bundle Reach = { access.Store, Connections, Watching, dashboard.Store, source.Gateway, Zones, std.sys.Clock, std.sys.Random }
+
 pub layer Site(move settings: Settings): http.App needs {
-    Access, Connections, Documents, Watching, dashboard.Store, source.Gateway, std.sys.Clock, std.sys.Random
+    access.Store, Connections, Watching, dashboard.Store, source.Gateway, Zones, std.sys.Clock, std.sys.Random
 } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         for at in 0..WAYS.len() { b.add(WAYS[at].method, WAYS[at].path, at.to_u32())? }
@@ -14,39 +16,50 @@ pub layer Site(move settings: Settings): http.App needs {
     }
 }
 
-priv fn answer_to(settings: Settings, req: http.Request, nonce: str) -> http.Response needs { Reach, std.sys.Random } {
+priv fn answer_to(settings: Settings, req: http.Request, nonce: str) -> http.Response needs { Reach } {
     if !is_known_host(settings, req) { return http.Response.text(421, "This address is not served here.\n") }
-    let session = cookie_of(req, SESSION_COOKIE)
     let known = cookie_of(req, VISIT_COOKIE)
-    let name = if known.len() == 32 { known.clone() } else { random_name() }
-    let visit = Visit {
-        page: .Home, path: std.text.from_utf8_slice(req.path()) ?? "/", slots: [], query: [], form: []
-        person: Access.who(session), token: form_token(settings, name, session), nonce: nonce.clone()
-        now_ms: std.sys.Clock.wall().ns / 1_000_000
-    }
-    let answer = try { serve(settings, req, mut visit, session)? } catch { problem => problem_page(visit, problem) }
+    let name = if known.len() == 64 { known.clone() } else { random_name() }
+    let visit = begin_visit(req, name, nonce)
+    let answer = try { serve(settings, req, mut visit)? } catch { problem => problem_page(visit, problem) }
     if name == known { return answer }
     answer.with_added_header("Set-Cookie", cookie_line(settings, VISIT_COOKIE, name, SESSION_SECONDS))
 }
 
-bundle Reach = { Access, Connections, Documents, Watching, dashboard.Store, source.Gateway, std.sys.Clock, std.sys.Random }
+priv fn begin_visit(req: http.Request, name: str, nonce: str) -> Visit needs { Reach } {
+    let session = cookie_of(req, SESSION_COOKIE)
+    let who = access.visit(session, req.header("authorization") ?? "") catch { _ => nobody() }
+    let token = if who.csrf.is_empty() { access.csrf_token(name) } else { who.csrf.clone() }
+    Visit {
+        page: .Home, path: std.text.from_utf8_slice(req.path()) ?? "/", slots: [], query: [], form: []
+        person: person_of(who), who, parents: Map.new(), token, nonce: nonce.clone(), session
+        address: name.clone(), agent: req.header("user-agent") ?? "", now_ms: std.sys.Clock.wall().ns / 1_000_000
+    }
+}
 
-priv fn serve(settings: Settings, req: http.Request, mut visit: Visit, session: str) -> http.Response needs { Reach } fails { Problem } {
+priv fn nobody() -> access.Visit { access.Visit { actor: .Nobody, directory: access.Directory.new(), proof: .Nothing, csrf: "" } }
+
+priv fn serve(settings: Settings, req: http.Request, mut visit: Visit) -> http.Response needs { Reach } fails { Problem } {
     if req.match_status == 405 { return http.Response.wrong_method(req.allow) }
     if req.route_id.to_u64() >= WAYS.len() { fail .Missing { what: "This page" } }
     let way = WAYS[req.route_id.to_u64()]
     visit.page = way.page
     visit.slots = [req.param(at) ?? "" for at in 0..req.param_count.to_u64()]
     visit.query = read_fields(req.query())?
-    if way.method == .Post {
-        visit.form = read_fields(req.body_bytes())?
-        if !is_same_token(visit.token, visit.sent("token")) { fail .Expired }
+    if way.method == .Post { visit.form = read_fields(req.body_bytes())? }
+    if way.page == .Login {
+        if !access.csrf_matches(visit.address, visit.sent("token")) { fail .Expired }
+        return sign_in(settings, visit)
     }
-    if way.page == .Login { return sign_in(settings, visit) }
-    if way.page == .Logout { return sign_out(settings, session) }
-    if !visit.person.role.reaches(way.least) {
-        if visit.person.role == .Nobody && way.method == .Get { return redirect(address("/login", [("next", visit.path.clone())])) }
+    if way.gate != .Open {
+        for folder in dashboard.Store.folders() ?? [] { visit.parents.insert(folder.uid.clone(), folder.parent_uid.clone()) }
+    }
+    if !way.gate.admits(visit) {
+        if !visit.is_known() && way.method == .Get { return redirect(address("/login", [("next", visit.path.clone())])) }
         fail .Forbidden
     }
-    show(visit)?
+    if way.method == .Post && !visit.who.accepts_form(visit.sent("token")) { fail .Expired }
+    if way.page == .Logout { return sign_out(settings, visit)? }
+    if way.page == .ChangePassword { return change_password(settings, visit)? }
+    show(mut visit)?
 }

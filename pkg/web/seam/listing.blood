@@ -1,16 +1,16 @@
 namespace web
 
-priv fn local_tables(panel: dashboard.Panel, now_ms: i64) -> Vec<frame.Table> needs { dashboard.Store, Watching } {
+priv fn local_tables(visit: Visit, panel: dashboard.Panel) -> Vec<frame.Table> needs { dashboard.Store, Watching } {
     match panel.visual {
-        .DashboardList => [dashboard_listing()]
-        .AlertList => [alert_listing()]
-        .AnnotationList => [annotation_listing(now_ms)]
+        .DashboardList => [dashboard_listing(visit)]
+        .AlertList => [alert_listing(visit)]
+        .AnnotationList => [annotation_listing(visit)]
         _ => []
     }
 }
 
-priv fn dashboard_listing() -> frame.Table needs { dashboard.Store } {
-    let boards = dashboard.Store.dashboards() ?? []
+priv fn dashboard_listing(visit: Visit) -> frame.Table needs { dashboard.Store } {
+    let boards = visible_boards(visit) ?? []
     text_table("dashboards", [
         ("title", [board.title.clone() for board in boards])
         ("url", ["/d/${board.uid}" for board in boards])
@@ -18,8 +18,8 @@ priv fn dashboard_listing() -> frame.Table needs { dashboard.Store } {
     ])
 }
 
-priv fn alert_listing() -> frame.Table needs { Watching } {
-    let rules = Watching.rules()
+priv fn alert_listing(visit: Visit) -> frame.Table needs { Watching } {
+    let rules = visible_rules(visit)
     let standings = Watching.standings()
     text_table("alerts", [
         ("rule", [rule.rule.name.clone() for rule in rules])
@@ -28,9 +28,10 @@ priv fn alert_listing() -> frame.Table needs { Watching } {
     ])
 }
 
-priv fn annotation_listing(now_ms: i64) -> frame.Table needs { dashboard.Store } {
-    let range = window.TimeRange { from_ms: std.num.max(now_ms - window.WEEK, 0), to_ms: now_ms }
-    let notes = dashboard.Store.annotations(range) ?? []
+priv fn annotation_listing(visit: Visit) -> frame.Table needs { dashboard.Store } {
+    let range = window.TimeRange { from_ms: std.num.max(visit.now_ms - window.WEEK, 0), to_ms: visit.now_ms }
+    let seen = [board.uid.clone() for board in visible_boards(visit) ?? []]
+    let notes = [note.clone() for note in dashboard.Store.annotations(range) ?? [] if seen.contains(note.dashboard_uid)]
     let table = text_table("annotations", [
         ("text", [note.text.clone() for note in notes])
         ("tags", [std.text.join(note.tags, ", ") for note in notes])

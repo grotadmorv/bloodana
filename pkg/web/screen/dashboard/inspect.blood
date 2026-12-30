@@ -2,45 +2,49 @@ namespace web
 
 priv const MOST_CSV_ROWS: u64 = 100_000
 
-priv fn inspected(visit: Visit) -> (dashboard.Dashboard, Drawn) needs { Reach } fails { Problem } {
+pub struct Inspected {
+    board: dashboard.Dashboard
+    drawn: Drawn
+    lens: Lens
+    path: str
+}
+
+priv fn inspected(visit: Visit) -> Inspected needs { Reach } fails { Problem } {
     let board = open_board(visit, .View)?
-    let panel = open_panel(visit, board)?
-    let lens = Lens.read(visit, board)
-    let drawn = run_panel(Placed { panel, bindings: [] }, lens, scope_of(resolve_all(board, lens), lens), visit.now_ms)
-    drawn.tables.append_move(local_tables(drawn.panel, visit.now_ms))
-    (board, drawn)
+    let scene = open_scene(visit, unfolded(board))
+    let tile = open_tile(visit, scene)?
+    Inspected { path: "/d/${board.uid}/panels/${tile.key}", drawn: run_tile(visit, scene, tile), lens: Lens.read(visit, scene), board }
 }
 
 priv fn inspect_panel(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
-    let (board, drawn) = inspected(visit)?
-    let base = drawn.lens.address("/d/${board.uid}/panels/${drawn.panel.id}/inspect", [])
-    let joint = "&"
-    let items: Vec<(str, str)> = [("Data", base.clone()), ("Query", "$base${joint}tab=query"), ("JSON", "$base${joint}tab=json")]
+    let seen = inspected(visit)?
+    let drawn = seen.drawn
+    let base = seen.lens.address("${seen.path}/inspect", [])
     let tab = visit.asked("tab")
+    let items: Vec<(str, str)> = [("Data", base.clone()), ("Query", address(base, [("tab", "query")])), ("JSON", address(base, [("tab", "json")]))]
     let body = match tab {
         "query" => sent_queries(drawn)
-        "json" => html"<pre>${Documents.write(dashboard.Dashboard { panels: [drawn.panel.clone()], variables: [], annotations: [], links: [], ..board.clone() })}</pre>"
-        _ => inspected_data(visit, board, drawn)
+        "json" => html"<pre>${write_board(dashboard.Dashboard { panels: [drawn.panel.clone()], variables: [], annotations: [], links: [], ..seen.board.clone() })}</pre>"
+        _ => inspected_data(visit, seen)
     }
-    let current = if tab == "query" || tab == "json" { "$base${joint}tab=$tab" } else { base.clone() }
+    let current = if tab == "query" || tab == "json" { address(base, [("tab", tab.clone())]) } else { base.clone() }
     let troubles = html.each(drawn.troubles) { reason => error_box(reason) }
-    let title = "Inspect ${drawn.panel.title}"
-    page(visit, board_frame(board, title), html"${tabs("Inspect", items, current)}$troubles$body")
+    page(visit, board_frame(seen.board, "Inspect ${drawn.panel.title}"), html"${tabs("Inspect", items, current)}$troubles$body")
 }
 
-priv fn inspected_data(visit: Visit, board: dashboard.Dashboard, drawn: Drawn) -> html.Html {
+priv fn inspected_data(visit: Visit, seen: Inspected) -> html.Html {
+    let drawn = seen.drawn
     let raw = visit.asked("raw") == "1"
     let tables = if raw { drawn.raw.clone() } else { drawn.tables.clone() }
-    let path = "/d/${board.uid}/panels/${drawn.panel.id}"
     let other = if raw { ("Show transformed data", "") } else { ("Show data before transformations", "1") }
-    let switch = if drawn.panel.transforms.is_empty() { html.Html.empty() } else { link_button(other.0, drawn.lens.address("$path/inspect", [("raw", other.1)])) }
+    let switch = if drawn.panel.transforms.is_empty() { html.Html.empty() } else { link_button(other.0, seen.lens.address("${seen.path}/inspect", [("raw", other.1)])) }
     if tables.is_empty() { return html"$switch${empty_state("No data", "The query answered nothing for this time range. Try a longer one.", html.Html.empty())}" }
     let parts: Vec<html.Html> = []
     for at in 0..std.num.min(tables.len(), 50) {
-        let download = drawn.lens.address("$path/data.csv", [("table", "$at"), ("raw", if raw { "1" } else { "" })])
+        let download = seen.lens.address("${seen.path}/data.csv", [("table", "$at"), ("raw", if raw { "1" } else { "" })])
         parts.push(html"""
             <section class="section"><div class="block-head"><h2>${table_name(tables[at])}</h2>${link_button("Download CSV", download)}</div>
-            ${table_of(tables[at], drawn.panel.style, 200, board.offset_minutes)}</section>
+            ${table_of(tables[at], drawn.panel.style, 200, drawn.offset_minutes)}</section>
             """)
     }
     html"$switch$parts"
@@ -48,20 +52,20 @@ priv fn inspected_data(visit: Visit, board: dashboard.Dashboard, drawn: Drawn) -
 
 priv fn sent_queries(drawn: Drawn) -> html.Html {
     if drawn.sent.is_empty() { return html"<p class='quiet'>This panel has no query.</p>" }
-    let range = drawn.lens.range
+    let range = drawn.range
     let items = [html"<section class='section'><h2>${query.ref_id}</h2><pre>${given(query.text, "", if query.operation is .Some(work) { "$work" } else { "(empty)" })}</pre></section>" for query in drawn.sent]
     html"""
-        <dl class="facts section"><dt>From</dt><dd>${moment(range.from_ms, drawn.lens.offset_minutes)}</dd><dt>To</dt><dd>${moment(range.to_ms, drawn.lens.offset_minutes)}</dd>
+        <dl class="facts section"><dt>From</dt><dd>${moment(range.from_ms, drawn.offset_minutes)}</dd><dt>To</dt><dd>${moment(range.to_ms, drawn.offset_minutes)}</dd>
         <dt>Results</dt><dd>${drawn.raw.len()}</dd></dl>$items
         """
 }
 
 priv fn panel_csv(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
-    let (board, drawn) = inspected(visit)?
-    let tables = if visit.asked("raw") == "1" { drawn.raw } else { drawn.tables }
+    let drawn = inspected(visit)?.drawn
+    let tables = if visit.asked("raw") == "1" { drawn.raw.clone() } else { drawn.tables.clone() }
     let at = std.num.parse_u64(visit.asked("table")) ?? 0
     if at >= tables.len() { fail .Missing { what: "This table" } }
-    http.Response.ok(csv_of(tables[at], board.offset_minutes))
+    http.Response.ok(csv_of(tables[at], drawn.offset_minutes))
         .with_content_type("text/csv; charset=utf-8")
         .with_header("Content-Disposition", "attachment; filename=\"panel-${drawn.panel.id}.csv\"")
 }
@@ -82,6 +86,8 @@ priv fn csv_text(cell: frame.Cell, offset_minutes: i64) -> str {
         .Text { value } => if starts_formula(value) { "'$value" } else { value.clone() }
         .Truth { value } => "$value"
         .Time { ms } => moment(ms, offset_minutes)
+        .Nested { table } => "${table.rows()} rows"
+        .Sparkline { value, .. } => if value is .Some(latest) { "$latest" } else { "" }
     }
 }
 

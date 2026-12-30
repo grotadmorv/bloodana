@@ -74,6 +74,7 @@ priv fn query_row(query: source.Query, at: u64, count: u64, configs: [source.Con
         ${input("Legend", "$name.legend", query.legend, help: "{{label}} takes the value of a label")}
         </div>
         ${area("Query", "$name.text", query.text, 3, help: query_help(configs, query.source_uid))}
+        <details class="fold"><summary>More settings</summary>${area("Settings", "$name.options", setting_lines(query.options), 3, help: "One per line, name = value")}</details>
         ${check("Only the latest value", "$name.instant", query.instant)}
         $kept_hidden
         ${hidden("$name.kind", "query")}
@@ -92,9 +93,22 @@ priv fn read_query(form: [(str, str)], name: str, kept: [source.Query]) -> sourc
     let query = source.Query.new(ref_id, value_of(form, "$name.source"), value_of(form, "$name.text"))
     for old in kept { if old.ref_id == ref_id { query.options = old.options.clone() } }
     query.format = format_named(value_of(form, "$name.format"))
+    if value_of(form, "$name.kind") == "query" { query.options = read_settings(value_of(form, "$name.options")) }
     query.legend = value_of(form, "$name.legend").trim()
     query.instant = is_on(form, "$name.instant")
     query.hidden = is_on(form, "$name.hidden")
     if value_of(form, "$name.kind") != "query" { query.operation = .Some(read_operation(form, name)?) }
     query
+}
+
+priv fn setting_lines(options: Map<str, str>) -> str {
+    let lines = ["${pair.0} = ${pair.1.replace("\n", " ")}" for pair in options.entries()]
+    lines.sort()
+    std.text.join(lines, "\n")
+}
+
+priv fn read_settings(text: str) -> Map<str, str> {
+    let options: Map<str, str> = Map.new()
+    for pair in read_lines(text, "=") { options.insert(pair.0.clone(), pair.1.clone()) }
+    options
 }

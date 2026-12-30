@@ -1,15 +1,36 @@
 namespace web
 
+pub struct Person {
+    id: u64
+    login: str
+    name: str
+}
+
 pub struct Visit {
     page: Page
     path: str
     slots: Vec<str>
     query: Vec<(str, str)>
     form: Vec<(str, str)>
+    who: access.Visit
     person: Person
+    parents: Map<str, str>
     token: str
     nonce: str
+    session: str
+    address: str
+    agent: str
     now_ms: i64
+}
+
+priv fn person_of(who: access.Visit) -> Person {
+    if who.user() is .Some(user) {
+        return Person { id: user.id, login: user.login.clone(), name: if user.name.is_empty() { user.login.clone() } else { user.name.clone() } }
+    }
+    if who.actor is .Account { id } {
+        if who.directory.account(id) is .Some(account) { return Person { id: 0, login: account.name.clone(), name: account.name.clone() } }
+    }
+    Person { id: 0, login: "", name: "" }
 }
 
 pub fn Visit.slot(visit: Visit, at: u64) -> str {
@@ -27,10 +48,6 @@ pub fn Visit.sent(visit: Visit, name: str) -> str { value_of(visit.form, name) }
 pub fn Visit.has_sent(visit: Visit, name: str) -> bool {
     for pair in visit.form { if pair.0 == name { return true } }
     false
-}
-
-pub fn Visit.wants(visit: Visit, deed: Deed, folder_uid: str) needs { Access } fails { Problem } {
-    if !Access.may(visit.person, deed, folder_uid) { fail .Forbidden }
 }
 
 priv fn value_of(pairs: [(str, str)], name: str) -> str {

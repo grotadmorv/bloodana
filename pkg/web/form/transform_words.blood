@@ -1,0 +1,203 @@
+namespace web
+
+priv const EMPTIES: [(str, str); 4] = [("null", "Nothing"), ("true", "Yes"), ("false", "No"), ("empty", "Empty text")]
+
+priv const SHAPES: [(str, str); 3] = [("wide", "One wide table"), ("multi", "One table per series"), ("long", "One long table")]
+
+priv const GAZETTEERS: [(str, str); 3] = [("countries", "Countries"), ("states", "States of the USA"), ("airports", "Airports")]
+
+priv const STYLES: [(str, str); 10] = [
+    ("upper", "UPPER CASE"), ("lower", "lower case"), ("sentence", "Sentence case"), ("title", "Title Case"), ("pascal", "PascalCase")
+    ("camel", "camelCase"), ("snake", "snake_case"), ("kebab", "kebab-case"), ("trim", "Without outer spaces"), ("substring", "A part of the text")
+]
+
+priv const PROPERTIES: [(str, transform.Property); 16] = [
+    ("name", .FieldName), ("value", .FieldValue), ("label", .Label), ("ignore", .Ignored), ("min", .Min), ("max", .Max), ("unit", .Unit)
+    ("decimals", .Decimals), ("display_name", .DisplayName), ("color", .Color), ("no_value", .NoValue), ("threshold", .Threshold)
+    ("threshold_color", .ThresholdColor), ("mapping_value", .MappingValue), ("mapping_text", .MappingText), ("mapping_color", .MappingColor)
+]
+
+priv fn empty_name(empty: transform.EmptyValue) -> str {
+    match empty {
+        .Null => "null"
+        .True => "true"
+        .False => "false"
+        .Empty => "empty"
+    }
+}
+
+priv fn empty_named(name: str) -> transform.EmptyValue {
+    match name {
+        "true" => .True
+        "false" => .False
+        "empty" => .Empty
+        _ => .Null
+    }
+}
+
+priv fn shape_name(shape: transform.SeriesShape) -> str {
+    match shape {
+        .Wide => "wide"
+        .Multi => "multi"
+        .Long => "long"
+    }
+}
+
+priv fn shape_named(name: str) -> transform.SeriesShape {
+    match name {
+        "multi" => .Multi
+        "long" => .Long
+        _ => .Wide
+    }
+}
+
+priv fn gazetteer_name(gazetteer: transform.Gazetteer) -> str {
+    match gazetteer {
+        .Countries => "countries"
+        .States => "states"
+        .Airports => "airports"
+    }
+}
+
+priv fn gazetteer_named(name: str) -> transform.Gazetteer {
+    match name {
+        "states" => .States
+        "airports" => .Airports
+        _ => .Countries
+    }
+}
+
+priv fn style_parts(style: transform.TextStyle) -> (str, str, str) {
+    match style {
+        .Upper => ("upper", "", "")
+        .Lower => ("lower", "", "")
+        .Sentence => ("sentence", "", "")
+        .Title => ("title", "", "")
+        .Pascal => ("pascal", "", "")
+        .Camel => ("camel", "", "")
+        .Snake => ("snake", "", "")
+        .Kebab => ("kebab", "", "")
+        .Trim => ("trim", "", "")
+        .Substring { start, end } => ("substring", "$start", "$end")
+    }
+}
+
+priv fn read_text_style(form: [(str, str)], name: str) -> transform.TextStyle {
+    match value_of(form, "$name.style") {
+        "lower" => .Lower
+        "sentence" => .Sentence
+        "title" => .Title
+        "pascal" => .Pascal
+        "camel" => .Camel
+        "snake" => .Snake
+        "kebab" => .Kebab
+        "trim" => .Trim
+        "substring" => .Substring {
+            start: whole(form, "$name.start", 0, 0, 100_000).to_u64(), end: whole(form, "$name.end", 100, 0, 100_000).to_u64()
+        }
+        _ => .Upper
+    }
+}
+
+priv fn mapping_lines(mappings: [transform.ConfigMapping]) -> str {
+    let lines: Vec<str> = []
+    for mapping in mappings {
+        let picked = match mapping.select {
+            .Every => " every"
+            .One { calculation } => if calculation == .LastNotNull { "" } else { " ${calculation.name()}" }
+        }
+        for known in PROPERTIES { if known.1 == mapping.use_as { lines.push("${mapping.field} = ${known.0}$picked") } }
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn read_config_mappings(text: str) -> Vec<transform.ConfigMapping> fails { Problem } {
+    let mappings: Vec<transform.ConfigMapping> = []
+    for pair in read_lines(text, "=") {
+        let parts = [part.clone() for part in pair.1.split(" ") if !part.is_empty()]
+        let wanted = if parts.is_empty() { "" } else { parts[0] }
+        let use_as: Option<transform.Property> = .None
+        for known in PROPERTIES { if known.0 == wanted { use_as = .Some(known.1) } }
+        let select: transform.Select = if parts.len() < 2 { .One { calculation: .LastNotNull } } else if parts[1] == "every" { .Every } else {
+            .One { calculation: picked(frame.Calculation.from_name(parts[1]), "the calculation of a mapping")? }
+        }
+        mappings.push(transform.ConfigMapping { field: pair.0.clone(), use_as: picked(use_as, "the use of a mapped field")?, select })
+    }
+    mappings
+}
+
+priv const MAPPING_HELP: str = "One per line, field = use. Uses: name, value, label, ignore, min, max, unit, decimals, display_name, color, no_value, threshold"
+
+priv const PLACES: [(str, str); 4] = [
+    ("auto", "Found by itself"), ("coordinates", "Latitude and longitude"), ("geohash", "Geohash"), ("lookup", "A name to look up")
+]
+
+priv fn place_parts(place: transform.Location) -> (str, str, str) {
+    match place {
+        .Auto => ("auto", "", "")
+        .Coordinates { latitude, longitude } => ("coordinates", latitude.clone(), longitude.clone())
+        .Geohash { field } => ("geohash", field.clone(), "")
+        .Lookup { field, gazetteer } => ("lookup", field.clone(), gazetteer_name(gazetteer))
+    }
+}
+
+priv fn place_fields(label: str, name: str, parts: (str, str, str), choices: Vec<Choice>) -> html.Html {
+    html"""
+        <div class="row">${select(label, "$name.kind", choices, parts.0)}
+        ${input("Field", "$name.first", parts.1, help: "Latitude, geohash or name")}
+        ${input("Second field", "$name.second", parts.2, help: "Longitude, or countries, states, airports")}</div>
+        """
+}
+
+priv fn read_place(form: [(str, str)], name: str) -> transform.Location {
+    let first = value_of(form, "$name.first").trim()
+    let second = value_of(form, "$name.second").trim()
+    match value_of(form, "$name.kind") {
+        "coordinates" => .Coordinates { latitude: first, longitude: second }
+        "geohash" => .Geohash { field: first }
+        "lookup" => .Lookup { field: first, gazetteer: gazetteer_named(second) }
+        _ => .Auto
+    }
+}
+
+priv const ACTIONS: [(str, str); 6] = [
+    ("prepare", "Prepare a place field"), ("heading", "Heading"), ("distance", "Distance"), ("area", "Area"), ("as_line", "One line through every row")
+    ("line_builder", "One line per row")
+]
+
+priv const NEXT_ROW: (str, str, str) = ("next", "", "")
+
+priv fn next_parts(to: Option<transform.Location>) -> (str, str, str) {
+    if to is .Some(place) { place_parts(place) } else { NEXT_ROW }
+}
+
+priv fn spatial_fields(action: transform.SpatialAction, name: str) -> html.Html {
+    let (kind, from, second) = match action {
+        .Prepare { location } => ("prepare", place_parts(location), NEXT_ROW)
+        .Heading { from, to } => ("heading", place_parts(from), next_parts(to))
+        .Distance { from, to } => ("distance", place_parts(from), next_parts(to))
+        .Area { location } => ("area", place_parts(location), NEXT_ROW)
+        .AsLine { location } => ("as_line", place_parts(location), NEXT_ROW)
+        .LineBuilder { from, to } => ("line_builder", place_parts(from), place_parts(to))
+    }
+    html"""
+        ${select("Action", "$name.action", pairs_to_choices(ACTIONS), kind)}
+        ${place_fields("Place", "$name.from", from, pairs_to_choices(PLACES))}
+        ${place_fields("Second place", "$name.until", second, after(choice("next", "The next row"), pairs_to_choices(PLACES)))}
+        """
+}
+
+priv fn read_spatial(form: [(str, str)], name: str) -> transform.SpatialAction {
+    let from = read_place(form, "$name.from")
+    let target = read_place(form, "$name.until")
+    let kind = value_of(form, "$name.until.kind")
+    let to: Option<transform.Location> = if kind.is_empty() || kind == "next" { .None } else { .Some(target.clone()) }
+    match value_of(form, "$name.action") {
+        "heading" => .Heading { from, to }
+        "distance" => .Distance { from, to }
+        "area" => .Area { location: from }
+        "as_line" => .AsLine { location: from }
+        "line_builder" => .LineBuilder { from, to: target }
+        _ => .Prepare { location: from }
+    }
+}

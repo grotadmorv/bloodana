@@ -1,16 +1,16 @@
 namespace web
 
-priv fn show(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
+priv fn show(mut visit: Visit) -> http.Response needs { Reach } fails { Problem } {
     match visit.page {
         .Stylesheet => asset("text/css; charset=utf-8", stylesheet())
         .Icon => asset("image/svg+xml", ICON.clone())
         .LoginForm => login_page(visit, "")
-        .Login | .Logout => redirect("/")
+        .Login | .Logout | .ChangePassword => redirect("/")
         .Home => home(visit)?
         .Dashboards => dashboards_page(visit)?
         .NewDashboard => new_dashboard(visit)
         .CreateDashboard => create_dashboard(visit)?
-        .SaveFolder => save_folder(visit)?
+        .SaveFolder => save_folder(mut visit)?
         .DeleteFolder => delete_folder(visit)?
         .Playlists => playlists_page(visit)?
         .SavePlaylist => save_playlist(visit)?
@@ -28,16 +28,26 @@ priv fn show(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
         .TestSource => test_source(visit)?
         .DeleteSource => delete_source(visit)?
         .People => people_page(visit)
-        .SavePerson => save_person(visit)
+        .SavePerson => save_person(visit)?
         .RemovePerson => remove_person(visit)?
         .Teams => teams_page(visit)
-        .SaveTeam => save_team(visit)
+        .SaveTeam => save_team(visit)?
         .RemoveTeam => remove_team(visit)?
         .Robots => robots_page(visit)
-        .SaveRobot => save_robot(visit)
+        .SaveRobot => save_robot(visit)?
         .RemoveRobot => remove_robot(visit)?
         .AddKey => add_key(visit)?
         .RemoveKey => remove_key(visit)?
+        .Organization => organization_page(visit)
+        .SaveOrganization => save_organization(visit)?
+        .Trail => trail_page(visit)
+        .Profile => profile_page(visit, 200, "")
+        .BoardRules => show_permissions(visit, guarded_board(visit)?)
+        .SaveBoardRules => save_permissions(visit, guarded_board(visit)?)?
+        .FolderRules => show_permissions(visit, guarded_folder(visit)?)
+        .SaveFolderRules => save_permissions(visit, guarded_folder(visit)?)?
+        .ChangePublicLink => change_public_link(visit)?
+        .PublicBoard => public_board(visit)?
         .Rules | .NewRule | .EditRule | .SaveRule | .DeleteRule | .PauseRule | .Contacts | .EditContact | .SaveContact | .DeleteContact
             | .Policies | .SavePolicies | .Silences | .AddSilence | .EndSilence | .Timings | .SaveTiming | .DeleteTiming | .AlertHistory => show_alerts(visit)?
         _ => show_board(visit)?

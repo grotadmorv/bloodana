@@ -1,13 +1,11 @@
 namespace web
 
-priv fn open_board(visit: Visit, deed: Deed) -> dashboard.Dashboard needs { Access, dashboard.Store } fails { Problem } {
+priv fn open_board(visit: Visit, action: access.Action) -> dashboard.Dashboard needs { dashboard.Store } fails { Problem } {
     let board = dashboard.Store.dashboard(visit.slot(0)) catch { failure => fail from_store(failure) }
-    visit.wants(.View, board.folder_uid)?
-    if deed != .View {
-        visit.wants(deed, board.folder_uid)?
-        if !board.editable && visit.page != .SaveSettings && visit.page != .DashboardSettings {
-            fail .Invalid { reason: "this dashboard is read-only: allow editing in its settings first" }
-        }
+    must(visit.on_board(.View, board) && visit.on_board(action, board))?
+    let changes_settings = visit.page == .SaveSettings || visit.page == .DashboardSettings
+    if action == .Edit && !board.editable && !changes_settings {
+        fail .Invalid { reason: "this dashboard is read-only: allow editing in its settings first" }
     }
     board
 }
@@ -18,9 +16,18 @@ priv fn open_panel(visit: Visit, board: dashboard.Dashboard) -> dashboard.Panel 
     fail .Missing { what: "This panel" }
 }
 
+priv fn create_board(visit: Visit, board: dashboard.Dashboard, message: str) -> dashboard.Dashboard
+    needs { access.Store, dashboard.Store, std.sys.Clock } fails { Problem } {
+    must(visit.on_board(.Create, board))?
+    let saved = save_board(visit, board, 0, message) catch { failure => fail from_store(failure) }
+    let _ = administer(visit, .Created { target: visit.board_target(saved) })?
+    saved
+}
+
 priv fn save_board(visit: Visit, board: dashboard.Dashboard, based_on: u64, message: str) -> dashboard.Dashboard
     needs { dashboard.Store } fails { dashboard.StoreFailure } {
     let next = dashboard.Dashboard {
+        panels: dashboard.settle(board.panels)
         updated_ms: visit.now_ms, updated_by: visit.person.login.clone(), message: message.clone(), ..board.clone()
     }
     dashboard.Store.save(next, based_on)?
@@ -46,10 +53,18 @@ priv fn free_ref(queries: [source.Query]) -> str {
 priv fn below(board: dashboard.Dashboard) -> i64 {
     let bottom: i64 = 0
     for panel in board.panels {
-        let place = inside(panel.place)
+        let place = panel.place.inside()
         bottom = std.num.max(bottom, place.y + place.h)
     }
     bottom
+}
+
+priv fn board_trail(board: dashboard.Dashboard) -> Vec<(str, str)> needs { dashboard.Store } {
+    let trail: Vec<(str, str)> = [("Dashboards", "/dashboards")]
+    for folder in dashboard.folder_line(dashboard.Store.folders() ?? [], board.folder_uid) {
+        trail.push((folder.title.clone(), address("/dashboards", [("folder", folder.uid.clone())])))
+    }
+    trail
 }
 
 priv fn board_frame(board: dashboard.Dashboard, title: str) -> Frame {

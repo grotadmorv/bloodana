@@ -5,7 +5,7 @@ priv fn home(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
     boards.sort_by({ (a: dashboard.Dashboard, b: dashboard.Dashboard) -> std.Ordering => b.updated_ms.cmp(a.updated_ms) })
     let recent = [board_item(boards[at], visit.now_ms) for at in 0..std.num.min(boards.len(), 6)]
     let standings = Watching.standings()
-    let rules = Watching.rules()
+    let rules = visible_rules(visit)
     let firing = [rule_line(rule, standing_of(standings, rule.uid), visit.now_ms) for rule in rules if standing_of(standings, rule.uid).state != .Normal && !rule.paused]
     let alerts = if rules.is_empty() {
         html"<p class='quiet'>No alert rule yet. A rule watches a query and tells you when it crosses a limit.</p>"
@@ -13,7 +13,7 @@ priv fn home(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
         html"<p class='quiet'>All ${rules.len()} rules are normal.</p>"
     } else { html"<ul class='list'>$firing</ul>" }
     let boards_body = if recent.is_empty() { first_steps(visit) } else { html"<ul class='list'>$recent</ul>" }
-    let action = if visit.person.role.reaches(.Editor) { link_button("New dashboard", "/dashboards/new", "main") } else { html.Html.empty() }
+    let action = if visit.in_folder(.Create, "") { link_button("New dashboard", "/dashboards/new", "main") } else { html.Html.empty() }
     page(visit, Frame { actions: action, ..Frame.of(.Home, "Home") }, html"""
         <div class="columns">
         <section class="section"><div class="block-head"><h2>Dashboards</h2><a class="quiet" href="/dashboards">See all</a></div>$boards_body</section>
@@ -23,7 +23,7 @@ priv fn home(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
 }
 
 priv fn first_steps(visit: Visit) -> html.Html {
-    if !visit.person.role.reaches(.Editor) { return html"<p class='quiet'>No dashboard is shared with you yet.</p>" }
+    if !visit.in_folder(.Create, "") { return html"<p class='quiet'>No dashboard is shared with you yet.</p>" }
     html"""
         <ol class="list"><li><a class="name" href="/connections">1. Connect a data source</a></li>
         <li><a class="name" href="/explore">2. Try a query</a></li>
@@ -31,10 +31,10 @@ priv fn first_steps(visit: Visit) -> html.Html {
         """
 }
 
-priv fn visible_boards(visit: Visit) -> Vec<dashboard.Dashboard> needs { Access, dashboard.Store } fails { Problem } {
+priv fn visible_boards(visit: Visit) -> Vec<dashboard.Dashboard> needs { dashboard.Store } fails { Problem } {
     let all = dashboard.Store.dashboards() catch { failure => fail from_store(failure) }
     let seen: Vec<dashboard.Dashboard> = []
-    for board in move all { if Access.may(visit.person, .View, board.folder_uid) { seen.push(move board) } }
+    for board in move all { if visit.on_board(.View, board) { seen.push(move board) } }
     seen
 }
 

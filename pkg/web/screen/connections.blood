@@ -6,6 +6,8 @@ priv const SOURCE_KINDS: [(source.Kind, str, str); 6] = [
     (.Host, "This machine", "Processor, memory, disks and network"), (.TestData, "Test data", "Made-up series to try things")
 ]
 
+priv const SCRAPE_MS: i64 = 15_000
+
 priv fn source_label(kind: source.Kind) -> str {
     for item in SOURCE_KINDS { if item.0 == kind { return item.1.clone() } }
     sentence(kind.name()).replace(".", "")
@@ -13,9 +15,13 @@ priv fn source_label(kind: source.Kind) -> str {
 
 priv fn has_address(kind: source.Kind) -> bool { kind is .Prometheus | .Loki | .Json | .Csv }
 
+priv fn visible_sources(visit: Visit) -> Vec<source.Config> needs { source.Gateway } {
+    [config.clone() for config in source.Gateway.sources() if visit.may_query(config.uid)]
+}
+
 priv fn sources_page(visit: Visit) -> http.Response needs { source.Gateway } {
-    let configs = source.Gateway.sources()
-    let is_admin = visit.person.role.reaches(.Admin)
+    let configs = visible_sources(visit)
+    let is_admin = visit.can(.Create, .Source { uid: "" })
     let items = [source_item(visit, config, is_admin) for config in configs]
     let add = if is_admin { link_button("Connect a source", "/connections/new", "main") } else { html.Html.empty() }
     let body = if items.is_empty() {
@@ -32,8 +38,8 @@ priv fn source_item(visit: Visit, config: source.Config, is_admin: bool) -> html
     html"<li><span>$name <span class='meta'>${source_label(config.kind)} ${config.url}</span></span><span class='actions'>$kept${link_button("Explore", address("/explore", [("source", config.uid.clone())]), "tiny")}$test_it</span></li>"
 }
 
-priv fn find_source(uid: str) -> source.Config needs { source.Gateway } fails { Problem } {
-    for config in source.Gateway.sources() { if config.uid == uid { return config.clone() } }
+priv fn find_source(uid: str) -> source.Config needs { Connections } fails { Problem } {
+    for config in Connections.all() { if config.uid == uid { return config.clone() } }
     fail .Missing { what: "This data source" }
 }
 
@@ -50,7 +56,7 @@ priv fn new_source(visit: Visit) -> http.Response {
     page(visit, frame, html"<div class='choices'>$kinds</div>")
 }
 
-priv fn edit_source(visit: Visit) -> http.Response needs { source.Gateway } fails { Problem } {
+priv fn edit_source(visit: Visit) -> http.Response needs { Connections } fails { Problem } {
     source_page(visit, 200, find_source(visit.slot(0))?, "", "")
 }
 
@@ -65,12 +71,11 @@ priv fn source_page(visit: Visit, status: u16, config: source.Config, good: str,
             """
     } else { html.Html.empty() }
     let scrape = if config.kind is .Prometheus | .Loki { input("Collected every", "scrape", window.show_duration(config.scrape_ms), help: "The scrape interval, usually 15s") } else { html.Html.empty() }
-    let lines = std.text.join(["${pair.0} = ${pair.1}" for pair in config.options.entries()], "\n")
     let result = if good.is_empty() { error_box(bad) } else { html"<p class='notice good' role='status'>$good</p>" }
     let form = html"""
         ${hidden("uid", config.uid)}${hidden("kind", config.kind.name())}
         ${input("Name", "name", config.name, required: true)}$remote$scrape
-        ${area("More settings", "options", lines, 3, help: "One per line, name = value. Optional")}
+        ${area("More settings", "options", setting_lines(config.options), 3, help: "One per line, name = value. Optional")}
         ${check("Use by default", "default", config.is_default)}
         <div class="actions"><button class="button main">${if is_new { "Connect" } else { "Save" }}</button>${link_button("Cancel", "/connections")}</div>
         """
@@ -88,8 +93,6 @@ priv fn save_source(visit: Visit) -> http.Response needs { Connections, source.G
     let kind = picked(source.Kind.from_name(value_of(form, "kind")), "the type of source")?
     let old: Option<source.Config> = if uid.is_empty() { .None } else { Option.Some(find_source(uid)?) }
     let typed = value_of(form, "secret")
-    let options: Map<str, str> = Map.new()
-    for pair in read_lines(value_of(form, "options"), "=") { options.insert(pair.0.clone(), pair.1.clone()) }
     let url = value_of(form, "url").trim()
     let same_place = if old is .Some(config) { config.url == url } else { false }
     let kept_secret = if old is .Some(config) { config.secret.clone() } else { "" }
@@ -97,7 +100,7 @@ priv fn save_source(visit: Visit) -> http.Response needs { Connections, source.G
         uid: uid.clone(), name: value_of(form, "name").trim(), kind, url: url.clone(), user: value_of(form, "user").trim()
         secret: if !typed.is_empty() { typed } else if same_place { kept_secret } else { "" }
         scrape_ms: std.num.clamp(duration(form, "scrape", "the scrape interval", SCRAPE_MS)?, 1_000, window.DAY)
-        is_default: is_on(form, "default"), options
+        is_default: is_on(form, "default"), options: read_settings(value_of(form, "options"))
     }
     let trouble = source_trouble(config)
     if !trouble.is_empty() { return source_page(visit, 400, config, "", trouble) }
@@ -111,6 +114,7 @@ priv fn source_trouble(config: source.Config) -> str {
     if has_address(config.kind) && !config.url.starts_with("http://") && !config.url.starts_with("https://") && config.kind != .Csv {
         return "the address starts with http or https"
     }
+    if config.url.contains("@") { return "write the user and the password in their own fields, not in the address" }
     ""
 }
 
@@ -119,14 +123,15 @@ priv fn test_result(visit: Visit, config: source.Config) -> http.Response needs 
     source_page(visit, 200, config, "Connected. $good", "")
 }
 
-priv fn test_source(visit: Visit) -> http.Response needs { source.Gateway } fails { Problem } {
+priv fn test_source(visit: Visit) -> http.Response needs { Connections, source.Gateway } fails { Problem } {
     let config = find_source(visit.slot(0))?
     let good = source.Gateway.check(config.uid) catch { source.Failure { reason } => return source_page(visit, 200, config, "", reason) }
     source_page(visit, 200, config, "It works. $good", "")
 }
 
-priv fn delete_source(visit: Visit) -> http.Response needs { Connections, source.Gateway } fails { Problem } {
+priv fn delete_source(visit: Visit) -> http.Response needs { access.Store, Connections, source.Gateway, std.sys.Clock } fails { Problem } {
     let config = find_source(visit.slot(0))?
     Connections.delete(config.uid) catch { Unsaved { reason } => fail .Invalid { reason } }
+    administer(visit, .Forget { target: .Source { uid: config.uid.clone() } })?
     done("/connections", .Removed)
 }

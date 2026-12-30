@@ -11,9 +11,9 @@ priv fn import_page(visit: Visit, status: u16, text: str, reason: str) -> http.R
     page_with(visit, status, Frame.of(.Dashboards, "Import"), html"${dashboard_tabs("/import")}${error_box(reason)}$intro${post_form(visit, "/import/review", form)}")
 }
 
-priv fn read_import(text: str) -> Imported needs { Documents } fails { Unreadable } {
-    if (try Documents.read(text)) is .Ok(board) { return Imported { dashboard: board, warnings: [] } }
-    Documents.read_foreign(text)?
+priv fn read_import(text: str) -> Imported fails { dashboard.Unreadable } {
+    if (try read_board(text)) is .Ok(board) { return Imported { dashboard: board, warnings: [] } }
+    read_foreign(text)?
 }
 
 priv fn sources_used(board: dashboard.Dashboard) -> Vec<str> {
@@ -25,9 +25,9 @@ priv fn sources_used(board: dashboard.Dashboard) -> Vec<str> {
     uids
 }
 
-priv fn review_import(visit: Visit) -> http.Response needs { Documents, dashboard.Store, source.Gateway } {
+priv fn review_import(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway } {
     let text = visit.sent("json")
-    let read = read_import(text) catch { Unreadable { reason } => return import_page(visit, 400, text, reason) }
+    let read = read_import(text) catch { dashboard.Unreadable { reason } => return import_page(visit, 400, text, reason) }
     let board = read.dashboard
     let configs = source.Gateway.sources()
     let used = sources_used(board)
@@ -44,30 +44,28 @@ priv fn review_import(visit: Visit) -> http.Response needs { Documents, dashboar
     }
     let form = html"""
         <input type="hidden" name="json" value="$text">${hidden("maps", "${used.len()}")}
-        ${input("Title", "title", board.title, required: true)}${select("Folder", "folder", folder_choices(), "")}
+        ${input("Title", "title", board.title, required: true)}${select("Folder", "folder", folder_choices(visit), "")}
         <h2>Data sources</h2>$maps
         <div class="actions"><button class="button main">Import ${board.panels.len()} panels</button>${link_button("Start again", "/import")}</div>
         """
     page(visit, Frame { trail: [("Dashboards", "/dashboards"), ("Import", "/import")], ..Frame.of(.Dashboards, "Review ${board.title}") }, html"$warnings<div class='narrow'>${post_form(visit, "/import", form)}</div>")
 }
 
-priv fn save_import(visit: Visit) -> http.Response needs { Access, Documents, dashboard.Store, std.sys.Clock } fails { Problem } {
+priv fn save_import(visit: Visit) -> http.Response needs { access.Store, dashboard.Store, std.sys.Clock } fails { Problem } {
     let text = visit.sent("json")
-    let read = read_import(text) catch { Unreadable { reason } => return import_page(visit, 400, text, reason) }
+    let read = read_import(text) catch { dashboard.Unreadable { reason } => return import_page(visit, 400, text, reason) }
     let folder_uid = visit.sent("folder")
-    visit.wants(.Create, folder_uid)?
     let board = dashboard.Dashboard {
         uid: random_uid("d"), title: given(visit.sent("title"), read.dashboard.title, "Imported"), folder_uid, version: 0, editable: true, ..read.dashboard
     }
-    board.panels = settled(board.panels)
     let swaps: Vec<(str, str)> = [(visit.sent("from$at"), visit.sent("to$at")) for at in 0..count_of(visit.form, "maps")]
     for panel in mut board.panels {
         for query in mut panel.queries { if query.operation.is_none() { query.source_uid = swapped(swaps, query.source_uid) } }
     }
     for item in mut board.variables { if item.kind == .Query { item.source_uid = swapped(swaps, item.source_uid) } }
-    let saved = save_board(visit, board, 0, "Import") catch {
-        dashboard.StoreFailure.Refused { reason } => return import_page(visit, 400, text, reason)
-        failure => fail from_store(failure)
+    let saved = try { create_board(visit, board, "Import")? } catch {
+        Problem.Invalid { reason } => return import_page(visit, 400, text, reason)
+        other => fail other
     }
     done("/d/${saved.uid}", .Imported)
 }

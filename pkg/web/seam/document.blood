@@ -1,7 +1,6 @@
 namespace web
 
-@derive(Eq, Show)
-pub struct Unreadable { pub reason: str }
+priv const LONGEST_DOCUMENT: u64 = 2_097_152
 
 @derive(Eq, Show)
 pub struct Imported {
@@ -9,8 +8,16 @@ pub struct Imported {
     pub warnings: Vec<str>
 }
 
-pub service Documents {
-    fn write(board: dashboard.Dashboard) -> str
-    fn read(text: str) -> dashboard.Dashboard fails { Unreadable }
-    fn read_foreign(text: str) -> Imported fails { Unreadable }
+priv fn write_board(board: dashboard.Dashboard) -> str {
+    let compact = dashboard.encode(board)
+    std.json.format_pretty(compact) ?? compact
+}
+
+priv fn read_board(text: str) -> dashboard.Dashboard fails { dashboard.Unreadable } {
+    dashboard.decode<dashboard.Dashboard>(text, LONGEST_DOCUMENT)?
+}
+
+priv fn read_foreign(text: str) -> Imported fails { dashboard.Unreadable } {
+    let _ = text
+    fail dashboard.Unreadable { reason: "importing from Grafana is not plugged in yet" }
 }

@@ -1,0 +1,15 @@
+namespace web
+
+pub service Zones {
+    fn find(name: str) -> Option<window.Zone>
+}
+
+pub layer Zones.OnlyUtc: Zones {
+    fn find(name: str) -> Option<window.Zone> { if name == "UTC" { .Some(window.Zone.utc()) } else { .None } }
+}
+
+priv fn zones_of(names: [str]) -> Vec<window.Zone> needs { Zones } {
+    let zones: Vec<window.Zone> = []
+    for name in names { if Zones.find(name) is .Some(zone) { zones.push(zone.clone()) } }
+    zones
+}

@@ -1,0 +1,106 @@
+namespace web
+
+pub struct Guarded {
+    title: str
+    path: str
+    back: str
+    target: access.Target
+    place: access.Place
+}
+
+priv fn guarded_board(visit: Visit) -> Guarded needs { dashboard.Store } fails { Problem } {
+    let board = dashboard.Store.dashboard(visit.slot(0)) catch { failure => fail from_store(failure) }
+    must(visit.on_board(.Permissions, board))?
+    Guarded {
+        title: board.title.clone(), path: "/d/${board.uid}/permissions", back: "/d/${board.uid}"
+        target: visit.board_target(board), place: .Dashboard { uid: board.uid.clone() }
+    }
+}
+
+priv fn guarded_folder(visit: Visit) -> Guarded needs { dashboard.Store } fails { Problem } {
+    let uid = visit.slot(0)
+    must(visit.in_folder(.Permissions, uid))?
+    for folder in dashboard.Store.folders() ?? [] {
+        if folder.uid != uid { continue }
+        return Guarded {
+            title: folder.title.clone(), path: "/folders/${segment(uid)}/permissions", back: "/dashboards"
+            target: visit.folder_target(uid), place: .Folder { uid: uid.clone() }
+        }
+    }
+    fail .Missing { what: "This folder" }
+}
+
+priv fn grantee_name(grantee: access.Grantee) -> str {
+    match grantee {
+        .Role { role } => "role ${role.name()}"
+        .Team { id } => "team $id"
+        .User { id } => "user $id"
+        .Account { id } => "account $id"
+    }
+}
+
+priv fn grantee_choices(directory: access.Directory) -> Vec<Choice> {
+    let choices: Vec<Choice> = [choice("role Viewer", "Every viewer"), choice("role Editor", "Every editor")]
+    for team in directory.teams { choices.push(choice("team ${team.id}", "Team ${team.name}")) }
+    for user in directory.users { choices.push(choice("user ${user.id}", user.login)) }
+    for account in directory.accounts { choices.push(choice("account ${account.id}", "Service account ${account.name}")) }
+    choices
+}
+
+priv fn read_grantee(text: str) -> access.Grantee fails { Problem } {
+    let at = text.find(" ") ?? text.len()
+    let name = if at < text.len() { text[at + 1..text.len()].clone() } else { "" }
+    if text.starts_with("role ") { return .Role { role: picked(access.Role.from_name(name), "the role")? } }
+    let id = std.num.parse_u64(name) catch { _ => fail .Invalid { reason: "choose who gets this access" } }
+    match text[0..at] {
+        "team" => .Team { id }
+        "user" => .User { id }
+        "account" => .Account { id }
+        _ => fail .Invalid { reason: "choose who gets this access" }
+    }
+}
+
+priv fn permission_page(visit: Visit, status: u16, guarded: Guarded, rules: [access.Rule], reason: str) -> http.Response {
+    let levels = [choice(level.name(), level.name()) for level in access.Level.all()]
+    let rows: Vec<html.Html> = []
+    for at in 0..rules.len() {
+        let who = grantee_name(rules[at].to)
+        let choices = grantee_choices(visit.who.directory)
+        if !has_choice(choices, who) { choices.push(choice(who, who)) }
+        rows.push(html"<div class='row'>${select("Who", "r$at.who", choices, who)}${select("May", "r$at.level", levels, rules[at].level.name())}${row_buttons("r", at, 1, who)}</div>")
+    }
+    let form = html"""
+        <button class="skip" name="step" value="preview" tabindex="-1" aria-hidden="true">Preview</button>
+        ${hidden("r", "${rules.len()}")}$rows${submit("Add someone", "add-r-0")}
+        <div class="actions">${submit("Save", "save", "main")}${submit("Use the usual permissions", "reset")}${link_button("Cancel", guarded.back)}</div>
+        """
+    let frame = Frame { trail: [("Dashboards", "/dashboards")], ..Frame.of(.Dashboards, "Permissions of ${guarded.title}") }
+    page_with(visit, status, frame, html"""
+        ${error_box(reason)}<p class="quiet section">Administrators can always do everything. Permissions of a folder also apply to what it holds.</p>
+        <div class="narrow">${post_form(visit, guarded.path, form)}</div>
+        """)
+}
+
+priv fn show_permissions(visit: Visit, guarded: Guarded) -> http.Response {
+    permission_page(visit, 200, guarded, visit.who.directory.rules(guarded.place) ?? access.default_rules(), "")
+}
+
+priv fn save_permissions(visit: Visit, guarded: Guarded) -> http.Response needs { access.Store, std.sys.Clock } fails { Problem } {
+    let step = read_step(visit.sent("step"))
+    if step.verb == "reset" {
+        administer(visit, .ResetRules { target: guarded.target.clone() })?
+        return done(guarded.back, .Saved)
+    }
+    let rules: Vec<access.Rule> = []
+    for at in 0..count_of(visit.form, "r") {
+        rules.push(access.Rule { to: read_grantee(value_of(visit.form, "r$at.who"))?, level: picked(access.Level.from_name(value_of(visit.form, "r$at.level")), "the level")? })
+    }
+    rules = rearranged(rules, step, "r")
+    if step.verb == "add" { rules.push(access.Rule { to: .Role { role: .Viewer }, level: .View }) }
+    if step.verb != "save" { return permission_page(visit, 200, guarded, rules, "") }
+    try { administer(visit, .SetRules { target: guarded.target.clone(), rules: rules.clone() })? } catch {
+        Problem.Invalid { reason } => return permission_page(visit, 400, guarded, rules, reason)
+        other => fail other
+    }
+    done(guarded.back, .Saved)
+}

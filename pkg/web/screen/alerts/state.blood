@@ -26,7 +26,7 @@ priv fn standing_of(standings: [Standing], uid: str) -> Standing {
 
 priv fn alert_tabs(visit: Visit, current: str) -> html.Html {
     let items: Vec<(str, str)> = [("Rules", "/alerts"), ("Silences", "/alerts/silences"), ("History", "/alerts/history")]
-    if visit.person.role.reaches(.Editor) {
+    if visit.can(.Edit, .Alerting) {
         items.push(("Contact points", "/alerts/contacts"))
         items.push(("Routing", "/alerts/policies"))
         items.push(("Timings", "/alerts/timings"))

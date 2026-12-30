@@ -1,6 +1,6 @@
 namespace web
 
-priv fn gallery(visit: Visit) -> http.Response needs { Access, dashboard.Store } fails { Problem } {
+priv fn gallery(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
     let board = open_board(visit, .Edit)?
     let action = "/d/${board.uid}/add"
     let kinds: Vec<html.Html> = []
@@ -15,7 +15,7 @@ priv fn gallery(visit: Visit) -> http.Response needs { Access, dashboard.Store }
     page(visit, board_frame(board, "Add a panel"), post_form(visit, action, body))
 }
 
-priv fn add_panel(visit: Visit) -> http.Response needs { Access, dashboard.Store, source.Gateway } fails { Problem } {
+priv fn add_panel(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway } fails { Problem } {
     let board = open_board(visit, .Edit)?
     let library = visit.sent("library")
     let id = free_panel_id(board)
@@ -23,7 +23,7 @@ priv fn add_panel(visit: Visit) -> http.Response needs { Access, dashboard.Store
     if !library.is_empty() {
         for shared in dashboard.Store.library_panels() ?? [] {
             if shared.library_uid != library { continue }
-            let place = dashboard.Place { x: 0, y: below(board), ..inside(shared.place) }
+            let place = dashboard.Place { x: 0, y: below(board), ..shared.place.inside() }
             next.panels.push(dashboard.Panel { id, place, ..shared.clone() })
             keep(visit, next, "Add ${shared.title}")?
             return done("/d/${board.uid}", .Added)

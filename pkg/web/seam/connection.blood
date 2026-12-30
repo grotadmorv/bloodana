@@ -4,6 +4,7 @@ namespace web
 pub struct Unsaved { pub reason: str }
 
 pub service Connections {
+    fn all() -> Vec<source.Config>
     fn save(config: source.Config) fails { Unsaved }
     fn delete(uid: str) fails { Unsaved }
 }

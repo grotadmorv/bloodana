@@ -15,11 +15,13 @@ priv fn operand_text(operand: transform.Operand) -> str {
     match operand {
         .Field { name } => name.clone()
         .Constant { value } => display.show_number(value, .None)
+        .EveryNumber => "*"
     }
 }
 
 priv fn read_operand(text: str) -> transform.Operand {
     let trimmed = text.trim()
+    if trimmed == "*" { return .EveryNumber }
     let value = std.num.parse_f64(trimmed) catch { std.Malformed { .. } => return .Field { name: trimmed } }
     .Constant { value }
 }
@@ -57,7 +59,7 @@ priv fn calculate_fields(calculation: transform.Calculated, name: str) -> html.H
 priv fn calculated_mode(mode: transform.CalculatedMode, name: str) -> (str, html.Html) {
     match mode {
         .ReduceRow { fields, calculation } => ("row", html"${input("Fields", "$name.names", commas(fields), help: "Empty: every number")}${calculation_select(calculation, name)}")
-        .Binary { left, operation, right } => ("binary", html"<div class='row'>${input("Field or number", "$name.left", operand_text(left))}${select("Operation", "$name.operation", pairs_to_choices(BINARY), binary_name(operation))}${input("Field or number", "$name.right", operand_text(right))}</div>")
+        .Binary { left, operation, right } => ("binary", html"<div class='row'>${input("Field or number", "$name.left", operand_text(left), help: "* is every number field")}${select("Operation", "$name.operation", pairs_to_choices(BINARY), binary_name(operation))}${input("Field or number", "$name.right", operand_text(right))}</div>")
         .Unary { field, operation } => ("unary", html"<div class='row'>${input("Field", "$name.field", field)}${select("Function", "$name.operation", pairs_to_choices(UNARY), unary_name(operation))}</div>")
         .Cumulative { field, calculation } => ("cumulative", html"${input("Field", "$name.field", field)}${calculation_select(calculation, name)}")
         .Window { field, calculation, size, alignment } => ("window", html"${input("Field", "$name.field", field)}${calculation_select(calculation, name)}${number("Rows in the window", "$name.size", "$size")}${check("Center the window", "$name.centered", alignment == .Centered)}")

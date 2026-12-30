@@ -7,36 +7,127 @@ priv fn read_transforms(form: [(str, str)]) -> Vec<transform.Transform> fails { 
 }
 
 priv fn read_transform(form: [(str, str)], name: str, kind: str) -> transform.Transform fails { Problem } {
+    let step = read_step_of(form, name, kind)?
+    let disabled = is_on(form, "$name.disabled")
+    let only = value_of(form, "$name.only").trim()
+    let title = value_of(form, "$name.title").trim()
+    if !disabled && only.is_empty() && title.is_empty() { step } else { .Configured { step, disabled, only, name: title } }
+}
+
+priv fn read_convert(form: [(str, str)], name: str, field: str) -> transform.Transform {
+    match value_of(form, "$name.to") {
+        "enum" => .ConvertToEnum { field: field.clone(), names: words(value_of(form, "$name.names")) }
+        "json" => .ConvertToJson { field: field.clone() }
+        to => .Convert { field: field.clone(), kind: kind_named(to), format: value_of(form, "$name.format").trim(), zone: value_of(form, "$name.zone").trim() }
+    }
+}
+
+priv fn read_extract(form: [(str, str)], name: str, pattern: str) -> transform.ExtractFormat {
+    match value_of(form, "$name.format") {
+        "json" => .Json
+        "key_value" => .KeyValue
+        "regex" => .Regex { pattern: pattern.clone() }
+        "delimited" => .Delimited { separator: if pattern.is_empty() { "," } else { pattern.clone() } }
+        _ => .Auto
+    }
+}
+
+priv fn read_target(form: [(str, str)], name: str) -> transform.FieldChoice {
+    let value = value_of(form, "$name.target").trim()
+    match value_of(form, "$name.mode") {
+        "named" => .Named { name: value }
+        "like" => .Like { pattern: value }
+        "of_kind" => .OfKind { kind: kind_named(value) }
+        "from_query" => .FromQuery { source: value }
+        _ => .Every
+    }
+}
+
+priv fn read_heatmap(form: [(str, str)], name: str) -> transform.Transform fails { Problem } {
+    let x: transform.BucketsX = match value_of(form, "$name.x") {
+        "size" => .Size { text: value_of(form, "$name.x_value").trim() }
+        "count" => .Count { elements: whole(form, "$name.x_value", 30, 1, 1_000).to_u64() }
+        _ => .Auto
+    }
+    let y: transform.BucketsY = match value_of(form, "$name.y") {
+        "log2" => .Log { base: .Two }
+        "log10" => .Log { base: .Ten }
+        "symlog2" => .SymLog { base: .Two }
+        "symlog10" => .SymLog { base: .Ten }
+        _ => .Linear { size: decimal(form, "$name.size", "the bucket size")? }
+    }
+    .CreateHeatmap { x, y }
+}
+
+priv fn read_order(text: str) -> Vec<transform.FieldOrder> {
+    [transform.FieldOrder { label: if word.starts_with("-") { word[1..word.len()].clone() } else { word.clone() }, descending: word.starts_with("-") } for word in words(text)]
+}
+
+priv fn read_join(name: str) -> transform.JoinMode {
+    match name {
+        "inner" => .Inner
+        "outer_tabular" => .OuterTabular
+        _ => .Outer
+    }
+}
+
+priv fn read_trends(text: str) -> Vec<transform.TrendCalculation> fails { Problem } {
+    [transform.TrendCalculation { source: pair.0.clone(), calculation: picked(frame.Calculation.from_name(pair.1), "the calculation of ${pair.0}")? } for pair in read_lines(text, "=")]
+}
+
+priv fn read_step_of(form: [(str, str)], name: str, kind: str) -> transform.Transform fails { Problem } {
     let field = value_of(form, "$name.field").trim()
     let pattern = value_of(form, "$name.pattern")
     let names = words(value_of(form, "$name.names"))
     let keep = is_on(form, "$name.keep")
     let column = value_of(form, "$name.column").trim()
     let cell = value_of(form, "$name.cell").trim()
+    let lines = value_of(form, "$name.lines")
+    let mode = value_of(form, "$name.mode")
+    let empty = empty_named(value_of(form, "$name.empty"))
+    let is_new = form.is_empty()
     match kind {
         "calculate" => .Calculate { calculation: read_calculated(form, name) }
         "concatenate" => .Concatenate
-        "convert" => .Convert { field, kind: kind_named(value_of(form, "$name.to")) }
-        "extract" => .ExtractFields { field, keep }
-        "by_query" => .FilterBySource { pattern: if pattern.is_empty() { ".*" } else { pattern } }
-        "by_value" => .FilterByValue { conditions: read_row_conditions(form, name)?, all: is_on(form, "$name.all"), exclude: is_on(form, "$name.exclude") }
-        "by_name" => .FilterFields { pattern: if pattern.is_empty() && names.is_empty() { ".*" } else { pattern }, names }
-        "group_by" => .GroupBy { keys: names, aggregates: read_aggregates(value_of(form, "$name.lines")) }
-        "matrix" => .GroupToMatrix { column, row: value_of(form, "$name.row").trim(), cell }
+        "config_from_query" => .ConfigFromQuery { source: value_of(form, "$name.source").trim(), target: read_target(form, name), mappings: read_config_mappings(lines)? }
+        "convert" => read_convert(form, name, field)
+        "create_heatmap" => read_heatmap(form, name)?
+        "extract_fields" => .ExtractFields {
+            field, keep: keep || is_new, format: read_extract(form, name, pattern)
+            paths: [transform.JsonPath { path: pair.0.clone(), alias: pair.1.clone() } for pair in read_lines(lines, "=")]
+            keep_time: is_on(form, "$name.keep_time")
+        }
+        "filter_by_source" => .FilterBySource { pattern: if pattern.is_empty() { ".*" } else { pattern } }
+        "filter_by_value" => .FilterByValue { conditions: read_row_conditions(form, name)?, all: is_on(form, "$name.all"), exclude: is_on(form, "$name.exclude") }
+        "filter_fields" => {
+            let variable = value_of(form, "$name.variable").trim()
+            .FilterFields { pattern: if pattern.is_empty() && names.is_empty() && variable.is_empty() { ".*" } else { pattern }, names, variable }
+        }
+        "format_text" => .FormatText { field, style: read_text_style(form, name) }
+        "format_time" => .FormatTime { field: if is_new { frame.TIME.clone() } else { field }, format: if is_new { "YYYY-MM-DD HH:mm:ss" } else { value_of(form, "$name.format").trim() }, zone: value_of(form, "$name.zone").trim() }
+        "group_by" => .GroupBy { keys: names, aggregates: read_aggregates(lines) }
+        "group_to_matrix" => .GroupToMatrix { column, row: value_of(form, "$name.row").trim(), cell, empty }
+        "group_to_nested" => .GroupToNested { keys: names, aggregates: read_aggregates(lines), headers: is_new || is_on(form, "$name.headers"), expanded: is_on(form, "$name.expanded") }
         "histogram" => .Histogram { size: decimal(form, "$name.size", "the bucket size")?, offset: decimal(form, "$name.offset", "the offset")? ?? 0.0, combine: keep }
-        "join" => .JoinByField { field: if field.is_empty() { frame.TIME.clone() } else { field }, mode: if value_of(form, "$name.mode") == "inner" { .Inner } else { .Outer } }
-        "labels" => .LabelsToFields { mode: if value_of(form, "$name.mode") == "rows" { .Rows } else { .Columns }, value_label: field }
-        "limit" => .Limit { rows: whole(form, "$name.rows", 10, 0, 1_000_000).to_u64() }
+        "join_by_field" => .JoinByField { field: if field.is_empty() { frame.TIME.clone() } else { field }, mode: read_join(mode), keep_unjoined: keep }
+        "join_by_labels" => .JoinByLabels { value: if is_new { "__name__" } else { field }, labels: names }
+        "labels_to_fields" => .LabelsToFields { mode: if mode == "rows" { .Rows } else { .Columns }, value_label: field }
+        "limit" => .Limit { rows: whole(form, "$name.rows", 10, 0, 1_000_000).to_u64(), from_end: keep }
+        "lookup_fields" => .LookupFields { field, gazetteer: gazetteer_named(mode) }
         "merge" => .Merge
-        "organize" => .Organize { order: names, hidden: words(value_of(form, "$name.hidden")), renames: read_renames(value_of(form, "$name.lines")) }
-        "partition" => .PartitionByValues { keys: names }
+        "organize" => .Organize { order: names, hidden: words(value_of(form, "$name.hidden")), renames: read_renames(lines), sort: read_order(value_of(form, "$name.sort")) }
+        "partition_by_values" => .PartitionByValues { keys: names }
+        "prepare_series" => .PrepareSeries { shape: shape_named(mode) }
         "reduce" => .Reduce { calculations: read_calculations(values_of(form, "$name.calculations")), keep_shape: keep }
-        "rename" => .RenameByRegex { pattern: if pattern.is_empty() { "(.*)" } else { pattern }, template: if form.is_empty() { "$$1" } else { value_of(form, "$name.template") } }
-        "rows_to_fields" => .RowsToFields { name: column, value: cell }
+        "rename_by_regex" => .RenameByRegex { pattern: if pattern.is_empty() { "(.*)" } else { pattern }, template: if is_new { "$$1" } else { value_of(form, "$name.template") } }
+        "rows_to_fields" => .RowsToFields { name: column, value: cell, mappings: read_config_mappings(lines)? }
         "series_to_rows" => .SeriesToRows
-        "sort" => .SortBy { key: transform.SortKey { field, descending: keep } }
-        "transpose" => .Transpose
-        "trend" => .Trendline { degree: whole(form, "$name.degree", 1, 1, 5).to_u64(), points: whole(form, "$name.rows", 100, 2, 10_000).to_u64() }
+        "series_to_table" => .SeriesToTable { calculations: read_trends(lines)? }
+        "smooth" => .Smooth { resolution: whole(form, "$name.rows", 100, 2, 10_000).to_u64() }
+        "sort_by" => .SortBy { key: transform.SortKey { field, descending: keep } }
+        "spatial" => .Spatial { action: read_spatial(form, name) }
+        "transpose" => .Transpose { empty }
+        "trendline" => .Trendline { degree: whole(form, "$name.degree", 1, 1, 5).to_u64(), points: whole(form, "$name.rows", 100, 2, 10_000).to_u64() }
         _ => fail .Invalid { reason: "this transformation is not known" }
     }
 }
@@ -90,6 +181,16 @@ priv fn read_test(form: [(str, str)], row: str) -> transform.Test fails { Proble
         "contains" => return .Contains { value }
         "not_contains" => return .NotContains { value }
         _ => ()
+    }
+    if value.contains("$$") || value_of(form, "$row.second").contains("$$") {
+        return match kind {
+            "greater" => .Compared { comparison: .Greater, text: value }
+            "greater_equal" => .Compared { comparison: .GreaterOrEqual, text: value }
+            "lower" => .Compared { comparison: .Lower, text: value }
+            "lower_equal" => .Compared { comparison: .LowerOrEqual, text: value }
+            "between" => .Within { low: value, high: value_of(form, "$row.second") }
+            _ => fail .Invalid { reason: "this condition is not known" }
+        }
     }
     let limit = decimal(form, "$row.first", "the value of a condition")? ?? 0.0
     match kind {

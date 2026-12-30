@@ -14,32 +14,23 @@ pub struct Lens {
 priv const LONGEST_REFRESH_MS: i64 = 86_400_000
 priv const SHORTEST_REFRESH_MS: i64 = 5_000
 
-pub fn Lens.read(visit: Visit, board: dashboard.Dashboard) -> Lens {
-    let from = given(visit.asked("from"), board.from, "now-6h")
-    let to = given(visit.asked("to"), board.to, "now")
-    let range = read_range(from, to, board.offset_minutes, visit.now_ms)
+pub fn Lens.read(visit: Visit, scene: dashboard.Scene) -> Lens {
+    let usual = scene.board.refresh_ms
     let asked = visit.asked("refresh")
-    let refresh_ms = if asked.is_empty() { board.refresh_ms } else { window.parse_duration(asked) ?? 0 }
+    let refresh_ms = if asked.is_empty() { usual } else { window.parse_duration(asked) ?? 0 }
+    let picks: Vec<(str, str)> = []
+    for entry in scene.address.picks.entries() { for value in entry.1 { picks.push(("var-${entry.0}", value.clone())) } }
+    if !visit.asked("rows").is_empty() { picks.push(("rows", visit.asked("rows"))) }
     Lens {
-        from, to, usual_refresh_ms: board.refresh_ms, kiosk: visit.asked("kiosk") == "1"
+        from: scene.address.from.clone(), to: scene.address.to.clone(), usual_refresh_ms: usual, kiosk: visit.asked("kiosk") == "1"
         refresh_ms: if refresh_ms <= 0 { 0 } else { std.num.clamp(refresh_ms, SHORTEST_REFRESH_MS, LONGEST_REFRESH_MS) }
-        picks: [pair.clone() for pair in visit.query if pair.0.starts_with("var-") || pair.0 == "rows"]
-        range: range ?? window.TimeRange { from_ms: visit.now_ms - 6 * window.HOUR, to_ms: visit.now_ms }
-        offset_minutes: board.offset_minutes
+        picks, range: scene.range, offset_minutes: scene.offset_minutes
     }
 }
 
 priv fn given(asked: str, kept: str, otherwise: str) -> str {
     if !asked.trim().is_empty() { return asked.trim() }
     if kept.is_empty() { otherwise.clone() } else { kept.clone() }
-}
-
-priv fn read_range(from: str, to: str, offset_minutes: i64, now_ms: i64) -> Option<window.TimeRange> {
-    let range = window.TimeRange.parse(to_instant(from, offset_minutes), to_instant(to, offset_minutes), now_ms) catch {
-        std.Malformed { .. } => return .None
-    }
-    if range.from_ms < 0 || range.to_ms > LATEST_MS { return .None }
-    .Some(range)
 }
 
 priv fn to_instant(text: str, offset_minutes: i64) -> str {

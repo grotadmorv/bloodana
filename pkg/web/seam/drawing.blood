@@ -1,7 +1,7 @@
 namespace web
 
-priv fn draw_visual(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> html.Html {
-    let _ = view
+priv fn draw_visual(panel: dashboard.Panel, tables: [frame.Table], notes: [dashboard.Annotation], view: dashboard.View) -> html.Html {
+    let _ = (notes, view)
     draw_plain(panel, tables)
 }
 

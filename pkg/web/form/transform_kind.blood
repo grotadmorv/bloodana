@@ -1,68 +1,9 @@
 namespace web
 
-pub struct TransformKind {
-    name: str
-    label: str
-    about: str
+priv fn transform_label(id: str) -> str {
+    if transform.Description.find(id) is .Some(known) { known.title.clone() } else { "Another transformation" }
 }
 
-priv const TRANSFORMS: [TransformKind; 23] = [
-    TransformKind { name: "calculate", label: "Add a calculated field", about: "Make a new column from others." }
-    TransformKind { name: "concatenate", label: "Put side by side", about: "Join every result into one wide table." }
-    TransformKind { name: "convert", label: "Change a field type", about: "Read text as numbers, dates or yes/no." }
-    TransformKind { name: "extract", label: "Extract fields", about: "Open JSON or key=value text into columns." }
-    TransformKind { name: "by_query", label: "Filter by query", about: "Keep the results of some queries." }
-    TransformKind { name: "by_value", label: "Filter by value", about: "Keep or drop rows that match conditions." }
-    TransformKind { name: "by_name", label: "Filter fields by name", about: "Keep only some columns." }
-    TransformKind { name: "group_by", label: "Group by", about: "One row per value, with calculations." }
-    TransformKind { name: "matrix", label: "Grouping to matrix", about: "Turn three columns into a cross table." }
-    TransformKind { name: "histogram", label: "Histogram", about: "Count values per bucket." }
-    TransformKind { name: "join", label: "Join by field", about: "Match rows of several results." }
-    TransformKind { name: "labels", label: "Labels to fields", about: "Give each label its own column." }
-    TransformKind { name: "limit", label: "Limit", about: "Keep the first rows." }
-    TransformKind { name: "merge", label: "Merge", about: "Put every result into one table." }
-    TransformKind { name: "organize", label: "Organize fields", about: "Order, hide and rename columns." }
-    TransformKind { name: "partition", label: "Partition by values", about: "One result per value of a column." }
-    TransformKind { name: "reduce", label: "Reduce", about: "Summarize each field with calculations." }
-    TransformKind { name: "rename", label: "Rename by regex", about: "Rewrite field names with a pattern." }
-    TransformKind { name: "rows_to_fields", label: "Rows to fields", about: "Turn each row into its own column." }
-    TransformKind { name: "series_to_rows", label: "Series to rows", about: "Stack every series under one time column." }
-    TransformKind { name: "sort", label: "Sort by", about: "Order rows by a field." }
-    TransformKind { name: "transpose", label: "Transpose", about: "Swap rows and columns." }
-    TransformKind { name: "trend", label: "Trendline", about: "Draw the line that fits best." }
-]
-
-priv fn transform_kind(chosen: transform.Transform) -> str {
-    match chosen {
-        .Calculate { .. } => "calculate"
-        .Concatenate => "concatenate"
-        .Convert { .. } => "convert"
-        .ExtractFields { .. } => "extract"
-        .FilterBySource { .. } => "by_query"
-        .FilterByValue { .. } => "by_value"
-        .FilterFields { .. } => "by_name"
-        .GroupBy { .. } => "group_by"
-        .GroupToMatrix { .. } => "matrix"
-        .Histogram { .. } => "histogram"
-        .JoinByField { .. } => "join"
-        .LabelsToFields { .. } => "labels"
-        .Limit { .. } => "limit"
-        .Merge => "merge"
-        .Organize { .. } => "organize"
-        .PartitionByValues { .. } => "partition"
-        .Reduce { .. } => "reduce"
-        .RenameByRegex { .. } => "rename"
-        .RowsToFields { .. } => "rows_to_fields"
-        .SeriesToRows => "series_to_rows"
-        .SortBy { .. } => "sort"
-        .Transpose => "transpose"
-        .Trendline { .. } => "trend"
-    }
+priv fn transform_choices() -> Vec<Choice> {
+    [choice(known.id, "${known.title}: ${known.summary}") for known in transform.Description.all()]
 }
-
-priv fn transform_label(name: str) -> str {
-    for kind in TRANSFORMS { if kind.name == name { return kind.label.clone() } }
-    "Another transformation"
-}
-
-priv fn transform_choices() -> Vec<Choice> { [choice(kind.name, "${kind.label}: ${kind.about}") for kind in TRANSFORMS] }

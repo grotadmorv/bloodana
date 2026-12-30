@@ -3,7 +3,7 @@ namespace web
 priv fn silences_page(visit: Visit) -> http.Response needs { Watching } { silence_list(visit, 200, "") }
 
 priv fn silence_list(visit: Visit, status: u16, reason: str) -> http.Response needs { Watching } {
-    let can_edit = visit.person.role.reaches(.Editor)
+    let can_edit = visit.can(.Edit, .Alerting)
     let held = Watching.silences()
     let items = [silence_item(visit, item, can_edit) for item in held]
     let list = if items.is_empty() { html"<p class='quiet section'>No silence. Alerts are sent as the routing says.</p>" } else { html"<ul class='list section'>$items</ul>" }

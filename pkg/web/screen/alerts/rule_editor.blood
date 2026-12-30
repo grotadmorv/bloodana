@@ -18,17 +18,17 @@ priv fn blank_rule(visit: Visit, configs: [source.Config]) -> WatchedRule {
     }
 }
 
-priv fn new_rule(visit: Visit) -> http.Response needs { Watching, source.Gateway } {
+priv fn new_rule(visit: Visit) -> http.Response needs { Watching, dashboard.Store, source.Gateway } {
     rule_page(visit, 200, blank_rule(visit, source.Gateway.sources()), "")
 }
 
-priv fn edit_rule(visit: Visit) -> http.Response needs { Watching, source.Gateway } fails { Problem } {
-    rule_page(visit, 200, find_rule(visit.slot(0))?, "")
+priv fn edit_rule(visit: Visit) -> http.Response needs { Watching, dashboard.Store, source.Gateway } fails { Problem } {
+    rule_page(visit, 200, find_rule(visit, visit.slot(0))?, "")
 }
 
-priv fn save_rule(visit: Visit) -> http.Response needs { Watching, source.Gateway } fails { Problem } {
+priv fn save_rule(visit: Visit) -> http.Response needs { Watching, dashboard.Store, source.Gateway } fails { Problem } {
     let uid = visit.sent("uid")
-    let kept = if uid.is_empty() { blank_rule(visit, []) } else { find_rule(uid)? }
+    let kept = if uid.is_empty() { blank_rule(visit, []) } else { find_rule(visit, uid)? }
     let configs = source.Gateway.sources()
     let (rule, wrong) = read_rule_gently(visit.form, kept)?
     if !wrong.is_empty() { return rule_page(visit, 400, rule, std.text.join(wrong, ". ")) }
@@ -42,6 +42,7 @@ priv fn save_rule(visit: Visit) -> http.Response needs { Watching, source.Gatewa
     if step.verb != "save" { return rule_page(visit, 200, rule, "") }
     let trouble = rule_trouble(rule)
     if !trouble.is_empty() { return rule_page(visit, 400, rule, trouble) }
+    must(visit.on_rules_of(.Edit, rule.rule.folder))?
     let _ = Watching.save_rule(rule) catch { Unwatched { reason } => return rule_page(visit, 400, rule, reason) }
     done("/alerts", .Saved)
 }
@@ -88,7 +89,7 @@ priv fn read_rule(form: [(str, str)], kept: WatchedRule) -> WatchedRule fails { 
     }
 }
 
-priv fn rule_page(visit: Visit, status: u16, rule: WatchedRule, reason: str) -> http.Response needs { Watching, source.Gateway } {
+priv fn rule_page(visit: Visit, status: u16, rule: WatchedRule, reason: str) -> http.Response needs { Watching, dashboard.Store, source.Gateway } {
     let is_new = rule.uid.is_empty()
     let title = if is_new { "New rule" } else { rule.rule.name.clone() }
     let form = html"""
@@ -99,7 +100,7 @@ priv fn rule_page(visit: Visit, status: u16, rule: WatchedRule, reason: str) -> 
         <div class="row">${submit("Add a query", "add-q-0")}${select("Calculation", "new_operation", pairs_to_choices(OPERATIONS), "threshold")}${submit("Add a calculation", "add-e-0")}</div>
         ${select("Fire when this is not zero", "condition", [choice(query.ref_id, query.ref_id) for query in rule.queries], rule.condition)}
         ${rule_preview(visit, rule)}</fieldset>
-        ${rule_timing(rule)}
+        ${rule_timing(visit, rule)}
         ${rule_message(rule, Watching.contacts())}
         <div class="actions">${submit("Preview", "preview")}${submit("Save", "save", "main")}${link_button("Cancel", "/alerts")}</div>
         """
@@ -107,10 +108,10 @@ priv fn rule_page(visit: Visit, status: u16, rule: WatchedRule, reason: str) -> 
     page_with(visit, status, alert_frame(title), html"${error_box(reason)}$more${post_form(visit, "/alerts/rules", form)}")
 }
 
-priv fn rule_timing(rule: WatchedRule) -> html.Html {
+priv fn rule_timing(visit: Visit, rule: WatchedRule) -> html.Html needs { dashboard.Store } {
     html"""
         <fieldset class="stack group"><legend>2. When to check</legend>
-        <div class="row">${input("Folder", "folder", rule.rule.folder)}${input("Group", "group", rule.group, help: "Rules of a group are checked together", required: true)}
+        <div class="row">${select("Folder", "folder", folder_choices(visit), rule.rule.folder)}${input("Group", "group", rule.group, help: "Rules of a group are checked together", required: true)}
         ${input("Check every", "every", window.show_duration(rule.every_ms))}</div>
         <div class="row">${input("Wait before firing", "pending", window.show_duration(rule.rule.pending_ms), help: "The limit must stay crossed this long. 0: fire at once")}
         ${input("Keep firing for", "keep_firing", window.show_duration(rule.keep_firing_ms), help: "After the answer is back to normal")}</div>
@@ -133,17 +134,17 @@ priv fn rule_message(rule: WatchedRule, contacts: [ContactPoint]) -> html.Html {
         """
 }
 
-priv fn rule_preview(visit: Visit, rule: WatchedRule) -> html.Html needs { source.Gateway } {
+priv fn rule_preview(visit: Visit, rule: WatchedRule) -> html.Html needs { dashboard.Store, source.Gateway } {
     let asked = false
     for query in rule.queries { if query.operation.is_none() && !query.text.trim().is_empty() { asked = true } }
     if !asked { return html"<p class='quiet'>Write a query and press Preview to see its answer.</p>" }
-    let lens = Lens.read(visit, dashboard.Dashboard { from: "now-1h", ..dashboard.Dashboard.new("", "") })
-    let request = request_for(lens, 200)
-    let scope = scope_of([], lens)
-    let configs = source.Gateway.sources()
-    let sent = [fill_query(query, scope, configs) for query in rule.queries]
+    let scene = blank_scene(visit)
+    let request = request_for(scene.range, 200)
+    let panel = dashboard.Panel.new(1, "", .Table, dashboard.Place { x: 0, y: 0, w: 1, h: 1 })
+    panel.queries = [source.Query { hidden: false, ..query.clone() } for query in rule.queries]
+    let sent = scene.queries_of(lone_tile(panel), source.Gateway.sources(), request)
     let parts: Vec<html.Html> = []
-    for answer in source.Gateway.run(sent, request) {
+    for answer in ask(visit, sent, request, Map.new()) {
         if answer.failure is .Some(failure) { parts.push(error_box("${answer.ref_id}: ${failure.reason}")) }
         if answer.ref_id != rule.condition { continue }
         for at in 0..std.num.min(answer.tables.len(), 20) { parts.push(table_of(answer.tables[at], display.Style.plain(), 5)) }

@@ -1,12 +1,12 @@
 namespace web
 
 priv fn rules_page(visit: Visit) -> http.Response needs { Watching } {
-    let rules = Watching.rules()
+    let rules = visible_rules(visit)
     let standings = Watching.standings()
     let wanted = visit.asked("state")
     let text = std.text.ascii_lower_str(visit.asked("q").trim())
     let shown = [rule.clone() for rule in rules if matches_rule(rule, standing_of(standings, rule.uid), wanted, text)]
-    let can_edit = visit.person.role.reaches(.Editor)
+    let can_edit = visit.can(.Edit, .Alerting)
     let add = if can_edit { link_button("New rule", "/alerts/new", "main") } else { html.Html.empty() }
     let states: Vec<Choice> = [choice("", "Any state"), choice("Firing", "Firing"), choice("Pending", "Pending"), choice("Normal", "Normal"), choice("No data", "No data"), choice("Error", "Error")]
     let body = if rules.is_empty() {
@@ -55,19 +55,27 @@ priv fn rule_line(rule: WatchedRule, standing: Standing, now_ms: i64) -> html.Ht
     html"<li><span>$mark <a class='name' href='/alerts/rules/${rule.uid}'>${rule.rule.name}</a> <span class='meta'>${rule.summary}</span>$note</span><span class='meta'>$count $checked</span></li>"
 }
 
-priv fn find_rule(uid: str) -> WatchedRule needs { Watching } fails { Problem } {
-    for rule in Watching.rules() { if rule.uid == uid { return rule.clone() } }
+priv fn visible_rules(visit: Visit) -> Vec<WatchedRule> needs { Watching } {
+    [rule.clone() for rule in Watching.rules() if visit.on_rules_of(.View, rule.rule.folder)]
+}
+
+priv fn find_rule(visit: Visit, uid: str) -> WatchedRule needs { Watching } fails { Problem } {
+    for rule in Watching.rules() {
+        if rule.uid != uid { continue }
+        must(visit.on_rules_of(.Edit, rule.rule.folder))?
+        return rule.clone()
+    }
     fail .Missing { what: "This rule" }
 }
 
 priv fn delete_rule(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
-    let rule = find_rule(visit.slot(0))?
+    let rule = find_rule(visit, visit.slot(0))?
     Watching.delete_rule(rule.uid) catch { Unwatched { reason } => fail .Invalid { reason } }
     done("/alerts", .Deleted)
 }
 
 priv fn pause_rule(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
-    let rule = find_rule(visit.slot(0))?
+    let rule = find_rule(visit, visit.slot(0))?
     let _ = Watching.save_rule(WatchedRule { paused: !rule.paused, ..rule.clone() }) catch { Unwatched { reason } => fail .Invalid { reason } }
     done("/alerts", if rule.paused { .Resumed } else { .Paused })
 }

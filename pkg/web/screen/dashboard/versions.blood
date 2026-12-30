@@ -1,14 +1,12 @@
 namespace web
 
-priv const MOST_LINES: u64 = 4_000
-
 priv fn versions_of(board: dashboard.Dashboard) -> Vec<dashboard.Dashboard> needs { dashboard.Store } fails { Problem } {
     let all = dashboard.Store.versions(board.uid) catch { failure => fail from_store(failure) }
     all.sort_by({ (a: dashboard.Dashboard, b: dashboard.Dashboard) -> std.Ordering => b.version.cmp(a.version) })
     all
 }
 
-priv fn versions_page(visit: Visit) -> http.Response needs { Access, dashboard.Store } fails { Problem } {
+priv fn versions_page(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
     let board = open_board(visit, .Edit)?
     let all = versions_of(board)?
     let path = "/d/${board.uid}/versions"
@@ -38,16 +36,15 @@ priv fn version_named(all: [dashboard.Dashboard], text: str) -> dashboard.Dashbo
     fail .Missing { what: "This version" }
 }
 
-priv fn compare_versions(visit: Visit) -> http.Response needs { Access, Documents, dashboard.Store } fails { Problem } {
+priv fn compare_versions(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
     let board = open_board(visit, .Edit)?
     let all = versions_of(board)?
     let first = version_named(all, visit.asked("left"))?
     let second = version_named(all, visit.asked("right"))?
     let (older, newer) = if first.version <= second.version { (first, second) } else { (second, first) }
-    let changes = differences(Documents.write(older).lines(), Documents.write(newer).lines())
-    let rows = [html"<tr class='${change.look}'><td class='mono'>${change.sign}</td><td><pre>${change.text}</pre></td></tr>" for change in changes]
+    let rows = [change_row(change) for change in older.changes_to(newer)]
     let body = if rows.is_empty() { html"<p class='quiet'>These two versions are the same.</p>" } else {
-        html"<div class='table'><table aria-label='Changes'><tbody>$rows</tbody></table></div>"
+        html"<div class='table'><table><thead><tr><th scope='col'>What</th><th scope='col'>Before</th><th scope='col'>After</th></tr></thead><tbody>$rows</tbody></table></div>"
     }
     let restore = if older.version == board.version { html.Html.empty() } else {
         post_button(visit, "/d/${board.uid}/versions/restore", "Restore version ${older.version}", "", [("version", "${older.version}")])
@@ -56,56 +53,13 @@ priv fn compare_versions(visit: Visit) -> http.Response needs { Access, Document
     page(visit, frame, body)
 }
 
-pub struct Change {
-    sign: str
-    text: str
-    look: str
+priv fn change_row(change: dashboard.Change) -> html.Html {
+    html"<tr><td class='mono'>${change.path}</td><td class='gone'><pre>${change.before}</pre></td><td class='new'><pre>${change.after}</pre></td></tr>"
 }
 
-priv fn differences(left: Vec<str>, right: Vec<str>) -> Vec<Change> {
-    let start: u64 = 0
-    while start < left.len() && start < right.len() && left[start] == right[start] { start += 1 }
-    let left_end = std.num.min(left.len(), start + MOST_LINES)
-    let right_end = std.num.min(right.len(), start + MOST_LINES)
-    if left.len() == left_end && right.len() == right_end {
-        while left_end > start && right_end > start && left[left_end - 1] == right[right_end - 1] {
-            left_end -= 1
-            right_end -= 1
-        }
-    }
-    let changes: Vec<Change> = []
-    let i = start
-    let j = start
-    while i < left_end || j < right_end {
-        if i < left_end && j < right_end && left[i] == right[j] {
-            i += 1
-            j += 1
-            continue
-        }
-        let (skip_left, skip_right) = next_match(left, right, i, j, left_end, right_end)
-        for at in i..i + skip_left { changes.push(Change { sign: "-", text: left[at].clone(), look: "gone" }) }
-        for at in j..j + skip_right { changes.push(Change { sign: "+", text: right[at].clone(), look: "new" }) }
-        i += skip_left
-        j += skip_right
-    }
-    changes
-}
-
-priv const FARTHEST_MATCH: u64 = 60
-
-priv fn next_match(left: [str], right: [str], i: u64, j: u64, left_end: u64, right_end: u64) -> (u64, u64) {
-    for total in 1..FARTHEST_MATCH {
-        for a in 0..=total {
-            let b = total - a
-            if i + a < left_end && j + b < right_end && left[i + a] == right[j + b] { return (a, b) }
-        }
-    }
-    (std.num.min(left_end - i, FARTHEST_MATCH), std.num.min(right_end - j, FARTHEST_MATCH))
-}
-
-priv fn restore_version(visit: Visit) -> http.Response needs { Access, dashboard.Store } fails { Problem } {
+priv fn restore_version(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
     let board = open_board(visit, .Edit)?
     let old = version_named(versions_of(board)?, visit.sent("version"))?
-    keep(visit, dashboard.Dashboard { version: board.version, ..old }, "Restore version ${old.version}")?
+    keep(visit, old.restored(board), "Restore version ${old.version}")?
     done("/d/${board.uid}", .Restored)
 }

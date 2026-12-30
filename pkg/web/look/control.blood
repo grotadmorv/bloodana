@@ -75,3 +75,8 @@ priv fn after<T: std.Clone>(first: T, rest: [T]) -> Vec<T> {
     for item in rest { all.push(item.clone()) }
     all
 }
+
+priv fn has_choice(choices: [Choice], value: str) -> bool {
+    for item in choices { if item.value == value { return true } }
+    false
+}

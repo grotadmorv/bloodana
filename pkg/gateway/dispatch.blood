@@ -1,0 +1,58 @@
+namespace gateway
+
+pub fn ask(config: source.Config, query: source.Query, request: source.Request, panels: Map<u64, Vec<frame.Table>>) -> Vec<frame.Table>
+    needs { http.Client, filedata.Reader, host.Monitor } fails { source.Failure } {
+    let is_blank = query.text.trim().is_empty()
+    try {
+        match config.kind {
+            .TestData => testdata.answer(query, request)?
+            .Host => if is_blank { [] } else { host.Monitor.tables(query, request)? }
+            .Prometheus => if is_blank { [] } else { prometheus.answer(config, query, request)? }
+            .Loki => if is_blank { [] } else { loki.answer(config, query, request)? }
+            .Csv | .Json => filedata.answer(config, query, request)?
+            .Dashboard => reuse(query, panels)?
+            .Mixed => fail source.Failure { reason: "choose a data source for the query ${query.ref_id}" }
+            .Expression => fail source.Failure { reason: "the expression ${query.ref_id} has no operation" }
+        }
+    } catch {
+        source.Failure { reason } => fail source.Failure { reason: upstream.scrub(reason, config) }
+    }
+}
+
+pub fn list_values(config: source.Config, text: str, request: source.Request) -> Vec<str>
+    needs { http.Client, filedata.Reader, host.Monitor } fails { source.Failure } {
+    try {
+        match config.kind {
+            .TestData => testdata.values(text)
+            .Host => host.Monitor.values(text)?
+            .Prometheus => prometheus.values(config, text, request)?
+            .Loki => loki.values(config, text, request)?
+            .Csv | .Json => filedata.values(config, text)?
+            .Mixed | .Expression | .Dashboard => fail source.Failure { reason: "${config.name} has no values for variables" }
+        }
+    } catch {
+        source.Failure { reason } => fail source.Failure { reason: upstream.scrub(reason, config) }
+    }
+}
+
+pub fn check_health(config: source.Config) -> str needs { http.Client, filedata.Reader, host.Monitor } fails { source.Failure } {
+    try {
+        match config.kind {
+            .TestData => "${testdata.Scenario.all().len()} scenarios are ready"
+            .Host => host.Monitor.check()?
+            .Prometheus => prometheus.check(config)?
+            .Loki => loki.check(config)?
+            .Csv | .Json => filedata.check(config)?
+            .Mixed | .Expression | .Dashboard => "${config.name} is always ready"
+        }
+    } catch {
+        source.Failure { reason } => fail source.Failure { reason: upstream.scrub(reason, config) }
+    }
+}
+
+priv fn reuse(query: source.Query, panels: Map<u64, Vec<frame.Table>>) -> Vec<frame.Table> fails { source.Failure } {
+    let .Some(id) = query.panel_id() else { fail source.Failure { reason: "choose the panel to reuse" } }
+    let .Some(found) = panels.lookup(id) else { fail source.Failure { reason: "the panel $id has no answer to reuse" } }
+    for table in mut found { table.source = query.ref_id.clone() }
+    found
+}

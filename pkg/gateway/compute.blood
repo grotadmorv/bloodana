@@ -1,0 +1,93 @@
+namespace gateway
+
+pub enum Outcome {
+    Tables { tables: Vec<frame.Table> }
+    Items { items: Vec<expression.Item> }
+    Failed { reason: str }
+}
+
+pub fn compute(queries: [source.Query], mut outcomes: Map<str, Outcome>, range: window.TimeRange) {
+    let waiting = [query.clone() for query in queries if query.operation.is_some() && !outcomes.contains(query.ref_id)]
+    while !waiting.is_empty() {
+        let blocked: Vec<source.Query> = []
+        for query in waiting {
+            let outcome = attempt(query, waiting, outcomes, range)
+            if outcome is .Some(done) { outcomes.insert(query.ref_id.clone(), done.clone()) } else { blocked.push(query.clone()) }
+        }
+        if blocked.len() == waiting.len() {
+            for query in blocked { outcomes.insert(query.ref_id.clone(), .Failed { reason: "${query.ref_id} depends on itself" }) }
+            return
+        }
+        waiting = blocked
+    }
+}
+
+pub fn inputs_of(query: source.Query) -> Vec<str> {
+    let .Some(operation) = query.operation else { return [] }
+    operation.inputs() catch { expression.Invalid { .. } => return [] }
+}
+
+priv fn attempt(query: source.Query, waiting: [source.Query], outcomes: Map<str, Outcome>, range: window.TimeRange) -> Option<Outcome> {
+    let .Some(operation) = query.operation else { return .None }
+    let inputs = operation.inputs() catch { expression.Invalid { reason } => return .Some(.Failed { reason }) }
+    let ready: Map<str, Vec<expression.Item>> = Map.new()
+    for input in inputs {
+        match outcomes.get_view(input) {
+            .Some(.Tables { tables }) => { ready.insert(input.clone(), to_items(tables)) }
+            .Some(.Items { items }) => { ready.insert(input.clone(), items.clone()) }
+            .Some(.Failed { .. }) => return .Some(.Failed { reason: "$input failed" })
+            .None => {
+                for other in waiting { if other.ref_id == input { return .None } }
+                return .Some(.Failed { reason: "$input does not exist" })
+            }
+        }
+    }
+    let steps = [expression.Step { id: query.ref_id.clone(), operation: operation.clone() }]
+    let results = expression.run(steps, ready, range.from_ms, range.to_ms) catch {
+        expression.Invalid { reason } => return .Some(.Failed { reason })
+    }
+    .Some(.Items { items: results.lookup(query.ref_id) ?? [] })
+}
+
+pub fn to_items(tables: [frame.Table]) -> Vec<expression.Item> {
+    let items: Vec<expression.Item> = []
+    for table in tables {
+        if table.first_of(.Text).is_some() {
+            add_rows(table, mut items)
+        } else if table.first_of(.Time).is_some() {
+            for series in table.to_series() {
+                items.push(expression.Item.from_series(frame.Series { labels: series.labels.without("__name__"), ..series.clone() }))
+            }
+        } else {
+            for field in table.fields {
+                if field.kind == .Number { items.push(expression.Item.number(field.labels, field.cell(0).as_number())) }
+            }
+        }
+    }
+    items
+}
+
+priv fn add_rows(table: frame.Table, mut items: Vec<expression.Item>) {
+    let .Some(numbers) = table.first_of(.Number) else { return }
+    for row in 0..table.rows() {
+        let labels = frame.Labels.empty()
+        for field in table.fields {
+            if field.name != "__name__" && field.cell(row) is .Text { value } { labels.set(field.name, value) }
+        }
+        items.push(expression.Item.number(labels, numbers.cell(row).as_number()))
+    }
+}
+
+pub fn from_items(items: [expression.Item], query: source.Query, at_ms: i64) -> Vec<frame.Table> {
+    let tables: Vec<frame.Table> = []
+    for item in items {
+        let table = frame.Table.from_series(query.ref_id, item.to_series(at_ms))
+        if item.labels.is_empty() {
+            table.name = query.ref_id.clone()
+            table.fields[1].config.insert(frame.DISPLAY_NAME.clone(), query.ref_id.clone())
+        }
+        tables.push(table)
+    }
+    source.apply_legend(mut tables, query.legend)
+    tables
+}

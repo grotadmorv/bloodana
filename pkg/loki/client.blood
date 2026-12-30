@@ -1,0 +1,62 @@
+namespace loki
+
+priv const MOST_STEPS: u64 = 11_000
+priv const ROOT: str = "/loki/api/v1"
+
+pub fn answer(config: source.Config, query: source.Query, request: source.Request) -> Vec<frame.Table>
+    needs { http.Client } fails { source.Failure } {
+    let step = request.step_ms(1_000, MOST_STEPS)
+    let params: Vec<(str, str)> = [("query", query.text.clone()), ("limit", "${limit_of(query)}"), ("direction", "backward")]
+    if query.instant {
+        params.push(("time", show_nanos(request.range.to_ms)))
+    } else {
+        params.push(("start", show_nanos(request.range.from_ms)))
+        params.push(("end", show_nanos(request.range.to_ms)))
+        params.push(("step", prometheus.show_seconds(step)))
+    }
+    let doc = upstream.parse_reply(ask(config, if query.instant { "$ROOT/query" } else { "$ROOT/query_range" }, params)?)?
+    let .Some(data) = doc.root().get("data") else { fail source.Failure { reason: "the answer has no data" } }
+    if upstream.text_at(data, "resultType") == "streams" {
+        let .Some(result) = data.get("result") else { fail source.Failure { reason: "the answer has no result" } }
+        return [read_streams(result, query.ref_id)]
+    }
+    let reading = prometheus.read_result(data)?
+    if query.format == .Table { return [source.flat_table(reading.series, query.ref_id)?] }
+    prometheus.to_series_tables(reading.series, query, if query.instant { .None } else { .Some(step) })
+}
+
+pub fn values(config: source.Config, text: str, request: source.Request) -> Vec<str> needs { http.Client } fails { source.Failure } {
+    let params: Vec<(str, str)> = [("start", show_nanos(request.range.from_ms)), ("end", show_nanos(request.range.to_ms))]
+    match source.Lookup.parse(text) {
+        .LabelNames { .. } => list(config, "$ROOT/labels", params)?
+        .LabelValues { metric, label } => {
+            if !metric.is_empty() { params.push(("query", metric.clone())) }
+            list(config, "$ROOT/label/${upstream.encode_segment(label)}/values", params)?
+        }
+        _ => fail source.Failure { reason: "write label_names(), label_values(label) or label_values({job=\"api\"}, label)" }
+    }
+}
+
+pub fn check(config: source.Config) -> str needs { http.Client } fails { source.Failure } {
+    "Loki answers with ${list(config, "$ROOT/labels", [])?.len()} labels"
+}
+
+priv fn list(config: source.Config, path: str, params: [(str, str)]) -> Vec<str> needs { http.Client } fails { source.Failure } {
+    let doc = upstream.parse_reply(ask(config, path, params)?)?
+    let .Some(data) = doc.root().get("data") else { return [] }
+    upstream.texts_in(data)
+}
+
+priv fn ask(config: source.Config, path: str, params: [(str, str)]) -> str needs { http.Client } fails { source.Failure } {
+    let call = upstream.Call.get(path, params)
+    let tenant = config.option("tenant", "")
+    if !tenant.is_empty() { call.headers.push(("X-Scope-OrgID", tenant)) }
+    upstream.send(config, call)?
+}
+
+priv fn limit_of(query: source.Query) -> u64 {
+    let wanted = std.num.parse_u64(query.option("limit", "1000")) catch { std.Malformed { .. } | std.Overflow { .. } => 1_000 }
+    std.num.clamp(wanted, 1, MOST_LINES)
+}
+
+priv fn show_nanos(ms: i64) -> str { "${std.num.max(ms, 0)}000000" }

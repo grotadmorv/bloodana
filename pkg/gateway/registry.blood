@@ -1,0 +1,38 @@
+namespace gateway
+
+pub service Registry {
+    fn configs() -> Vec<source.Config>
+}
+
+pub layer Registry.Fixed(move all: Vec<source.Config>): Registry {
+    fn configs() -> Vec<source.Config> { all.clone() }
+}
+
+pub fn builtins() -> Vec<source.Config> {
+    [
+        source.Config { is_default: true, scrape_ms: 5_000, ..source.Config.new("host", "This machine", .Host) }
+        source.Config.new("testdata", "Test data", .TestData)
+        source.Config.new("mixed", "Mixed", .Mixed)
+        source.Config.new("panel", "Another panel", .Dashboard)
+        source.Config.new("expression", "Expression", .Expression)
+    ]
+}
+
+pub fn find_config(all: [source.Config], uid: str) -> source.Config fails { source.Failure } {
+    let wants_default = uid.is_empty() || uid == "default"
+    for config in all { if config.uid == uid || (wants_default && config.is_default) { return config.clone() } }
+    for config in all { if config.name == uid { return config.clone() } }
+    fail source.Failure { reason: if wants_default { "no data source is the default" } else { "there is no data source $uid" } }
+}
+
+pub fn without_secret(config: source.Config) -> source.Config {
+    source.Config { secret: "", url: hide_credentials(config.url), ..config.clone() }
+}
+
+priv fn hide_credentials(url: str) -> str {
+    let start = url.find("://") catch { std.NotFound { .. } => return url.clone() }
+    let rest = url[start + 3..url.len()].clone()
+    let end = rest.find("/") catch { std.NotFound { .. } => rest.len() }
+    let at = rest[0..end].rfind("@") catch { std.NotFound { .. } => return url.clone() }
+    "${url[0..start + 3]}${rest[at + 1..rest.len()]}"
+}

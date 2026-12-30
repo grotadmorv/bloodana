@@ -1,0 +1,47 @@
+namespace testdata
+
+priv const MOST_POINTS: u64 = 5_000
+
+pub fn number(query: source.Query, name: str, otherwise: f64) -> f64 {
+    let value = std.num.parse_f64(query.option(name, "").trim()) catch { std.Malformed { .. } => return otherwise }
+    if std.f64.is_finite(value) && std.f64.abs(value) <= 1.0e15 { value } else { otherwise }
+}
+
+pub fn count(query: source.Query, name: str, otherwise: u64, most: u64) -> u64 {
+    std.num.clamp(number(query, name, otherwise.to_f64()).to_i64(), 1, most.to_i64()).to_u64()
+}
+
+pub fn moments(request: source.Request) -> Vec<i64> {
+    let step = request.step_ms(1, std.num.clamp(request.max_points, 1, MOST_POINTS))
+    let first = request.range.from_ms / step * step
+    let all: Vec<i64> = []
+    let at = if first < request.range.from_ms { first + step } else { first }
+    while at <= request.range.to_ms && all.len() <= MOST_POINTS {
+        all.push(at)
+        at += step
+    }
+    all
+}
+
+pub fn labels_of(query: source.Query) -> frame.Labels {
+    let labels = frame.Labels.empty()
+    for pair in query.option("labels", "").split(",") {
+        let parts = pair.splitn("=", 2)
+        if parts.len() == 2 && !parts[0].trim().is_empty() { labels.set(parts[0].trim(), parts[1].trim()) }
+    }
+    labels
+}
+
+pub fn times(moments: [i64]) -> frame.Field {
+    frame.Field.new(frame.TIME, .Time, [frame.Cell.Time { ms } for ms in moments])
+}
+
+pub fn numbers(name: str, values: [f64]) -> frame.Field {
+    frame.Field.new(name, .Number, [frame.Cell.Number { value } for value in values])
+}
+
+pub fn texts(name: str, values: [str]) -> frame.Field {
+    frame.Field.new(name, .Text, [frame.Cell.Text { value: value.clone() } for value in values])
+}
+
+pub fn round2(value: f64) -> f64 { std.f64.round(value * 100.0) / 100.0 }

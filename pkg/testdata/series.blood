@@ -1,0 +1,74 @@
+namespace testdata
+
+pub fn random_walk(query: source.Query, request: source.Request) -> Vec<frame.Series> {
+    let all: Vec<frame.Series> = []
+    let start = number(query, "start", 50.0)
+    let spread = number(query, "spread", 1.0)
+    let least = number(query, "min", -1.0e15)
+    let most = number(query, "max", 1.0e15)
+    let many = count(query, "series", 1, 50)
+    let at_all = moments(request)
+    for i in 0..many {
+        let seed = mix(seed_of("${query.ref_id}${query.option("seed", "")}"), i)
+        let points: Vec<frame.Point> = []
+        for at_ms in at_all {
+            let value = start + walk(seed, at_ms) * spread
+            points.push(frame.Point { at_ms, value: .Some(std.num.max(std.num.min(value, most), least)) })
+        }
+        let name = if many == 1 { "${query.ref_id}-series" } else { "${query.ref_id}-series${i + 1}" }
+        all.push(frame.Series { name, labels: labels_of(query), points })
+    }
+    all
+}
+
+pub fn predictable_pulse(query: source.Query, request: source.Request) -> Vec<frame.Series> {
+    let step = count(query, "time_step", 60, 86_400).to_i64() * window.SECOND
+    let on_count = count(query, "on_count", 3, 1_000).to_i64()
+    let period = on_count + count(query, "off_count", 3, 1_000).to_i64()
+    let on = number(query, "on_value", 2.0)
+    let off = number(query, "off_value", 1.0)
+    let points = [
+        frame.Point { at_ms, value: .Some(if std.num.max(at_ms, 0) / step % period < on_count { on } else { off }) }
+        for at_ms in moments(request)
+    ]
+    [frame.Series { name: "${query.ref_id}-series", labels: labels_of(query), points }]
+}
+
+pub fn csv_wave(query: source.Query, request: source.Request) -> Vec<frame.Series> fails { source.Failure } {
+    let step = count(query, "time_step", 60, 86_400).to_i64() * window.SECOND
+    let values = parse_values(if query.text.trim().is_empty() { "0,0,2,2,1,1" } else { query.text })?
+    let points = [
+        frame.Point { at_ms, value: values[(std.num.max(at_ms, 0) / step).to_u64() % values.len()] } for at_ms in moments(request)
+    ]
+    [frame.Series { name: "${query.ref_id}-series", labels: labels_of(query), points }]
+}
+
+pub fn csv_metric_values(query: source.Query, request: source.Request) -> Vec<frame.Series> fails { source.Failure } {
+    let values = parse_values(if query.text.trim().is_empty() { "1,20,90,30,5,0" } else { query.text })?
+    let gap = std.num.max(request.range.length_ms(), 0) / std.num.max(values.len() - 1, 1).to_i64()
+    let points: Vec<frame.Point> = []
+    for i in 0..values.len() {
+        points.push(frame.Point { at_ms: request.range.from_ms + gap * i.to_i64(), value: values[i] })
+    }
+    [frame.Series { name: "${query.ref_id}-series", labels: labels_of(query), points }]
+}
+
+pub fn outside_range(query: source.Query, request: source.Request) -> Vec<frame.Series> {
+    let at_ms = request.range.from_ms - window.HOUR
+    [frame.Series { name: "${query.ref_id}-series", labels: labels_of(query), points: [frame.Point { at_ms, value: .Some(10.0) }] }]
+}
+
+priv fn parse_values(text: str) -> Vec<Option<f64>> fails { source.Failure } {
+    let values: Vec<Option<f64>> = []
+    for part in text.split(",") {
+        if values.len() == MOST_POINTS { fail source.Failure { reason: "more than $MOST_POINTS values" } }
+        let word = part.trim()
+        if word == "null" || word.is_empty() {
+            values.push(.None)
+            continue
+        }
+        let value = std.num.parse_f64(word) catch { std.Malformed { .. } => fail source.Failure { reason: "$word is not a number" } }
+        values.push(.Some(value))
+    }
+    values
+}

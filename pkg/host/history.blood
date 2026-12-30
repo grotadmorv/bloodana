@@ -1,0 +1,111 @@
+namespace host
+
+priv const MOST_TRACKS: u64 = 2_000
+
+priv struct Track {
+    name: str
+    labels: frame.Labels
+    points: std.VecDeque<(i64, f64)>
+}
+
+pub struct History {
+    priv tracks: Map<str, Track>
+    priv keep: u64
+    priv last_ms: i64
+    priv pace_ms: i64
+}
+
+pub fn History.new(keep: u64) -> History {
+    History { tracks: Map.new(), keep: std.num.clamp(keep, 2, 100_000), last_ms: 0, pace_ms: 0 }
+}
+
+pub fn History.add(mut history: History, readings: [Reading], at_ms: i64) {
+    if at_ms < history.last_ms { history.tracks.clear() }
+    if history.last_ms > 0 { history.pace_ms = std.num.max(at_ms - history.last_ms, 1) }
+    history.last_ms = at_ms
+    for reading in readings {
+        let key = "${reading.name}${reading.labels.text()}"
+        if !history.tracks.contains(key) {
+            if history.tracks.len() == MOST_TRACKS { continue }
+            history.tracks.insert(key.clone(), Track { name: reading.name.clone(), labels: reading.labels.clone(), points: std.VecDeque.new() })
+        }
+        let keep = history.keep
+        let point = (at_ms, reading.value)
+        history.tracks.modify(key, { mut track =>
+            if track.points.len() >= keep { let _ = track.points.pop_front() }
+            track.points.push_back(point)
+        })
+    }
+    let oldest = at_ms - history.pace_ms * history.keep.to_i64()
+    history.tracks.retain({ (_key: str, track: Track) -> bool => is_fresh(track, oldest) })
+}
+
+priv fn is_fresh(track: Track, oldest: i64) -> bool {
+    let .Some(last) = track.points.back() else { return false }
+    last.0 >= oldest
+}
+
+pub fn History.names(history: History) -> Vec<str> {
+    let names = [track.name.clone() for track in history.tracks.values_view()]
+    names.sort()
+    names.dedup()
+    names
+}
+
+pub fn History.labels(history: History, selector: Selector) -> Vec<frame.Labels> {
+    [track.labels.clone() for track in history.tracks.values_view() if selector.covers(track.name, track.labels)]
+}
+
+pub fn History.read(history: History, selector: Selector, range: window.TimeRange, step_ms: i64) -> Vec<frame.Series> {
+    let all: Vec<frame.Series> = []
+    for track in history.tracks.values_view() {
+        if !selector.covers(track.name, track.labels) { continue }
+        let points = averages(track, range, std.num.max(step_ms, 1))
+        if points.is_empty() { continue }
+        let series = frame.Series.new(track.name, track.labels, points)
+        all.push(source.with_gaps(series, std.num.max(step_ms, history.pace_ms) * 3))
+    }
+    in_order(move all)
+}
+
+pub fn History.latest(history: History, selector: Selector) -> Vec<frame.Series> {
+    let all: Vec<frame.Series> = []
+    for track in history.tracks.values_view() {
+        if !selector.covers(track.name, track.labels) { continue }
+        let .Some(last) = track.points.back() else { continue }
+        if last.0 < history.last_ms { continue }
+        all.push(frame.Series.new(track.name, track.labels, [frame.Point { at_ms: last.0, value: .Some(last.1) }]))
+    }
+    in_order(move all)
+}
+
+priv fn in_order(move all: Vec<frame.Series>) -> Vec<frame.Series> {
+    all.sort_by({ (a: frame.Series, b: frame.Series) -> std.Ordering => 
+        if a.name == b.name { a.labels.text().cmp(b.labels.text()) } else { a.name.cmp(b.name) }
+    })
+    all
+}
+
+priv fn averages(track: Track, range: window.TimeRange, step_ms: i64) -> Vec<frame.Point> {
+    let points: Vec<frame.Point> = []
+    let slot: i64 = -1
+    let sum: f64 = 0.0
+    let count: u64 = 0
+    let newest: i64 = 0
+    for i in 0..track.points.len() {
+        let .Some(point) = track.points.get(i) else { break }
+        if !range.contains(point.0) { continue }
+        let next = point.0 / step_ms
+        if next != slot && count > 0 {
+            points.push(frame.Point { at_ms: newest, value: .Some(sum / count.to_f64()) })
+            sum = 0.0
+            count = 0
+        }
+        slot = next
+        sum += point.1
+        count += 1
+        newest = point.0
+    }
+    if count > 0 { points.push(frame.Point { at_ms: newest, value: .Some(sum / count.to_f64()) }) }
+    points
+}

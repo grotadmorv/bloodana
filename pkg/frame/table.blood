@@ -53,12 +53,14 @@ pub fn Field.numbers(field: Field) -> Vec<Option<f64>> {
 }
 
 pub fn Field.title(field: Field) -> str {
+    if field.config.lookup(DISPLAY_NAME) is .Some(name) { return name }
     if field.labels.is_empty() { return field.name.clone() }
     if field.name == VALUE { field.labels.text() } else { "${field.name} ${field.labels.text()}" }
 }
 
 pub const TIME: str = "Time"
 pub const VALUE: str = "Value"
+pub const DISPLAY_NAME: str = "display_name"
 
 @derive(Eq, Show)
 pub struct Table {

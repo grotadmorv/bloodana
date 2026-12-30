@@ -11,7 +11,11 @@ What Bloodana covers, checked against the Grafana documentation. A line is marke
 | Thresholds and value mappings | Engine |
 | Expressions: math, reduce, resample, threshold | Engine |
 | Transformations | Engine, 34 of them; not applied to annotations, and lookup only knows countries, US states and airports |
-| Data sources | Not started |
+| Data source: this machine, 37 live metrics | Engine, history in memory |
+| Data source: Prometheus | Engine, tested against stand-ins only; no exemplars or native histograms |
+| Data source: Loki | Engine, tested against stand-ins only |
+| Data sources: CSV, JSON, test data, mixed, another panel, expressions | Engine |
+| Other data sources, plugins, streaming | Not started |
 | Dashboards, nested folders, versions with compare and restore, library panels, playlists, snapshots, annotations, links | Engine, kept in files |
 | Dashboard variables: query, custom, text box, constant, data source, interval, switch, label filters | Engine, label filters are not added to queries by themselves |
 | Repeated panels and rows, field overrides, relative time | Engine |

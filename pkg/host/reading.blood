@@ -1,0 +1,57 @@
+namespace host
+
+@derive(Copy, Eq, Show)
+pub enum Measure {
+    Gauge { value: f64 }
+    PerSecond { count: f64, scale: f64 }
+    Percent { part: f64, whole: f64 }
+}
+
+@derive(Eq, Show)
+pub struct Raw {
+    pub name: str
+    pub labels: frame.Labels
+    pub measure: Measure
+}
+
+@derive(Eq, Show)
+pub struct Reading {
+    pub name: str
+    pub labels: frame.Labels
+    pub value: f64
+}
+
+pub fn Raw.new(name: str, labels: [(str, str)], measure: Measure) -> Raw {
+    Raw { name: name.clone(), labels: frame.Labels.from_pairs(labels), measure }
+}
+
+pub fn Raw.gauge(name: str, labels: [(str, str)], value: f64) -> Raw { Raw.new(name, labels, .Gauge { value }) }
+
+pub fn Raw.key(raw: Raw) -> str { "${raw.name}${raw.labels.text()}" }
+
+pub fn settle(raws: [Raw], before: Map<str, Measure>, seconds: f64) -> Vec<Reading> {
+    let all: Vec<Reading> = []
+    for raw in raws {
+        let value: Option<f64> = match raw.measure {
+            .Gauge { value } => .Some(value)
+            .PerSecond { count, scale } => match before.lookup(raw.key()) {
+                .Some(.PerSecond { count: old, .. }) if count >= old && seconds > 0.0 => .Some((count - old) / seconds * scale)
+                _ => .None
+            }
+            .Percent { part, whole } => match before.lookup(raw.key()) {
+                .Some(.Percent { part: old_part, whole: old_whole }) if whole > old_whole =>
+                    .Some(std.f64.clamp((part - old_part) / (whole - old_whole) * 100.0, 0.0, 100.0))
+                _ => .None
+            }
+        }
+        if value is .Some(number) { all.push(Reading { name: raw.name.clone(), labels: raw.labels.clone(), value: number }) }
+    }
+    all
+}
+
+pub fn numbers_in(words: [str]) -> Vec<f64> { [number_in(word) for word in words] }
+
+pub fn number_in(word: str) -> f64 {
+    let value = std.num.parse_f64(word) catch { std.Malformed { .. } => return 0.0 }
+    if std.f64.is_finite(value) { value } else { 0.0 }
+}

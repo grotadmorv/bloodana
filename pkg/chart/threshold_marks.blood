@@ -1,0 +1,40 @@
+namespace chart
+
+priv fn write_threshold_areas(mut out: str, area: Area, axis: Axis) {
+    if !threshold_mode(axis).starts_with("area") { return }
+    let steps = steps_on(axis)
+    let start = bottom_of(area)
+    let color = axis.style.thresholds.base
+    for step in steps {
+        let y = std.f64.min(std.f64.max(y_in(area, axis.scale, step.start), area.y), bottom_of(area))
+        write_region(mut out, area, y, start, color)
+        start = y
+        color = step.color
+    }
+    write_region(mut out, area, area.y, start, color)
+}
+
+priv fn write_threshold_lines(mut out: str, area: Area, axis: Axis) {
+    let mode = threshold_mode(axis)
+    if mode == "off" || mode == "area" { return }
+    let dash = if mode.contains("dashed") { "6 4" } else { "" }
+    for step in steps_on(axis) {
+        let y = y_in(area, axis.scale, step.start)
+        if y < area.y - 0.5 || y > bottom_of(area) + 0.5 { continue }
+        leaf(mut out, "line", [
+            ("x1", px(area.x)), ("x2", px(right_of(area))), ("y1", px(y)), ("y2", px(y)), ("class", "ch-limit ${color_class(step.color)}")
+            ("stroke-dasharray", dash.clone())
+        ])
+        let text = display.Unit.find(axis.style.unit).show(step.start, axis.style.decimals)
+        text_at(mut out, right_of(area) - 4.0, if y - area.y < 14.0 { y + 12.0 } else { y - 4.0 }, "ch-end ch-halo", shortened(text, 24))
+    }
+}
+
+priv fn threshold_mode(axis: Axis) -> str { choice(axis.settings, "thresholds", "off") }
+
+priv fn steps_on(axis: Axis) -> Vec<display.Step> { threshold_steps(axis.style.thresholds, axis.scale.low, axis.scale.high) }
+
+priv fn write_region(mut out: str, area: Area, top: f64, bottom: f64, color: display.Color) {
+    if bottom - top < 0.1 { return }
+    rect_at(mut out, Area { y: top, h: bottom - top, ..area }, "ch-region ${color_class(color)}")
+}

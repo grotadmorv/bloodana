@@ -1,0 +1,64 @@
+namespace chart
+
+priv const MOST_TICKS: u64 = 60
+
+priv fn ticks_of(scale: Scale, count: u64, binary: bool) -> Vec<f64> {
+    match scale.curve {
+        .Linear => linear_ticks(scale.low, scale.high, nice_step(scale.low, scale.high, count, binary))
+        .Log { base } => log_ticks(scale, base, count)
+        .SymLog { base, threshold } => symlog_ticks(scale, base, threshold, count)
+    }
+}
+
+priv fn is_binary(unit: str) -> bool { unit == "bytes" || unit == "bits" || unit == "binBps" }
+
+priv fn nice_step(low: f64, high: f64, count: u64, binary: bool) -> f64 {
+    let rough = (held(high) / 4.0 - held(low) / 4.0) / std.num.max(count, 1).to_f64() * 4.0
+    if !(rough > 0.0) { return 1.0 }
+    if binary && rough >= 1.0 { return std.f64.exp2(std.f64.ceil(std.f64.log2(rough) - 0.000001)) }
+    let size = std.f64.pow(10.0, std.f64.floor(std.f64.log10(rough)))
+    let share = rough / size
+    let factors: Vec<f64> = [1.0, 2.0, 2.5, 5.0]
+    for factor in factors { if share <= factor * 1.000001 { return size * factor } }
+    size * 10.0
+}
+
+priv fn linear_ticks(low: f64, high: f64, step: f64) -> Vec<f64> {
+    let ticks: Vec<f64> = []
+    let first = std.f64.ceil(low / step - 0.000001)
+    for i in 0..MOST_TICKS {
+        let value = (first + i.to_f64()) * step
+        if value > high + step * 0.000001 || !std.f64.is_finite(value) { break }
+        ticks.push(value)
+    }
+    ticks
+}
+
+priv fn log_ticks(scale: Scale, base: f64, count: u64) -> Vec<f64> {
+    let start = std.f64.ceil(forward(scale.curve, scale.low) - 0.000001)
+    let end = std.f64.floor(forward(scale.curve, scale.high) + 0.000001)
+    if end - start < 1.0 { return linear_ticks(scale.low, scale.high, nice_step(scale.low, scale.high, count, false)) }
+    let stride = std.f64.max(std.f64.ceil((end - start) / std.num.max(count, 1).to_f64()), 1.0)
+    let ticks: Vec<f64> = []
+    for i in 0..MOST_TICKS {
+        let power = start + i.to_f64() * stride
+        if power > end { break }
+        ticks.push(std.f64.pow(base, power))
+    }
+    ticks
+}
+
+priv fn symlog_ticks(scale: Scale, base: f64, threshold: f64, count: u64) -> Vec<f64> {
+    let start = std.f64.ceil(forward(scale.curve, scale.low) - 0.000001)
+    let end = std.f64.floor(forward(scale.curve, scale.high) + 0.000001)
+    if end - start < 1.0 { return linear_ticks(scale.low, scale.high, nice_step(scale.low, scale.high, count, false)) }
+    let stride = std.f64.max(std.f64.ceil((end - start) / std.num.max(count, 1).to_f64()), 1.0)
+    let first = std.f64.ceil(start / stride) * stride
+    let ticks: Vec<f64> = []
+    for i in 0..MOST_TICKS {
+        let place = first + i.to_f64() * stride
+        if place > end { break }
+        ticks.push(if place == 0.0 { 0.0 } else { std.f64.copysign(threshold * std.f64.pow(base, std.f64.abs(place) - 1.0), place) })
+    }
+    ticks
+}

@@ -1,0 +1,19 @@
+namespace chart
+
+priv fn draw_time_series(panel: dashboard.Panel, tables: [frame.Table], annotations: [dashboard.Annotation], view: dashboard.View) -> html.Html {
+    let lines = read_lines(panel, tables, .Time, "", [])
+    if lines.all.is_empty() { return notice(panel, if lines.has_axis || no_rows(tables) { "No data" } else { "The data has no time field" }) }
+    draw_graph(Graph { panel: panel.clone(), view, lines: lines.all.clone(), left_out: lines.left_out, across: .Time, notes: notes_for(panel, annotations, view.range) }, "")
+}
+
+priv fn draw_trend(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> html.Html {
+    let lines = read_lines(panel, tables, .Number, choice(panel.options, "x_field", ""), [])
+    if !lines.ascending { return notice(panel, "The x field must have ascending values") }
+    if lines.all.is_empty() { return notice(panel, if lines.has_axis || no_rows(tables) { "No data" } else { "The data has no x field" }) }
+    draw_graph(Graph { panel: panel.clone(), view, lines: lines.all.clone(), left_out: lines.left_out, across: .Number, notes: [] }, "")
+}
+
+priv fn no_rows(tables: [frame.Table]) -> bool {
+    for table in tables { if table.rows() > 0 { return false } }
+    true
+}

@@ -1,0 +1,31 @@
+namespace chart
+
+priv const NOW: i64 = 1_790_000_000_000
+
+priv fn sample_view() -> dashboard.View {
+    dashboard.View { width: 600.0, height: 300.0, range: window.TimeRange { from_ms: NOW, to_ms: NOW + window.HOUR }, offset_minutes: 0, now_ms: NOW }
+}
+
+priv fn sample_panel(visual: dashboard.Visual, pairs: [(str, str)]) -> dashboard.Panel {
+    let panel = dashboard.Panel.new(7, "load", visual, dashboard.Place { x: 0, y: 0, w: 12, h: 8 })
+    for pair in pairs { panel.options.insert(pair.0.clone(), pair.1.clone()) }
+    panel
+}
+
+priv fn number_field(name: str, values: [f64]) -> frame.Field { frame.Field.new(name, .Number, [frame.Cell.Number { value } for value in values]) }
+
+priv fn time_table(names: [str], values: [f64]) -> frame.Table {
+    let fields: Vec<frame.Field> = [frame.Field.new("Time", .Time, [frame.Cell.Time { ms: NOW + i.to_i64() * window.MINUTE } for i in 0..values.len()])]
+    for name in names { fields.push(number_field(name, values)) }
+    frame.Table.new("A", fields)
+}
+
+priv fn drawn(visual: dashboard.Visual, pairs: [(str, str)], tables: [frame.Table]) -> str {
+    let found = draw(sample_panel(visual, pairs), tables, sample_view())
+    let .Some(page) = move found else { return "" }
+    page.into_str()
+}
+
+priv fn page_of(visual: dashboard.Visual, pairs: [(str, str)], table: frame.Table) -> str { drawn(visual, pairs, [table.clone()]) }
+
+priv fn count_of(text: str, needle: str) -> u64 { text.count(needle) }

@@ -1,0 +1,13 @@
+Package {
+    name: "chart"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "dashboard" }
+        Dep { name: "display" }
+        Dep { name: "frame" }
+        Dep { name: "html", source: .Blood }
+        Dep { name: "pattern" }
+        Dep { name: "window" }
+    ]
+}

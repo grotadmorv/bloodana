@@ -1,0 +1,17 @@
+namespace chart
+
+priv fn title_for(field: frame.Field, settings: Map<str, str>) -> str {
+    let wanted = choice(settings, "display_name", "")
+    if wanted.is_empty() { return field.title() }
+    let labels = field.labels
+    let filled = wanted.replace("$${__field.displayName}", field.title()).replace("$${__field.name}", field.name)
+    filled = filled.replace("$${__field.labels}", labels.text())
+    let values = [label.value.clone() for label in labels.all()]
+    filled = filled.replace("$${__field.labels.__values}", std.text.join(values, ", "))
+    for label in labels.all() { filled = filled.replace("$${__field.labels.${label.name}}", label.value) }
+    if filled.trim().is_empty() { field.title() } else { filled }
+}
+
+priv fn hidden_in(settings: Map<str, str>, place: str) -> bool {
+    parts_of(choice(settings, "hide_in", "")).contains(place)
+}

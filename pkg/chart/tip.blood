@@ -1,0 +1,55 @@
+namespace chart
+
+priv struct TipRow {
+    tint: Tint
+    name: str
+    value: str
+    rank: f64
+}
+
+priv fn tip_mode(options: Map<str, str>) -> str { choice(options, "tooltip", "all") }
+
+priv fn write_tip(mut out: str, room: Area, x: f64, head: str, rows: [TipRow], options: Map<str, str>) {
+    let width = std.f64.min(number_in(options, "tooltip_width", 280.0, 60.0, 1_000.0), room.w)
+    let height = std.f64.min(number_in(options, "tooltip_height", 600.0, 40.0, 3_000.0), room.h)
+    let to_right = x < room.x + room.w / 2.0
+    let wanted = if to_right { x + 10.0 } else { x - 10.0 - width }
+    let left = std.f64.min(std.f64.max(wanted, room.x), right_of(room) - width)
+    open(mut out, "foreignObject", [("class", "ch-tip"), ("x", px(left)), ("y", px(room.y)), ("width", px(width)), ("height", px(height))])
+    open(mut out, "div", [("class", if to_right { "ch-tip-side" } else { "ch-tip-side ch-tip-left" })])
+    open(mut out, "div", [("class", "ch-tip-box")])
+    if !head.is_empty() { element(mut out, "p", [("class", "ch-tip-head")], head) }
+    let most = std.f64.max(std.f64.floor((height - 42.0) / 18.0), 1.0).to_u64()
+    let shown = if rows.len() > most { std.num.max(most, 2) - 1 } else { rows.len() }
+    for i in 0..shown {
+        open(mut out, "p", [])
+        write_key(mut out, rows[i].tint, .Line)
+        element(mut out, "b", [], shortened(rows[i].value, 80))
+        element(mut out, "span", [], shortened(rows[i].name, 80))
+        close(mut out, "p")
+    }
+    if shown < rows.len() { element(mut out, "p", [], "+ ${rows.len() - shown} more") }
+    close(mut out, "div")
+    close(mut out, "div")
+    close(mut out, "foreignObject")
+}
+
+priv fn ordered(rows: [TipRow], options: Map<str, str>) -> Vec<TipRow> {
+    let sorted: Vec<TipRow> = []
+    let hides_zeros = choice(options, "tooltip_zeros", "show") == "hide"
+    for row in rows { if !(hides_zeros && row.rank == 0.0) { sorted.push(row.clone()) } }
+    match choice(options, "tooltip_sort", "none") {
+        "ascending" => sorted.sort_by({ (a: TipRow, b: TipRow) -> std.Ordering => compare(a.rank, b.rank) })
+        "descending" => sorted.sort_by({ (a: TipRow, b: TipRow) -> std.Ordering => compare(b.rank, a.rank) })
+        _ => {}
+    }
+    sorted
+}
+
+priv fn write_hit(mut out: str, target: Area, room: Area, tip_x: f64, head: str, rows: [TipRow], options: Map<str, str>) {
+    if tip_mode(options) == "hidden" { return }
+    open(mut out, "g", [("class", "ch-hit")])
+    rect_at(mut out, target, "ch-target")
+    write_tip(mut out, room, tip_x, head, rows, options)
+    close(mut out, "g")
+}

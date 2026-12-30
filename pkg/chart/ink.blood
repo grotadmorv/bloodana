@@ -1,0 +1,83 @@
+namespace chart
+
+priv const FARTHEST_PIXEL: f64 = 100_000.0
+
+priv fn px(value: f64) -> str {
+    if std.f64.is_nan(value) { return "0" }
+    let held = std.f64.min(std.f64.max(value, -FARTHEST_PIXEL), FARTHEST_PIXEL)
+    let text = ""
+    std.text.push_f64(mut text, held, 2)
+    let end = text.len()
+    while end > 1 && text.byte(end - 1) == 48 { end -= 1 }
+    if text.byte(end - 1) == 46 { end -= 1 }
+    let kept = text[0..end].clone()
+    if kept == "-0" { "0" } else { kept }
+}
+
+priv fn open(mut out: str, name: str, attributes: [(str, str)]) {
+    push_start(mut out, name, attributes)
+    out.push(">")
+}
+
+priv fn leaf(mut out: str, name: str, attributes: [(str, str)]) {
+    push_start(mut out, name, attributes)
+    out.push("/>")
+}
+
+priv fn close(mut out: str, name: str) {
+    out.push("</")
+    out.push(name)
+    out.push(">")
+}
+
+priv fn write(mut out: str, text: str) { out.push(html.escape_text(text)) }
+
+priv fn element(mut out: str, name: str, attributes: [(str, str)], text: str) {
+    open(mut out, name, attributes)
+    write(mut out, text)
+    close(mut out, name)
+}
+
+priv fn text_at(mut out: str, x: f64, y: f64, class: str, text: str) {
+    element(mut out, "text", [("x", px(x)), ("y", px(y)), ("class", class.clone())], text)
+}
+
+priv fn line_at(mut out: str, x1: f64, y1: f64, x2: f64, y2: f64, class: str) {
+    leaf(mut out, "line", [("x1", px(x1)), ("y1", px(y1)), ("x2", px(x2)), ("y2", px(y2)), ("class", class.clone())])
+}
+
+priv fn shortened(text: str, most: u64) -> str {
+    let count: u64 = 0
+    let out = ""
+    for scalar in text.chars() {
+        if count >= most {
+            out.push("…")
+            return out
+        }
+        std.text.push_scalar(mut out, if scalar < 32 { 32 } else { scalar })
+        count += 1
+    }
+    out
+}
+
+priv fn text_width(text: str, size: f64) -> f64 {
+    let units: f64 = 0.0
+    for scalar in text.chars() {
+        let own: f64 = if scalar > 0x2E80 { 1.0 } else { 0.58 }
+        units = units + own
+    }
+    units * size
+}
+
+priv fn push_start(mut out: str, name: str, attributes: [(str, str)]) {
+    out.push("<")
+    out.push(name)
+    for attribute in attributes {
+        if attribute.1.is_empty() { continue }
+        out.push(" ")
+        out.push(attribute.0)
+        out.push("=\"")
+        out.push(html.escape_attr(attribute.1))
+        out.push("\"")
+    }
+}

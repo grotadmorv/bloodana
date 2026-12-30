@@ -1,0 +1,128 @@
+namespace chart
+
+priv const MOST_LINES: u64 = 200
+
+priv struct Line {
+    title: str
+    unit_key: str
+    settings: Map<str, str>
+    style: display.Style
+    paint: Paint
+    tint: Tint
+    extent: Extent
+    xs: Vec<f64>
+    values: Vec<Option<f64>>
+    drawn: Vec<Option<f64>>
+}
+
+@derive(Copy, Eq, Show)
+priv enum Across { Time, Number }
+
+priv struct Lines {
+    all: Vec<Line>
+    left_out: u64
+    has_axis: bool
+    ascending: bool
+}
+
+priv fn read_lines(panel: dashboard.Panel, tables: [frame.Table], across: Across, x_name: str, ignored: Vec<str>) -> Lines {
+    let lines = Lines { all: [], left_out: 0, has_axis: false, ascending: true }
+    let slot: u64 = 0
+    for table in tables {
+        let .Some(axis) = axis_field(table, across, x_name) else { continue }
+        lines.has_axis = true
+        for field in table.fields {
+            if field.name == axis.name && field.labels == axis.labels { continue }
+            if field.kind != .Number && field.kind != .Truth { continue }
+            if ignored.contains(field.name) || ignored.contains(field.title()) { continue }
+            let settings = settings_for(panel, table, field)
+            if hidden_in(settings, "viz") {
+                slot += 1
+                continue
+            }
+            if lines.all.len() >= MOST_LINES {
+                lines.left_out += 1
+                continue
+            }
+            let points = points_of(axis, field)
+            if !is_ascending(points) {
+                lines.ascending = false
+                points.sort_by({ (a: Point, b: Point) -> std.Ordering => compare(a.x, b.x) })
+            }
+            lines.all.push(line_from(panel, field, settings, slot, points))
+            slot += 1
+        }
+    }
+    lines
+}
+
+priv fn axis_field(table: frame.Table, across: Across, x_name: str) -> Option<frame.Field> {
+    if !x_name.is_empty() { return table.field(x_name) }
+    table.first_of(if across == .Time { .Time } else { .Number })
+}
+
+@derive(Copy)
+priv struct Point {
+    x: f64
+    y: Option<f64>
+}
+
+priv fn points_of(axis: frame.Field, field: frame.Field) -> Vec<Point> {
+    let points: Vec<Point> = []
+    for row in 0..std.num.min(axis.cells.len(), field.cells.len()) {
+        let .Some(x) = axis.cells[row].as_number() else { continue }
+        if std.f64.is_finite(x) { points.push(Point { x, y: finite(field.cells[row].as_number()) }) }
+    }
+    points
+}
+
+priv fn finite(value: Option<f64>) -> Option<f64> {
+    let .Some(x) = value else { return .None }
+    if std.f64.is_finite(x) { .Some(x) } else { .None }
+}
+
+priv fn is_ascending(points: [Point]) -> bool {
+    for i in 1..points.len() { if points[i].x < points[i - 1].x { return false } }
+    true
+}
+
+priv fn compare(a: f64, b: f64) -> std.Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+priv fn line_from(panel: dashboard.Panel, field: frame.Field, settings: Map<str, str>, slot: u64, points: [Point]) -> Line {
+    let style = style_for(panel.style, settings)
+    let title = title_for(field, settings)
+    let paint = paint_for(settings, title, slot, "palette")
+    let values = [point.y for point in points]
+    let extent = extent_of(values)
+    Line {
+        tint: value_tint(paint, style, calculated(choice(settings, "color_by", "last"), values), extent)
+        title, unit_key: style.unit.clone(), settings: settings.clone(), style, paint, extent
+        xs: [point.x for point in points], drawn: transformed(values, choice(settings, "transform", "")), values
+    }
+}
+
+priv fn calculated(name: str, values: [Option<f64>]) -> Option<f64> {
+    let calculation: frame.Calculation = match name {
+        "min" => .Min
+        "max" => .Max
+        "last" => .LastNotNull
+        _ => frame.Calculation.from_name(name) ?? .LastNotNull
+    }
+    calculation.apply(values)
+}
+
+priv fn transformed(values: [Option<f64>], name: str) -> Vec<Option<f64>> {
+    match name {
+        "negative_y" => [negated(value) for value in values]
+        "constant" => {
+            let first = frame.Calculation.FirstNotNull.apply(values)
+            [first for _ in values]
+        }
+        _ => values.to_vec()
+    }
+}
+
+priv fn negated(value: Option<f64>) -> Option<f64> {
+    let .Some(x) = value else { return .None }
+    .Some(-x)
+}

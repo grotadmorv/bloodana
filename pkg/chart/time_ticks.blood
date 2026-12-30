@@ -1,0 +1,71 @@
+namespace chart
+
+priv const MONTH: i64 = 2_592_000_000
+
+priv const TIME_STEPS: [i64; 33] = [
+    1, 2, 5, 10, 20, 50, 100, 200, 500
+    1_000, 2_000, 5_000, 10_000, 15_000, 30_000
+    60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000
+    3_600_000, 7_200_000, 10_800_000, 21_600_000, 43_200_000
+    86_400_000, 172_800_000, 345_600_000, 604_800_000
+    2_592_000_000, 7_776_000_000, 15_552_000_000
+]
+
+@derive(Eq, Show)
+priv struct TimeTick {
+    at_ms: i64
+    text: str
+}
+
+priv fn time_step(length: i64, count: u64) -> i64 {
+    let rough = std.num.max(length, 1) / std.num.max(count, 1).to_i64()
+    for step in TIME_STEPS { if step >= rough { return step } }
+    let years = rough / window.YEAR + 1
+    let nice = nice_step(0.0, years.to_f64(), 1, false).to_i64()
+    std.num.max(nice, 1) * window.YEAR
+}
+
+priv fn time_ticks(range: window.TimeRange, offset_minutes: i64, count: u64) -> Vec<TimeTick> {
+    let start = std.num.clamp(range.from_ms, EARLIEST + window.DAY * 400, LATEST - window.DAY * 400)
+    let end = std.num.clamp(range.to_ms, start, LATEST - window.DAY * 400)
+    let step = time_step(end - start, count)
+    if step >= MONTH { return month_ticks(start, end, offset_minutes, step) }
+    let shift = local_ms(start, offset_minutes) - start
+    let ticks: Vec<TimeTick> = []
+    let at = floor_to(start + shift, step) - shift
+    if step == window.DAY * 7 { at += window.DAY * 4 - window.DAY * 7 }
+    for _ in 0..MOST_TICKS + 2 {
+        if at > end { break }
+        if at >= start { ticks.push(TimeTick { at_ms: at, text: tick_text(at, offset_minutes, step) }) }
+        at += step
+    }
+    ticks
+}
+
+priv fn month_ticks(start: i64, end: i64, offset_minutes: i64, step: i64) -> Vec<TimeTick> {
+    let stride = if step >= window.YEAR { step / window.YEAR * 12 } else { step / MONTH }
+    let first = moment_at(start, offset_minutes)
+    let shift = local_ms(start, offset_minutes) - start
+    let month = floor_to(first.year * 12 + first.month - 1, stride)
+    let ticks: Vec<TimeTick> = []
+    for _ in 0..MOST_TICKS + 2 {
+        let day = first_day(month)
+        let at = day * window.DAY - shift
+        if at > end { break }
+        let text = if stride >= 12 { "${month / 12}" } else { "${month / 12}-${two(month % 12 + 1)}" }
+        if at >= start { ticks.push(TimeTick { at_ms: at, text }) }
+        month += stride
+    }
+    ticks
+}
+
+priv fn first_day(month: i64) -> i64 {
+    let held_month = std.num.clamp(month, 12, 9_998 * 12)
+    std.time.days_from_civil(std.time.add_months(std.time.civil_from_days(0), held_month - 1_970 * 12))
+}
+
+priv fn tick_text(at_ms: i64, offset_minutes: i64, step: i64) -> str {
+    let moment = moment_at(at_ms, offset_minutes)
+    if step >= window.DAY || moment.ms == 0 { return "${two(moment.month)}/${two(moment.date)}" }
+    clock_text(moment, step)
+}

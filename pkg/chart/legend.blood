@@ -1,0 +1,175 @@
+namespace chart
+
+priv const ROW_HEIGHT: f64 = 20.0
+
+@derive(Copy, Eq, Show)
+priv enum Mark { Line, Block }
+
+priv struct Entry {
+    tint: Tint
+    mark: Mark
+    name: str
+    values: Vec<str>
+}
+
+priv struct Legend {
+    mode: str
+    on_right: bool
+    share: u64
+    headings: Vec<str>
+    entries: Vec<Entry>
+    wraps: bool
+    limit: u64
+}
+
+priv fn legend_for(options: Map<str, str>, entries: [Entry], headings: [str], room: Area, otherwise: str) -> Legend {
+    let mode = choice(options, "legend", otherwise)
+    let on_right = choice(options, "legend_place", "bottom") == "right"
+    let limit = number_in(options, "legend_limit", 0.0, 0.0, 10_000.0).to_u64()
+    let shown = mode != "hidden" && !entries.is_empty()
+    let share: f64 = if !shown { 0.0 } else if on_right { right_share(options, entries, room) } else { bottom_share(entries, room, mode, limit) }
+    Legend {
+        mode, on_right, share: (std.f64.ceil(share * 20.0) * 5.0).to_u64(), headings: headings.to_vec(), entries: entries.to_vec()
+        wraps: choice(options, "legend_overflow", "ellipsis") == "wrap", limit
+    }
+}
+
+priv fn right_share(options: Map<str, str>, entries: [Entry], room: Area) -> f64 {
+    let wanted = choice(options, "legend_width", "")
+    if wanted.ends_with("%") {
+        if parse_number(wanted[0..wanted.len() - 1]) is .Some(percent) { return std.f64.min(std.f64.max(percent / 100.0, 0.05), 0.8) }
+    }
+    if parse_number(wanted) is .Some(pixels) { return std.f64.min(std.f64.max(pixels / room.w, 0.05), 0.8) }
+    let widest: f64 = 0.0
+    for entry in entries { widest = std.f64.max(widest, entry_width(entry)) }
+    std.f64.min(std.f64.max(widest / room.w, 0.1), 0.4)
+}
+
+priv fn bottom_share(entries: [Entry], room: Area, mode: str, limit: u64) -> f64 {
+    let count = if limit > 0 { std.num.min(limit, entries.len()) } else { entries.len() }
+    let rows: f64 = 1.0
+    if mode == "table" {
+        rows = count.to_f64() + 1.0
+    } else {
+        let used: f64 = 0.0
+        for i in 0..count {
+            let width = entry_width(entries[i])
+            if used > 0.0 && used + width > room.w {
+                rows = rows + 1.0
+                used = 0.0
+            }
+            used = used + width
+        }
+    }
+    let extra: f64 = if limit > 0 && limit < entries.len() { ROW_HEIGHT } else { 0.0 }
+    std.f64.min((rows * ROW_HEIGHT + 6.0 + extra) / room.h, 0.35)
+}
+
+priv fn entry_width(entry: Entry) -> f64 {
+    let width = 34.0 + text_width(entry.name, 12.0)
+    for value in entry.values { width = width + text_width(value, 12.0) + 40.0 }
+    width
+}
+
+priv fn drawing_room(legend: Legend, room: Area) -> Area {
+    let rest = 1.0 - legend.share.to_f64() / 100.0
+    if legend.on_right { Area { w: room.w * rest, ..room } } else { Area { h: room.h * rest, ..room } }
+}
+
+priv fn write_legend(mut out: str, legend: Legend) {
+    if legend.share == 0 { return }
+    let side = if legend.on_right { "ch-w${legend.share}" } else { "ch-h${legend.share}" }
+    let wrap = if legend.wraps { " ch-wrap" } else { "" }
+    open(mut out, "div", [("class", "ch-legend $side$wrap")])
+    let first = if legend.limit > 0 { std.num.min(legend.limit, legend.entries.len()) } else { legend.entries.len() }
+    write_entries(mut out, legend, 0, first)
+    if first < legend.entries.len() {
+        open(mut out, "details", [("class", "ch-more")])
+        element(mut out, "summary", [], "Show all (${legend.entries.len()})")
+        write_entries(mut out, legend, first, legend.entries.len())
+        close(mut out, "details")
+    }
+    close(mut out, "div")
+}
+
+priv fn write_entries(mut out: str, legend: Legend, start: u64, end: u64) {
+    if legend.mode == "table" { write_table(mut out, legend, start, end) } else { write_list(mut out, legend, start, end) }
+}
+
+priv fn write_list(mut out: str, legend: Legend, start: u64, end: u64) {
+    open(mut out, "ul", [("class", if legend.on_right { "ch-list ch-column" } else { "ch-list" })])
+    for i in start..end {
+        let entry = legend.entries[i]
+        open(mut out, "li", [("title", entry.name.clone())])
+        write_key(mut out, entry.tint, entry.mark)
+        element(mut out, "span", [("class", "ch-name")], shortened(entry.name, 200))
+        for at in 0..entry.values.len() {
+            let heading = if at < legend.headings.len() { legend.headings[at].clone() } else { "" }
+            open(mut out, "span", [])
+            if !heading.is_empty() { write(mut out, "$heading ") }
+            element(mut out, "b", [], entry.values[at])
+            close(mut out, "span")
+        }
+        close(mut out, "li")
+    }
+    close(mut out, "ul")
+}
+
+priv fn write_table(mut out: str, legend: Legend, start: u64, end: u64) {
+    open(mut out, "table", [])
+    open(mut out, "tr", [])
+    element(mut out, "th", [("scope", "col")], "Name")
+    for heading in legend.headings { element(mut out, "th", [("scope", "col")], heading) }
+    close(mut out, "tr")
+    for i in start..end {
+        let entry = legend.entries[i]
+        open(mut out, "tr", [])
+        open(mut out, "td", [("title", entry.name.clone())])
+        write_key(mut out, entry.tint, entry.mark)
+        element(mut out, "span", [("class", "ch-name")], shortened(entry.name, 200))
+        close(mut out, "td")
+        for value in entry.values { element(mut out, "td", [], value) }
+        close(mut out, "tr")
+    }
+    close(mut out, "table")
+}
+
+priv fn write_key(mut out: str, tint: Tint, mark: Mark) {
+    if tint.ink == "currentColor" {
+        let shape = if mark == .Block { " ch-block" } else if tint.again { " ch-again" } else { "" }
+        element(mut out, "i", [("class", "ch-key$shape ${tint.class}")], "")
+        return
+    }
+    open(mut out, "svg", [("class", "ch-key ${tint.class}"), ("viewBox", "0 0 14 10"), ("width", "14"), ("height", "10"), ("aria-hidden", "true")])
+    if mark == .Block {
+        leaf(mut out, "rect", [("x", "2"), ("width", "10"), ("height", "10"), ("rx", "2"), ("fill", tint.ink.clone())])
+    } else {
+        leaf(mut out, "rect", [("y", "3.5"), ("width", "14"), ("height", "3"), ("fill", tint.ink.clone())])
+    }
+    close(mut out, "svg")
+}
+
+priv fn line_entries(lines: [Line], options: Map<str, str>) -> Vec<Entry> {
+    let calculations = legend_calculations(options)
+    let entries: Vec<Entry> = []
+    for line in lines {
+        if hidden_in(line.settings, "legend") { continue }
+        let mark: Mark = if choice(line.settings, "draw", "lines") == "lines" { .Line } else { .Block }
+        entries.push(Entry { tint: line.tint.clone(), mark, name: line.title.clone(), values: [shown_value(line, found.apply(line.values)) for found in calculations] })
+    }
+    entries
+}
+
+priv fn legend_calculations(options: Map<str, str>) -> Vec<frame.Calculation> {
+    let calculations: Vec<frame.Calculation> = []
+    for name in parts_of(choice(options, "legend_values", "")) {
+        if frame.Calculation.from_name(name) is .Some(calculation) { calculations.push(calculation) }
+    }
+    calculations
+}
+
+priv fn legend_headings(options: Map<str, str>) -> Vec<str> { [found.title() for found in legend_calculations(options)] }
+
+priv fn shown_value(line: Line, value: Option<f64>) -> str {
+    line.style.show(frame.Cell.of(value), line.extent.low, line.extent.high).text
+}

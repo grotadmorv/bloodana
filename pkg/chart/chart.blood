@@ -1,0 +1,13 @@
+namespace chart
+
+pub fn draw(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> Option<html.Html> {
+    draw_with(panel, tables, [], view)
+}
+
+pub fn draw_with(panel: dashboard.Panel, tables: [frame.Table], annotations: [dashboard.Annotation], view: dashboard.View) -> Option<html.Html> {
+    match panel.visual {
+        .TimeSeries => .Some(draw_time_series(panel, tables, annotations, view))
+        .Trend => .Some(draw_trend(panel, tables, view))
+        _ => .None
+    }
+}

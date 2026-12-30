@@ -48,4 +48,4 @@ scripts/check.sh
 
 ## License
 
-Bloodana is not affiliated with Grafana Labs. It contains no Grafana code.
+[MIT](LICENSE). Bloodana is not affiliated with Grafana Labs. It contains no Grafana code.

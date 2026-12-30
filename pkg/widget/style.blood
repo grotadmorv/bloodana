@@ -1,7 +1,7 @@
 namespace widget
 
 pub fn stylesheet() -> str {
-    let out = "$BASE_STYLE$TABLE_STYLE"
+    let out = "$BASE_STYLE$TABLE_STYLE$LIST_STYLE"
     for tile in 0..=TILES { out.push(".wd-at-$tile{left:${tile * 10}px}") }
     for tile in 2..=TILES { out.push(".wd-tall-$tile{max-height:${tile * 10}px;overflow:auto}") }
     out
@@ -17,7 +17,7 @@ priv const BASE_STYLE: str = r#"
 .wd-paint{color:var(--c,currentColor)}
 .wd-link{color:var(--text);text-decoration:underline;text-decoration-color:var(--muted);text-underline-offset:3px}
 .wd-link:hover{text-decoration-color:var(--accent)}
-.wd-pill{display:inline-block;margin-right:4px;max-width:100%;padding:1px 8px;border-radius:99px;font-size:.75rem;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;color:var(--text)!important;background:color-mix(in srgb,var(--c,var(--muted)) 26%,transparent)}
+.wd-pill{display:inline-block;text-decoration:none;margin-right:4px;max-width:100%;padding:1px 8px;border-radius:99px;font-size:.75rem;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;color:var(--text)!important;background:color-mix(in srgb,var(--c,var(--muted)) 26%,transparent)}
 .wd-menu{position:relative;flex:none}
 .wd-menu>summary{list-style:none;cursor:pointer;display:grid;place-items:center;min-width:20px;height:20px;border-radius:4px;color:var(--muted)}
 .wd-menu>summary::-webkit-details-marker{display:none}

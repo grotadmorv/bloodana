@@ -1,0 +1,200 @@
+namespace widget
+
+priv struct AlertRow { name: str, state: str, labels: frame.Labels, since: Option<i64>, row: u64, has_instance: bool }
+
+priv const SHOWN_STATES: str = "firing,pending,nodata,error,recovering"
+
+priv fn draw_alert_list(mut out: str, panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) {
+    if tables.is_empty() || tables[0].fields.is_empty() {
+        notice(mut out, "No alert", "Nothing is firing.")
+        return
+    }
+    let table = tables[0]
+    for wanted in ["name", "state"] {
+        if position_of(table, [wanted.clone()]).is_none() {
+            missing_column(mut out, "alert list", [wanted.clone()], table)
+            return
+        }
+    }
+    let matchers = matchers_in(panel.option("filter_labels", "")) catch {
+        alerting.Invalid { reason } => {
+            notice(mut out, "The label filter cannot be read", "$reason. Write it as {severity=\"critical\", team=~\"web.+\"}.")
+            return
+        }
+    }
+    let rows = alert_rows(panel, table, matchers)
+    sort_alerts(mut rows, panel.option("sort", "alphabetical_asc"))
+    if panel.option("view", "list") == "stat" {
+        put_alert_count(mut out, rows)
+        return
+    }
+    if rows.is_empty() {
+        notice(mut out, "No alert to show", "No alert matches the states and filters of this panel.")
+        return
+    }
+    let custom = panel.option("group_mode", "default") == "custom"
+    let groups = alert_groups(rows, names_in(panel.option("group_by", "")), custom)
+    let most = if custom { groups.len() } else { whole(panel.options, "max_items", 20, 1, 1_000) }
+    out.push("<ul class=\"wd-list wd-alerts\">")
+    for i in 0..std.num.min(groups.len(), most) { put_alert_group(mut out, table, groups[i].0, groups[i].1, custom, view) }
+    out.push("</ul>")
+    if groups.len() > most { put(mut out, "p", "wd-foot", "$most of ${groups.len()} alerts shown.") }
+}
+
+priv fn state_key(text: str) -> str {
+    match std.text.ascii_lower_str(text).replace("_", "").replace(" ", "") {
+        "alerting" | "firing" => "firing"
+        "pending" => "pending"
+        "nodata" => "nodata"
+        "error" => "error"
+        "recovering" => "recovering"
+        "paused" => "paused"
+        _ => "normal"
+    }
+}
+
+priv fn state_title(key: str) -> str {
+    match key {
+        "firing" => "Firing"
+        "pending" => "Pending"
+        "nodata" => "No data"
+        "error" => "Error"
+        "recovering" => "Recovering"
+        "paused" => "Paused"
+        _ => "Normal"
+    }
+}
+
+priv fn state_color(key: str) -> str {
+    match key {
+        "firing" | "error" => "c-red"
+        "pending" => "c-orange"
+        "nodata" => "c-yellow"
+        "recovering" => "c-blue"
+        "paused" => "c-gray"
+        _ => "c-green"
+    }
+}
+
+priv fn importance(key: str) -> u64 {
+    match key {
+        "firing" | "error" => 1
+        "nodata" => 2
+        "pending" => 3
+        "recovering" | "normal" => 4
+        _ => 5
+    }
+}
+
+priv fn alert_rows(panel: dashboard.Panel, table: frame.Table, matchers: [alerting.Matcher]) -> Vec<AlertRow> {
+    let states = [state_key(name) for name in names_in(panel.option("states", SHOWN_STATES))]
+    let name = std.text.lower(panel.option("filter_name", ""))
+    let here = flag(panel.options, "this_dashboard", false)
+    let rows: Vec<AlertRow> = []
+    let instances = position_of(table, ["instances"])
+    for row in 0..std.num.min(table.rows(), 20_000) {
+        let labels = labels_of(text_at(table, position_of(table, ["labels"]), row))
+        let key = state_key(text_at(table, position_of(table, ["state"]), row))
+        let title = text_at(table, position_of(table, ["name"]), row)
+        let has_instance = instances.is_none() || (number_at(table, instances, row) ?? 0.0) > 0.0
+        if !has_instance && (!flag(panel.options, "show_empty", false) || !matchers.is_empty()) { continue }
+        if has_instance && !states.contains(key) { continue }
+        if !std.text.lower(title).contains(name) || !alerting.covers_all(matchers, labels) { continue }
+        if here && text_at(table, position_of(table, ["dashboard_uid"]), row) != panel.option("dashboard_uid", "") { continue }
+        if !same_or_any(panel, "filter_source", table, "source", row) || !same_or_any(panel, "filter_folder", table, "folder", row) { continue }
+        rows.push(AlertRow { name: title, state: key, labels, since: time_at(table, position_of(table, ["since"]), row), row, has_instance })
+    }
+    rows
+}
+
+priv fn same_or_any(panel: dashboard.Panel, option: str, table: frame.Table, column: str, row: u64) -> bool {
+    let wanted = panel.option(option, "")
+    wanted.is_empty() || text_at(table, position_of(table, [column.clone()]), row) == wanted
+}
+
+priv fn sort_alerts(mut rows: Vec<AlertRow>, order: str) {
+    rows.sort_by({ (a: AlertRow, b: AlertRow) -> std.Ordering => compare_alerts(a, b, order) })
+}
+
+priv fn compare_alerts(a: AlertRow, b: AlertRow, order: str) -> std.Ordering {
+    let by_name = in_order(a.name < b.name, a.name > b.name, order == "alphabetical_desc")
+    let first: std.Ordering = match order {
+        "importance" => in_order(importance(a.state) < importance(b.state), importance(a.state) > importance(b.state), false)
+        "time_asc" => in_order((a.since ?? 0) < (b.since ?? 0), (a.since ?? 0) > (b.since ?? 0), false)
+        "time_desc" => in_order((a.since ?? 0) < (b.since ?? 0), (a.since ?? 0) > (b.since ?? 0), true)
+        _ => by_name
+    }
+    if first != .Equal { return first }
+    if by_name != .Equal { return by_name }
+    in_order(a.row < b.row, a.row > b.row, false)
+}
+
+priv fn alert_groups(rows: [AlertRow], keys: [str], custom: bool) -> Vec<(str, Vec<AlertRow>)> {
+    let groups: Vec<(str, Vec<AlertRow>)> = []
+    let places: Map<str, u64> = Map.new()
+    for row in rows {
+        let name = if custom { std.text.join(["$key=${row.labels.get(key) ?? "none"}" for key in keys], ", ") } else { row.name.clone() }
+        let at = places.lookup(name) ?? groups.len()
+        if at == groups.len() {
+            places.insert(name.clone(), at)
+            groups.push((name, []))
+        }
+        groups[at].1.push(row.clone())
+    }
+    groups
+}
+
+priv fn put_alert_count(mut out: str, rows: [AlertRow]) {
+    let count: u64 = 0
+    let worst = "normal"
+    for row in rows {
+        if !row.has_instance { continue }
+        count += 1
+        if importance(row.state) < importance(worst) { worst = row.state.clone() }
+    }
+    open(mut out, "div", [("class", "wd-count ${state_color(worst)}")])
+    put(mut out, "strong", "", "$count")
+    put(mut out, "span", "wd-dim", if count == 1 { "alert instance" } else { "alert instances" })
+    out.push("</div>")
+}
+
+priv fn put_alert_group(mut out: str, table: frame.Table, name: str, rows: [AlertRow], custom: bool, view: dashboard.View) {
+    let worst = rows[0].state.clone()
+    let oldest = rows[0].since
+    for row in rows {
+        if importance(row.state) < importance(worst) { worst = row.state.clone() }
+        if (row.since ?? std.i64.MAX) < (oldest ?? std.i64.MAX) { oldest = row.since }
+    }
+    out.push("<li>")
+    put(mut out, "span", "wd-badge ${state_color(worst)}", state_title(worst))
+    out.push("<div class=\"wd-item\">")
+    put_link(mut out, "wd-title", if custom { "" } else { text_at(table, position_of(table, ["url"]), rows[0].row) }, false, if name.is_empty() { "All alerts" } else { name })
+    let about = text_at(table, position_of(table, ["summary"]), rows[0].row)
+    if !custom && !about.is_empty() { put(mut out, "p", "wd-excerpt", about) }
+    let present = rows.to_vec().filter { row => row.has_instance }
+    if present.is_empty() {
+        put(mut out, "span", "wd-dim", "No instance")
+    } else {
+        open(mut out, "details", [("class", "wd-more")])
+        put(mut out, "summary", "", if present.len() == 1 { "1 instance" } else { "${present.len()} instances" })
+        out.push("<ul>")
+        for at in 0..std.num.min(present.len(), 200) { put_alert_instance(mut out, table, present[at], custom, view) }
+        out.push("</ul></details>")
+    }
+    out.push("</div>")
+    if oldest is .Some(ms) { put(mut out, "span", "wd-dim wd-when", ago(ms, view)) }
+    out.push("</li>")
+}
+
+priv fn put_alert_instance(mut out: str, table: frame.Table, row: AlertRow, custom: bool, view: dashboard.View) {
+    out.push("<li>")
+    put(mut out, "span", "wd-badge ${state_color(row.state)}", state_title(row.state))
+    if custom { put(mut out, "span", "", row.name) }
+    out.push("<span class=\"wd-labels\">")
+    for label in row.labels.all() { put(mut out, "span", "wd-label", "${label.name}=${label.value}") }
+    out.push("</span>")
+    let value = text_at(table, position_of(table, ["value"]), row.row)
+    if !value.is_empty() { put(mut out, "span", "wd-num", value) }
+    if row.since is .Some(ms) { put(mut out, "time", "wd-dim", moment_text(ms, view, false)) }
+    out.push("</li>")
+}

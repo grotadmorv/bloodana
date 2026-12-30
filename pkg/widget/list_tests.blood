@@ -1,0 +1,139 @@
+namespace widget
+
+priv fn log_table(bodies: [str]) -> frame.Table {
+    frame.Table.new("A", [times("time", [1_767_000_000_000 + i.to_i64() * 1_000 for i in 0..bodies.len()]), texts("body", bodies)])
+}
+
+priv fn count_of(markup: str, part: str) -> u64 { std.text.count(markup, part) }
+
+test "levels come from labels, then from the text" {
+    let none = frame.Labels.empty()
+    assert level_of(frame.Labels.from_pairs([("lvl", "eror")]), "", "info") == .Error
+    assert level_of(none, "warn", "error") == .Warning
+    assert level_of(none, "", "found an error, level=debug") == .Debug
+    assert level_of(none, "", "{\"level\":\"fatal\",\"msg\":\"info\"}") == .Critical
+    assert level_of(none, "", "ERROR: no information") == .Error
+    assert level_of(none, "", "terror in errors") == .Unknown
+}
+
+test "deduplication merges lines that follow each other" {
+    let lines = ["2026-01-01T10:00:00Z a 1", "2026-01-01T10:00:01Z a 1", "a 2", "a 3", "b!", "c!", "a 2"]
+    for wanted in [("none", 7u64), ("exact", 6), ("numbers", 5), ("signature", 4)] {
+        let panel = test_panel(.Logs, [("deduplication", wanted.0.clone()), ("order", "oldest")])
+        assert count_of(drawn(panel, [log_table(lines)]), "<details") == wanted.1
+    }
+}
+
+test "logs follow their options" {
+    let lines = ["level=info early", "level=error later"]
+    let newest = drawn(test_panel(.Logs, []), [log_table(lines)])
+    assert comes_before(newest, "later", "early") && !newest.contains("<time")
+    let oldest = drawn(test_panel(.Logs, [("order", "oldest"), ("show_time", "true"), ("details", "false"), ("show_level", "false")]), [log_table(lines)])
+    assert comes_before(oldest, "early", "later") && oldest.contains("10:20:00.000</time>") && !oldest.contains("<details") && !oldest.contains("wd-level")
+    let only = drawn(test_panel(.Logs, [("state.level", "error"), ("show_controls", "true")]), [log_table(lines)])
+    assert only.contains("later") && !only.contains("early") && only.contains("info 1")
+}
+
+test "unique labels leave the common ones out" {
+    let table = log_table(["a", "b"])
+    table.fields.push(texts("labels", ["{job=\"api\", pod=\"1\"}", "{\"job\":\"api\",\"pod\":\"2\"}"]))
+    let markup = drawn(test_panel(.Logs, [("unique_labels", "true"), ("details", "false")]), [table])
+    assert markup.contains("pod=1") && markup.contains("pod=2") && !markup.contains("job=api")
+}
+
+test "label text is read whole" {
+    let pairs = pairs_of("{a=\"x, \\\"y\\\"}\", b!~\"c.*\" , d=e}")
+    assert pairs.len() == 3 && pairs[0].value == "x, \"y\"}" && pairs[1].sign == "!~" && pairs[2].value == "e"
+    for broken in ["{", "}", "{a", "{a=", "{a=\"", "{a=\"\\", "=,=,=", "{\"a\":", "a=\"é\\é", ",,,", "!!!!"] { let _ = pairs_of(broken) }
+}
+
+test "thousands of log lines are limited" {
+    let markup = drawn(test_panel(.Logs, []), [log_table(["line $i error=${i % 7}" for i in 0..12_000])])
+    assert count_of(markup, "<details") == 1_000 && markup.contains("1000 of 12000 lines shown")
+}
+
+priv fn alerts() -> frame.Table {
+    frame.Table.new("A", [
+        texts("name", ["b", "a", "c", "d"]), texts("state", ["alerting", "Pending", "normal", "no_data"])
+        texts("labels", ["{team=\"x\"}", "{team=\"y\"}", "", "{\"team\":\"x\"}"]), times("since", [3_000, 1_000, 2_000, 4_000])
+        texts("folder", ["f", "f", "f", "g"]), texts("dashboard_uid", ["u", "", "", ""]), texts("url", ["/alerts/b", "javascript:x", "", ""])
+    ])
+}
+
+test "the alert list filters, sorts and groups" {
+    let plain_list = drawn(test_panel(.AlertList, []), [alerts()])
+    assert comes_before(plain_list, ">a<", ">b<") && !plain_list.contains(">c<") && plain_list.contains("href=\"/alerts/b\"")
+    let by_importance = drawn(test_panel(.AlertList, [("sort", "importance")]), [alerts()])
+    assert comes_before(by_importance, ">b<", ">d<") && comes_before(by_importance, ">d<", ">a<")
+    assert comes_before(drawn(test_panel(.AlertList, [("sort", "time_desc")]), [alerts()]), ">d<", ">b<")
+    for wanted in [("filter_labels", "{team=~\"x|z\"}", 2u64), ("filter_folder", "g", 1), ("filter_name", "B", 1), ("states", "normal", 1), ("max_items", "1", 1)] {
+        assert count_of(drawn(test_panel(.AlertList, [(wanted.0.clone(), wanted.1.clone())]), [alerts()]), "wd-title") == wanted.2
+    }
+    assert count_of(drawn(test_panel(.AlertList, [("this_dashboard", "true"), ("dashboard_uid", "u")]), [alerts()]), "wd-title") == 1
+    let grouped = drawn(test_panel(.AlertList, [("group_mode", "custom"), ("group_by", "team")]), [alerts()])
+    assert grouped.contains(">team=x<") && grouped.contains(">2 instances<")
+    assert drawn(test_panel(.AlertList, [("view", "stat")]), [alerts()]).contains("<strong>3</strong>")
+    assert drawn(test_panel(.AlertList, [("filter_labels", "{a=~\"(\"}")]), [alerts()]).contains("cannot be read")
+}
+
+test "rules without instances are hidden by default" {
+    let table = frame.Table.new("A", [texts("name", ["a"]), texts("state", ["normal"]), numbers("instances", [0.0])])
+    assert drawn(test_panel(.AlertList, []), [table.clone()]).contains("No alert to show")
+    assert drawn(test_panel(.AlertList, [("show_empty", "true")]), [table]).contains("No instance")
+}
+
+test "the dashboard list has its three sections" {
+    let table = frame.Table.new("A", [
+        texts("title", ["Outdoor temp", "Indoor Temps", "Cost"]), texts("url", ["/d/a", "/d/b?x=1", "javascript:x"]), texts("tags", ["home,out", "home", ""])
+        texts("starred", ["true", "false", "true"]), times("viewed", [5_000, 9_000, 1_000]), texts("folder", ["H", "H", ""])
+    ])
+    let starred = drawn(test_panel(.DashboardList, []), [table.clone()])
+    assert comes_before(starred, "Cost", "Outdoor") && !starred.contains("Indoor")
+    let options = [("show_starred", "false"), ("show_search", "true"), ("query", "TEMP"), ("tags", "home"), ("keep_time", "true"), ("keep_variables", "true"), ("link_base", "/d/z?var-host=a&other=1")]
+    let searched = drawn(test_panel(.DashboardList, options), [table.clone()])
+    assert count_of(searched, "<li>") == 2 && searched.contains("/d/b?x=1&amp;from=1767000000000&amp;to=1767003600000&amp;var-host=a\"")
+    assert comes_before(drawn(test_panel(.DashboardList, [("show_starred", "false"), ("show_recent", "true")]), [table]), "Indoor", "Outdoor")
+}
+
+test "the annotations list links to its panel" {
+    let table = frame.Table.new("A", [
+        times("time", [1_767_000_600_000, 1_000_000]), texts("text", ["<b>Deploy</b> done", "old"]), texts("tags", ["deploy", "x"]), texts("dashboard_uid", ["u/1", "u2"]), numbers("panel_id", [4.0, 1.0])
+    ])
+    let markup = drawn(test_panel(.AnnotationList, []), [table.clone()])
+    assert markup.contains("href=\"/d/u%2F1/panels/4?from=1767000000000&amp;to=1767001200000\"") && markup.contains("Deploy done")
+    assert !drawn(test_panel(.AnnotationList, [("time_range", "dashboard")]), [table.clone()]).contains("old")
+    assert !drawn(test_panel(.AnnotationList, [("state.tag", "deploy")]), [table.clone()]).contains("old")
+    assert drawn(test_panel(.AnnotationList, [("link_target", "dashboard"), ("limit", "1")]), [table]).contains("/d/u%2F1?from=")
+}
+
+test "news shows words, never markup" {
+    let table = frame.Table.new("A", [texts("title", ["A &amp; B"]), texts("link", ["https://a.b"]), texts("description", ["<p>one</p><script>x</script><b>two"]), texts("image", ["javascript:x"])])
+    let markup = drawn(test_panel(.News, []), [table])
+    assert markup.contains("A &amp; B</a>") && markup.contains(">one two</p>") && !markup.contains("<img")
+}
+
+test "lists name the column they miss" {
+    let table = frame.Table.new("A", [numbers("other", [1.0])])
+    for wanted in [(dashboard.Visual.Logs, "body"), (.News, "title"), (.AlertList, "name"), (.DashboardList, "title"), (.AnnotationList, "time")] {
+        let markup = drawn(test_panel(wanted.0, []), [table.clone()])
+        assert markup.contains("&quot;${wanted.1}&quot;") && markup.contains("other")
+        assert drawn(test_panel(wanted.0, []), []).contains("wd-notice")
+    }
+}
+
+test "lists survive hostile text" {
+    let names: Vec<str> = ["name", "title", "state", "labels", "since", "time", "body", "text", "tags", "url", "link", "summary", "description", "image", "dashboard_uid", "user", "panel_id", "viewed", "starred", "value"]
+    let table = frame.Table.new(HOSTILE, [texts(name, [HOSTILE, HOSTILE, "9e99"]) for name in names])
+    for visual in dashboard.Visual.all() {
+        let panel = test_panel(visual, [("show_recent", "true"), ("show_search", "true"), ("show_time", "true"), ("unique_labels", "true"), ("states", "firing,normal"), ("displayed_fields", "body,x")])
+        panel.title = HOSTILE
+        assert is_harmless(drawn(panel, [table.clone()]))
+    }
+}
+
+test "a row opens and shuts with a link" {
+    let panel = test_panel(.Row, [("panel_count", "2")])
+    assert drawn(panel, []).contains("href=\"?p7.collapsed=true\"")
+    panel.collapsed = true
+    assert drawn(panel, []).contains("2 panels") && drawn(panel, []).contains("p7.collapsed=false")
+}

@@ -4,6 +4,12 @@ pub fn draw(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View)
     let out = ""
     match panel.visual {
         .Table => draw_table(mut out, panel, tables, view)
+        .Logs => draw_logs(mut out, panel, tables, view)
+        .News => draw_news(mut out, panel, tables, view)
+        .AlertList => draw_alert_list(mut out, panel, tables, view)
+        .DashboardList => draw_dashboard_list(mut out, panel, tables, view)
+        .AnnotationList => draw_annotation_list(mut out, panel, tables, view)
+        .Row => draw_row(mut out, panel)
         .Text => draw_text(mut out, panel)
         _ => return .None
     }

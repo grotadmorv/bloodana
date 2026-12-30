@@ -35,9 +35,12 @@ priv fn open_link(mut out: str, class: str, url: str, new_tab: bool) -> bool {
 }
 
 priv fn put_link(mut out: str, class: str, url: str, new_tab: bool, text: str) {
-    let linked = open_link(mut out, class, url, new_tab)
+    if !open_link(mut out, class, url, new_tab) {
+        put(mut out, "span", if class == "wd-link" { "" } else { class.clone() }, text)
+        return
+    }
     say(mut out, text)
-    if linked { close(mut out, "a") }
+    close(mut out, "a")
 }
 
 priv fn fill_template(template: str, table: frame.Table, spot: Spot, shown: str, view: dashboard.View, in_url: bool) -> str {

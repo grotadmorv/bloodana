@@ -1,0 +1,43 @@
+namespace widget
+
+priv const LATEST: i64 = 9_000_000_000_000
+
+priv fn moment_text(ms: i64, view: dashboard.View, precise: bool) -> str {
+    if ms < 0 || ms > LATEST { return std.text.show(ms) }
+    let local_ms = std.num.max(shift_ms(ms, view.offset_minutes), 0)
+    let text = std.time.format_civil(std.time.utc(std.time.Timestamp { ns: local_ms * 1_000_000 }), "%Y-%m-%d %H:%M:%S")
+    if !precise { return text }
+    text.push(".")
+    let rest = "${1_000 + local_ms % 1_000}"
+    text.push(rest[1..4])
+    text
+}
+
+priv fn ago(ms: i64, view: dashboard.View) -> str {
+    let past = std.num.clamp(view.now_ms, 0, LATEST) - std.num.clamp(ms, 0, LATEST)
+    if past < 0 { return moment_text(ms, view, false) }
+    if past < window.MINUTE { return "just now" }
+    if past < window.HOUR { return "${past / window.MINUTE} min ago" }
+    if past < window.DAY { return "${past / window.HOUR} h ago" }
+    if past < window.DAY * 60 { return "${past / window.DAY} d ago" }
+    if past < window.YEAR { return "${past / (window.DAY * 30)} months ago" }
+    "${past / window.YEAR} y ago"
+}
+
+priv fn time_at(table: frame.Table, column: Option<u64>, row: u64) -> Option<i64> {
+    let .Some(at) = column else { return .None }
+    match table.fields[at].cell(row) {
+        .Time { ms } => .Some(ms)
+        .Number { value } => if std.f64.is_finite(value) { .Some(value.to_i64()) } else { .None }
+        .Text { value } => {
+            let parsed = std.time.parse_rfc3339(value.trim()) catch { std.Malformed { .. } => return number_ms(value) }
+            .Some(parsed.ns / 1_000_000)
+        }
+        .Null | .Truth { .. } => .None
+    }
+}
+
+priv fn number_ms(text: str) -> Option<i64> {
+    let .Some(value) = number_in(text) else { return .None }
+    .Some(value.to_i64())
+}

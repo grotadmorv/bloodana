@@ -1,0 +1,98 @@
+namespace widget
+
+priv fn draw_dashboard_list(mut out: str, panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) {
+    let options = panel.options
+    if tables.is_empty() || tables[0].rows() == 0 {
+        notice(mut out, "No dashboard yet", "Dashboards appear here once they are saved.")
+        return
+    }
+    let table = tables[0]
+    if position_of(table, ["title"]).is_none() {
+        missing_column(mut out, "dashboard list", ["title"], table)
+        return
+    }
+    let sections: Vec<(str, str, Vec<u64>)> = []
+    if flag(options, "show_starred", true) { sections.push(("Starred dashboards", "Star a dashboard to keep it here.", starred_rows(table))) }
+    if flag(options, "show_recent", false) { sections.push(("Recently viewed dashboards", "The dashboards you open appear here.", recent_rows(table))) }
+    if flag(options, "show_search", false) { sections.push(("Search", "No dashboard matches the search.", searched_rows(panel, table))) }
+    if sections.is_empty() { notice(mut out, "Nothing to list", "Turn on starred, recent or search in the options.") }
+    let most = whole(options, "max_items", 10, 1, 500)
+    for section in sections {
+        out.push("<section class=\"wd-section\">")
+        if flag(options, "show_headings", true) { put(mut out, "h3", "wd-heading", section.0) }
+        if section.2.is_empty() { put(mut out, "p", "wd-dim", section.1) }
+        out.push("<ul class=\"wd-list\">")
+        for i in 0..std.num.min(section.2.len(), most) { put_dashboard(mut out, panel, table, section.2[i], view) }
+        out.push("</ul></section>")
+    }
+}
+
+priv fn rows_by_title(table: frame.Table) -> Vec<u64> {
+    let rows = [row for row in 0..table.rows()]
+    let at = position_of(table, ["title"]) ?? 0
+    sort_rows(mut rows, table, [SortBy { at, down: false }])
+    rows
+}
+
+priv fn starred_rows(table: frame.Table) -> Vec<u64> {
+    let starred = position_of(table, ["starred"])
+    [row for row in rows_by_title(table) if truth_at(table, starred, row)]
+}
+
+priv fn recent_rows(table: frame.Table) -> Vec<u64> {
+    let viewed = position_of(table, ["viewed"])
+    let .Some(at) = viewed else { return [] }
+    let rows = [row for row in 0..table.rows() if time_at(table, viewed, row).is_some()]
+    sort_rows(mut rows, table, [SortBy { at, down: true }])
+    rows
+}
+
+priv fn searched_rows(panel: dashboard.Panel, table: frame.Table) -> Vec<u64> {
+    let words = std.text.lower(panel.option("query", ""))
+    let folder = panel.option("folder", "")
+    let tags = names_in(panel.option("tags", ""))
+    let rows: Vec<u64> = []
+    for row in rows_by_title(table) {
+        if !std.text.lower(text_at(table, position_of(table, ["title"]), row)).contains(words) { continue }
+        let in_folder = text_at(table, position_of(table, ["folder"]), row) == folder || text_at(table, position_of(table, ["folder_uid"]), row) == folder
+        if !folder.is_empty() && !in_folder { continue }
+        if has_all(pill_items(text_at(table, position_of(table, ["tags"]), row)), tags) { rows.push(row) }
+    }
+    rows
+}
+
+priv fn has_all(known: Vec<str>, wanted: [str]) -> bool {
+    for name in wanted { if !known.contains(name) { return false } }
+    true
+}
+
+priv fn put_dashboard(mut out: str, panel: dashboard.Panel, table: frame.Table, row: u64, view: dashboard.View) {
+    out.push("<li><div class=\"wd-item\">")
+    let url = text_at(table, position_of(table, ["url"]), row)
+    put_link(mut out, "wd-title", kept_address(panel, url, view), false, text_at(table, position_of(table, ["title"]), row))
+    let folder = text_at(table, position_of(table, ["folder"]), row)
+    if flag(panel.options, "show_folders", true) && !folder.is_empty() { put(mut out, "span", "wd-dim", folder) }
+    out.push("</div>")
+    let about = text_at(table, position_of(table, ["description"]), row)
+    if !about.is_empty() {
+        open(mut out, "span", [("class", "wd-tip wd-tip-left wd-info"), ("tabindex", "0"), ("aria-label", about.clone())])
+        put(mut out, "span", "wd-tip-box", about)
+        out.push("</span>")
+    }
+    if truth_at(table, position_of(table, ["starred"]), row) { out.push("<span class=\"wd-star\" role=\"img\" aria-label=\"Starred\">★</span>") }
+    out.push("</li>")
+}
+
+priv fn kept_address(panel: dashboard.Panel, url: str, view: dashboard.View) -> str {
+    if !html.is_safe_url(url) { return "" }
+    let parsed = html.Url.parse(url) ?? html.Url.invalid()
+    let query: Vec<(str, str)> = []
+    if flag(panel.options, "keep_time", false) {
+        query.push(("from", std.text.show(view.range.from_ms)))
+        query.push(("to", std.text.show(view.range.to_ms)))
+    }
+    if flag(panel.options, "keep_variables", false) {
+        for pair in address(panel, []).query { if pair.0.starts_with("var-") { query.push(pair.clone()) } }
+    }
+    parsed.with_query(query).into_str()
+}

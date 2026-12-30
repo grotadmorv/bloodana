@@ -13,6 +13,8 @@ priv const WORDS: [str; 58] = [
     "update", "values", "var", "where", "while", "with"
 ]
 
+priv const PROSE: [str; 4] = ["html", "log", "markdown", "xml"]
+
 priv fn put_code(mut out: str, source: str, language: str) {
     let text = shorten(source, MOST_CODE)
     let at: u64 = 0
@@ -43,7 +45,7 @@ priv fn next_piece(text: str, at: u64, language: str) -> (u64, Tone) {
     let byte = text.byte(at)
     if language == "text" || language == "plaintext" || language.is_empty() { return (text.len(), .Plain) }
     if comment_end(text, at, language) is .Some(end) { return (end, .Comment) }
-    if byte == '"' || (byte == '\'' && language != "markdown" && language != "html" && language != "xml") || byte == '`' {
+    if byte == '"' || (byte == '\'' && !has(PROSE, language)) || byte == '`' {
         let end = quoted_end(text, at)
         return (end, if followed_by_colon(text, end) { .Key } else { .Text })
     }
@@ -52,7 +54,8 @@ priv fn next_piece(text: str, at: u64, language: str) -> (u64, Tone) {
     }
     if std.text.is_ascii_alpha(byte) || byte == '_' {
         let end = std.text.skip_bytes(text, at, { b => std.text.is_ascii_alnum(b) || b == '_' || b == '-' })
-        if (language == "yaml") && followed_by_colon(text, end) { return (end, .Key) }
+        if language == "log" { return (end, if end < text.len() && text.byte(end) == '=' { .Key } else { .Plain }) }
+        if language == "yaml" && followed_by_colon(text, end) { return (end, .Key) }
         if language == "html" || language == "xml" {
             let opened = at > 0 && (text.byte(at - 1) == '<' || text.byte(at - 1) == '/')
             return (end, if opened { .Word } else { .Plain })
@@ -77,7 +80,7 @@ priv fn comment_end(text: str, at: u64, language: str) -> Option<u64> {
         if !std.text.matches_at(text, at, "<!--") { return .None }
         return .Some(std.num.min((text.find_from("-->", at) ?? text.len()) + 3, text.len()))
     }
-    if language == "yaml" || language == "json" { return .None }
+    if language == "yaml" || language == "json" || language == "log" { return .None }
     let slashes = text.byte(at) == '/' && at + 1 < text.len() && text.byte(at + 1) == '/'
     if slashes { .Some(line_end(text, at)) } else { .None }
 }

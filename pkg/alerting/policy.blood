@@ -1,0 +1,102 @@
+namespace alerting
+
+pub const GROUP_WAIT_MS: i64 = 30_000
+pub const GROUP_INTERVAL_MS: i64 = 300_000
+pub const REPEAT_INTERVAL_MS: i64 = 14_400_000
+pub const EVERY_LABEL: str = "..."
+
+@derive(Eq, Show)
+pub struct Policy {
+    pub matchers: Vec<Matcher>
+    pub contact: Option<str>
+    pub group_by: Option<Vec<str>>
+    pub wait_ms: Option<i64>
+    pub interval_ms: Option<i64>
+    pub repeat_ms: Option<i64>
+    pub mute: Vec<str>
+    pub active: Vec<str>
+    pub continues: bool
+    pub children: Vec<Policy>
+}
+
+@derive(Eq, Show)
+pub struct Route {
+    pub path: str
+    pub contact: str
+    pub group_by: Vec<str>
+    pub wait_ms: i64
+    pub interval_ms: i64
+    pub repeat_ms: i64
+    pub mute: Vec<str>
+    pub active: Vec<str>
+}
+
+pub fn Policy.new(matchers: [Matcher]) -> Policy {
+    Policy {
+        matchers: matchers.to_vec(), contact: .None, group_by: .None, wait_ms: .None, interval_ms: .None
+        repeat_ms: .None, mute: [], active: [], continues: false, children: []
+    }
+}
+
+pub fn Policy.root(contact: str) -> Policy { Policy { contact: .Some(contact.clone()), ..Policy.new([]) } }
+
+pub fn Policy.check(root: Policy) fails { Invalid } {
+    if root.contact.is_none() { fail Invalid { reason: "the default policy needs a contact point" } }
+    if !root.matchers.is_empty() { fail Invalid { reason: "the default policy matches every alert" } }
+    if !root.mute.is_empty() || !root.active.is_empty() {
+        fail Invalid { reason: "the default policy cannot have a timing" }
+    }
+    check_times(root)?
+}
+
+pub fn Policy.route(root: Policy, labels: frame.Labels) -> Vec<Route> {
+    let start = Route {
+        path: "0", contact: "", group_by: ["grafana_folder", "alertname"], wait_ms: GROUP_WAIT_MS
+        interval_ms: GROUP_INTERVAL_MS, repeat_ms: REPEAT_INTERVAL_MS, mute: [], active: []
+    }
+    descend(root, inherit(start, root, "0"), labels)
+}
+
+pub fn Route.group_labels(route: Route, labels: frame.Labels) -> frame.Labels {
+    if route.group_by.contains(EVERY_LABEL) { return labels.clone() }
+    let kept = frame.Labels.empty()
+    for name in route.group_by { if labels.get(name) is .Some(value) { kept.set(name, value) } }
+    kept
+}
+
+pub fn Route.repeat_after_ms(route: Route) -> i64 {
+    let steps = (route.repeat_ms + route.interval_ms - 1) / route.interval_ms
+    std.num.max(steps, 1) * route.interval_ms
+}
+
+priv fn descend(policy: Policy, route: Route, labels: frame.Labels) -> Vec<Route> {
+    let routes: Vec<Route> = []
+    for i in 0..policy.children.len() {
+        let child = policy.children[i].clone()
+        if !covers_all(child.matchers, labels) { continue }
+        for found in descend(child, inherit(route, child, "${route.path}.$i"), labels) { routes.push(found.clone()) }
+        if !child.continues { break }
+    }
+    if routes.is_empty() { routes.push(route.clone()) }
+    routes
+}
+
+priv fn inherit(parent: Route, policy: Policy, path: str) -> Route {
+    Route {
+        path: path.clone()
+        contact: policy.contact.clone() ?? parent.contact.clone()
+        group_by: policy.group_by.clone() ?? parent.group_by.clone()
+        wait_ms: policy.wait_ms ?? parent.wait_ms
+        interval_ms: policy.interval_ms ?? parent.interval_ms
+        repeat_ms: policy.repeat_ms ?? parent.repeat_ms
+        mute: policy.mute.clone()
+        active: policy.active.clone()
+    }
+}
+
+priv fn check_times(policy: Policy) fails { Invalid } {
+    if (policy.wait_ms ?? 0) < 0 { fail Invalid { reason: "the group wait cannot be negative" } }
+    if (policy.interval_ms ?? 1) <= 0 { fail Invalid { reason: "the group interval must be above zero" } }
+    if (policy.repeat_ms ?? 1) <= 0 { fail Invalid { reason: "the repeat interval must be above zero" } }
+    for child in policy.children { check_times(child)? }
+}

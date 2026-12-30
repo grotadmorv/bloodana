@@ -1,0 +1,75 @@
+namespace alerting
+
+@derive(Copy, Eq, Show)
+pub enum State { Normal, Pending, Alerting, NoData, Error }
+
+pub fn State.is_firing(state: State) -> bool { state == .Alerting || state == .NoData || state == .Error }
+
+@derive(Copy, Eq, Show)
+pub enum Reason { NoData, Error, KeepLast, Paused, RuleDeleted, Updated, MissingSeries }
+
+@derive(Copy, Eq, Show)
+pub enum Handling { Raise, Alerting, Normal, KeepLast }
+
+@derive(Copy, Eq, Show)
+pub enum Health { Ok, NoData, Error }
+
+@derive(Eq, Show)
+pub struct Rule {
+    pub name: str
+    pub folder: str
+    pub datasource: str
+    pub labels: frame.Labels
+    pub pending_ms: i64
+    pub on_no_data: Handling
+    pub on_error: Handling
+    pub missing_evaluations: u64
+}
+
+pub const MISSING_EVALUATIONS: u64 = 2
+pub const UNKNOWN_VALUE: f64 = -1.0
+
+@derive(Eq, Show)
+pub struct Reading {
+    pub labels: frame.Labels
+    pub value: Option<f64>
+}
+
+@derive(Eq, Show)
+pub enum Outcome {
+    Readings { readings: Vec<Reading> }
+    Failed { reason: str }
+}
+
+@derive(Eq, Show)
+pub struct Instance {
+    pub labels: frame.Labels
+    pub state: State
+    pub reason: Option<Reason>
+    pub value: Option<f64>
+    pub since_ms: i64
+    pub resolved: bool
+    pub evicted: bool
+    priv missing: u64
+}
+
+pub fn Rule.state(instances: [Instance]) -> State {
+    let state: State = .Normal
+    for instance in instances {
+        if instance.state.is_firing() { return .Alerting }
+        if instance.state == .Pending { state = .Pending }
+    }
+    state
+}
+
+pub fn Outcome.health(outcome: Outcome) -> Health {
+    match outcome {
+        .Failed { .. } => .Error
+        .Readings { readings } => if has_no_data(readings) { .NoData } else { .Ok }
+    }
+}
+
+priv fn has_no_data(readings: [Reading]) -> bool {
+    for reading in readings { if reading.value.is_some() { return false } }
+    true
+}

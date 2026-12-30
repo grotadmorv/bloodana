@@ -1,0 +1,119 @@
+namespace alerting
+
+@derive(Eq, Show)
+pub struct Alert {
+    pub labels: frame.Labels
+    pub firing: bool
+    pub since_ms: i64
+    pub value: Option<f64>
+}
+
+pub fn Alert.from_instance(instance: Instance) -> Option<Alert> {
+    if !instance.state.is_firing() && !instance.resolved { return .None }
+    .Some(Alert {
+        labels: instance.labels.clone(), firing: instance.state.is_firing()
+        since_ms: instance.since_ms, value: instance.value
+    })
+}
+
+@derive(Eq, Show)
+pub struct Notification {
+    pub contact: str
+    pub group: frame.Labels
+    pub alerts: Vec<Alert>
+}
+
+@derive(Eq, Show)
+priv struct Group {
+    route: Route
+    labels: frame.Labels
+    alerts: Vec<Alert>
+    announced: Set<str>
+    next_ms: i64
+    sent_ms: Option<i64>
+}
+
+@derive(Eq, Show)
+pub struct Notifier { priv groups: Vec<Group> }
+
+pub fn Notifier.new() -> Notifier { Notifier { groups: [] } }
+
+pub fn Notifier.receive(mut notifier: Notifier, root: Policy, alerts: [Alert], now_ms: i64) {
+    for alert in alerts {
+        for route in root.route(alert.labels) {
+            let labels = route.group_labels(alert.labels)
+            let at = notifier.groups.find_index({ group => group.route.path == route.path && group.labels == labels })
+            if at is .Some(i) {
+                place(mut notifier.groups[i], alert)
+                notifier.groups[i].route = route.clone()
+            } else if alert.firing {
+                notifier.groups.push(Group {
+                    route: route.clone(), labels, alerts: [alert.clone()], announced: Set.new()
+                    next_ms: now_ms + route.wait_ms, sent_ms: .None
+                })
+            }
+        }
+    }
+}
+
+pub fn Notifier.flush(mut notifier: Notifier, suppression: Suppression, now_ms: i64) -> Vec<Notification> {
+    let firing = notifier.firing()
+    let sent: Vec<Notification> = []
+    for i in 0..notifier.groups.len() {
+        if notifier.groups[i].next_ms > now_ms { continue }
+        if flush_group(mut notifier.groups[i], suppression, firing, now_ms) is .Some(notification) { sent.push(notification) }
+    }
+    notifier.groups.retain({ group => !group.alerts.is_empty() })
+    sent
+}
+
+pub fn Notifier.firing(notifier: Notifier) -> Vec<frame.Labels> {
+    let firing: Vec<frame.Labels> = []
+    let seen: Set<str> = Set.new()
+    for group in notifier.groups {
+        for alert in group.alerts {
+            if alert.firing && seen.insert(alert.labels.text()) { firing.push(alert.labels.clone()) }
+        }
+    }
+    firing
+}
+
+priv fn place(mut group: Group, alert: Alert) {
+    let at = group.alerts.find_index({ known => known.labels == alert.labels })
+    if at is .Some(i) {
+        group.alerts[i] = alert.clone()
+    } else if alert.firing {
+        group.alerts.push(alert.clone())
+    }
+}
+
+priv fn flush_group(mut group: Group, suppression: Suppression, firing: [frame.Labels], now_ms: i64) -> Option<Notification> {
+    while group.next_ms <= now_ms {
+        let late = (now_ms - group.next_ms) / group.route.interval_ms
+        group.next_ms = group.next_ms + (late + 1) * group.route.interval_ms
+    }
+    if suppression.mutes(group.route, now_ms) {
+        group.alerts.retain({ alert => alert.firing || group_announced(group.announced, alert) })
+        return .None
+    }
+    let shown: Vec<Alert> = []
+    let changed = false
+    let still_firing = false
+    for alert in group.alerts {
+        if suppression.hides(alert.labels, firing, now_ms) { continue }
+        let announced = group_announced(group.announced, alert)
+        if !alert.firing && !announced { continue }
+        if alert.firing { still_firing = true }
+        if alert.firing != announced || !alert.firing { changed = true }
+        shown.push(alert.clone())
+    }
+    let due = still_firing && now_ms - (group.sent_ms ?? now_ms) > group.route.repeat_after_ms()
+    for alert in group.alerts { if !alert.firing { group.announced.remove(alert.labels.text()) } }
+    group.alerts.retain({ alert => alert.firing })
+    if !changed && !due { return .None }
+    group.sent_ms = .Some(now_ms)
+    for alert in shown { if alert.firing { group.announced.insert(alert.labels.text()) } }
+    .Some(Notification { contact: group.route.contact.clone(), group: group.labels.clone(), alerts: shown })
+}
+
+priv fn group_announced(announced: Set<str>, alert: Alert) -> bool { announced.contains(alert.labels.text()) }

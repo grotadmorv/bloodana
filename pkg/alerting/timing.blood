@@ -1,0 +1,104 @@
+namespace alerting
+
+@derive(Copy, Eq, Show)
+pub struct Span {
+    pub from: i64
+    pub to: i64
+}
+
+@derive(Eq, Show)
+pub struct Interval {
+    pub minutes: Vec<Span>
+    pub weekdays: Vec<Span>
+    pub days: Vec<Span>
+    pub months: Vec<Span>
+    pub years: Vec<Span>
+    pub offset_minutes: i64
+}
+
+@derive(Eq, Show)
+pub struct Timing {
+    pub name: str
+    pub intervals: Vec<Interval>
+}
+
+pub const LAST_MINUTE: i64 = 1_440
+
+pub fn Interval.always() -> Interval {
+    Interval { minutes: [], weekdays: [], days: [], months: [], years: [], offset_minutes: 0 }
+}
+
+pub fn Interval.check(interval: Interval) fails { Invalid } {
+    check_spans(interval.minutes, 0, LAST_MINUTE, "minutes")?
+    for span in interval.minutes { if span.from == span.to { fail Invalid { reason: "a time range is empty" } } }
+    check_spans(interval.weekdays, 1, 7, "days of the week")?
+    check_spans(interval.months, 1, 12, "months")?
+    check_spans(interval.years, 1970, 9999, "years")?
+    for span in interval.days {
+        let in_month = span.from != 0 && span.to != 0 && span.from >= -31 && span.to <= 31
+        let ordered = (span.from < 0) != (span.to < 0) || span.from <= span.to
+        let backwards = span.from > 0 && span.to < 0
+        if !in_month || (!ordered && !backwards) || (span.from < 0 && span.to > 0) {
+            fail Invalid { reason: "the days of the month are out of range" }
+        }
+    }
+    if interval.offset_minutes < -LAST_MINUTE || interval.offset_minutes > LAST_MINUTE {
+        fail Invalid { reason: "the time zone offset is out of range" }
+    }
+}
+
+pub fn Timing.covers(timing: Timing, now_ms: i64) -> bool {
+    for interval in timing.intervals { if interval.covers(now_ms) { return true } }
+    false
+}
+
+pub fn Interval.covers(interval: Interval, now_ms: i64) -> bool {
+    let time = std.time.at_offset(std.time.Timestamp { ns: now_ms * 1_000_000 }, interval.offset_minutes * 60)
+    let minute = time.time.hour.to_i64() * 60 + time.time.minute.to_i64()
+    let last_day = std.time.days_in_month(time.date.year, time.date.month).to_i64()
+    in_range(interval.minutes, minute)
+        && in_spans(interval.weekdays, weekday_number(std.time.weekday(time.date)))
+        && in_days(interval.days, time.date.day.to_i64(), last_day)
+        && in_spans(interval.months, time.date.month.to_i64())
+        && in_spans(interval.years, time.date.year.to_i64())
+}
+
+priv fn check_spans(spans: [Span], low: i64, high: i64, name: str) fails { Invalid } {
+    for span in spans {
+        if span.from < low || span.to > high || span.from > span.to { fail Invalid { reason: "the $name are out of range" } }
+    }
+}
+
+priv fn in_range(spans: [Span], minute: i64) -> bool {
+    if spans.is_empty() { return true }
+    for span in spans { if minute >= span.from && minute < span.to { return true } }
+    false
+}
+
+priv fn in_spans(spans: [Span], value: i64) -> bool {
+    if spans.is_empty() { return true }
+    for span in spans { if value >= span.from && value <= span.to { return true } }
+    false
+}
+
+priv fn in_days(spans: [Span], day: i64, last_day: i64) -> bool {
+    if spans.is_empty() { return true }
+    for span in spans {
+        let from = if span.from < 0 { last_day + span.from + 1 } else { span.from }
+        let to = if span.to < 0 { last_day + span.to + 1 } else { span.to }
+        if day >= from && day <= to { return true }
+    }
+    false
+}
+
+priv fn weekday_number(day: std.time.Weekday) -> i64 {
+    match day {
+        .Mon => 1
+        .Tue => 2
+        .Wed => 3
+        .Thu => 4
+        .Fri => 5
+        .Sat => 6
+        .Sun => 7
+    }
+}

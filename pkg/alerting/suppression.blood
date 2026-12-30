@@ -1,0 +1,76 @@
+namespace alerting
+
+@derive(Eq, Show)
+pub struct Silence {
+    pub matchers: Vec<Matcher>
+    pub starts_ms: i64
+    pub ends_ms: i64
+    pub comment: str
+    pub author: str
+}
+
+pub fn Silence.new(matchers: [Matcher], starts_ms: i64, ends_ms: i64, comment: str, author: str) -> Silence
+    fails { Invalid } {
+    if matchers.is_empty() { fail Invalid { reason: "a silence needs at least one matcher" } }
+    if ends_ms <= starts_ms { fail Invalid { reason: "a silence ends after it starts" } }
+    Silence { matchers: matchers.to_vec(), starts_ms, ends_ms, comment: comment.clone(), author: author.clone() }
+}
+
+pub fn Silence.is_active(silence: Silence, now_ms: i64) -> bool {
+    now_ms >= silence.starts_ms && now_ms < silence.ends_ms
+}
+
+pub fn Silence.covers(silence: Silence, labels: frame.Labels, now_ms: i64) -> bool {
+    silence.is_active(now_ms) && covers_all(silence.matchers, labels)
+}
+
+@derive(Eq, Show)
+pub struct Inhibition {
+    pub name: str
+    pub source: Vec<Matcher>
+    pub target: Vec<Matcher>
+    pub equal: Vec<str>
+}
+
+pub fn Inhibition.covers(rule: Inhibition, labels: frame.Labels, firing: [frame.Labels]) -> bool {
+    if !covers_all(rule.target, labels) { return false }
+    let is_source = covers_all(rule.source, labels)
+    for source in firing {
+        if source == labels || !covers_all(rule.source, source) { continue }
+        if is_source && covers_all(rule.target, source) { continue }
+        if same_values(rule.equal, labels, source) { return true }
+    }
+    false
+}
+
+priv fn same_values(names: [str], left: frame.Labels, right: frame.Labels) -> bool {
+    for name in names { if (left.get(name) ?? "") != (right.get(name) ?? "") { return false } }
+    true
+}
+
+@derive(Eq, Show)
+pub struct Suppression {
+    pub silences: Vec<Silence>
+    pub inhibitions: Vec<Inhibition>
+    pub timings: Vec<Timing>
+}
+
+pub fn Suppression.none() -> Suppression { Suppression { silences: [], inhibitions: [], timings: [] } }
+
+pub fn Suppression.hides(suppression: Suppression, labels: frame.Labels, firing: [frame.Labels], now_ms: i64) -> bool {
+    for silence in suppression.silences { if silence.covers(labels, now_ms) { return true } }
+    for rule in suppression.inhibitions { if rule.covers(labels, firing) { return true } }
+    false
+}
+
+pub fn Suppression.mutes(suppression: Suppression, route: Route, now_ms: i64) -> bool {
+    for name in route.mute { if is_on(suppression.timings, name, now_ms) { return true } }
+    if route.active.is_empty() { return false }
+    for name in route.active { if is_on(suppression.timings, name, now_ms) { return false } }
+    true
+}
+
+priv fn is_on(timings: [Timing], name: str, now_ms: i64) -> bool {
+    for timing in timings { if timing.name == name { return timing.covers(now_ms) } }
+    false
+}

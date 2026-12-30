@@ -1,0 +1,44 @@
+namespace alerting
+
+@derive(Eq, Show)
+pub struct Invalid { pub reason: str }
+
+@derive(Copy, Eq, Show)
+pub enum Sign { Equal, Different, Like, Unlike }
+
+@derive(Eq, Show)
+pub struct Matcher {
+    pub label: str
+    pub sign: Sign
+    pub value: str
+}
+
+pub fn Matcher.new(label: str, sign: Sign, value: str) -> Matcher fails { Invalid } {
+    if label.is_empty() { fail Invalid { reason: "a matcher needs a label" } }
+    if sign == .Like || sign == .Unlike { let _ = compile(value)? }
+    Matcher { label: label.clone(), sign, value: value.clone() }
+}
+
+pub fn Matcher.covers(matcher: Matcher, labels: frame.Labels) -> bool {
+    let value = labels.get(matcher.label) ?? ""
+    match matcher.sign {
+        .Equal => value == matcher.value
+        .Different => value != matcher.value
+        .Like => is_like(matcher.value, value)
+        .Unlike => !is_like(matcher.value, value)
+    }
+}
+
+pub fn covers_all(matchers: [Matcher], labels: frame.Labels) -> bool {
+    for matcher in matchers { if !matcher.covers(labels) { return false } }
+    true
+}
+
+priv fn compile(text: str) -> pattern.Pattern fails { Invalid } {
+    pattern.Pattern.anchored(text) catch { pattern.Invalid { reason } => fail Invalid { reason: "invalid pattern: $reason" } }
+}
+
+priv fn is_like(text: str, value: str) -> bool {
+    let wanted = compile(text) catch { Invalid { .. } => return false }
+    wanted.is_match(value)
+}

@@ -1,0 +1,131 @@
+namespace alerting
+
+pub fn Rule.evaluate(rule: Rule, known: [Instance], outcome: Outcome, now_ms: i64) -> Vec<Instance> {
+    let live: Vec<Instance> = []
+    for instance in known {
+        if instance.evicted { continue }
+        let next = instance.clone()
+        next.resolved = false
+        live.push(next)
+    }
+    match outcome {
+        .Failed { .. } => handle(rule, live, rule.on_error, .Error, now_ms)
+        .Readings { readings } => {
+            if has_no_data(readings) { return handle(rule, live, rule.on_no_data, .NoData, now_ms) }
+            read(rule, live, readings, now_ms)
+        }
+    }
+}
+
+pub fn release(known: [Instance], reason: Reason, now_ms: i64) -> Vec<Instance> {
+    let released: Vec<Instance> = []
+    for instance in known {
+        if instance.evicted { continue }
+        let last = moved(instance, .Normal, .Some(reason), now_ms)
+        last.evicted = true
+        released.push(last)
+    }
+    released
+}
+
+priv fn read(rule: Rule, live: [Instance], readings: [Reading], now_ms: i64) -> Vec<Instance> {
+    let next: Vec<Instance> = []
+    let present: Set<str> = Set.new()
+    for reading in readings {
+        let .Some(value) = reading.value else { continue }
+        let labels = own_labels(rule, reading.labels)
+        if !present.insert(labels.text()) { continue }
+        let instance = find(live, labels) ?? fresh(labels, now_ms)
+        let breaching = value != 0.0
+        let moved_on = if breaching { raised(rule, instance, .Alerting, .None, now_ms) } else { moved(instance, .Normal, .None, now_ms) }
+        moved_on.value = .Some(value)
+        moved_on.missing = 0
+        next.push(moved_on)
+    }
+    for instance in live { if !present.contains(instance.labels.text()) { next.push(miss(rule, instance, now_ms)) } }
+    next
+}
+
+priv fn handle(rule: Rule, live: [Instance], handling: Handling, cause: Reason, now_ms: i64) -> Vec<Instance> {
+    if handling == .Raise { return raise_special(rule, live, cause, now_ms) }
+    let targets = live.to_vec()
+    if targets.is_empty() && handling != .KeepLast { targets.push(fresh(own_labels(rule, frame.Labels.empty()), now_ms)) }
+    let next: Vec<Instance> = []
+    for instance in targets {
+        let changed = match handling {
+            .Alerting => raised(rule, instance, .Alerting, .Some(cause), now_ms)
+            .Normal => moved(instance, .Normal, .Some(cause), now_ms)
+            .KeepLast => kept(rule, instance, now_ms)
+            .Raise => instance.clone()
+        }
+        if handling != .KeepLast { changed.value = .Some(UNKNOWN_VALUE) }
+        changed.missing = 0
+        next.push(changed)
+    }
+    next
+}
+
+priv fn raise_special(rule: Rule, live: [Instance], cause: Reason, now_ms: i64) -> Vec<Instance> {
+    let state: State = if cause == .Error { .Error } else { .NoData }
+    let labels = own_labels(rule, frame.Labels.empty())
+    labels.set("alertname", if cause == .Error { "DatasourceError" } else { "DatasourceNoData" })
+    labels.set("datasource_uid", rule.datasource)
+    labels.set("rulename", rule.name)
+    let special = raised(rule, find(live, labels) ?? fresh(labels, now_ms), state, .None, now_ms)
+    special.missing = 0
+    let next: Vec<Instance> = [special]
+    for instance in live { if instance.labels != labels { next.push(miss(rule, instance, now_ms)) } }
+    next
+}
+
+priv fn kept(rule: Rule, instance: Instance, now_ms: i64) -> Instance {
+    if instance.state == .Pending { return raised(rule, instance, .Alerting, .Some(.KeepLast), now_ms) }
+    let same = instance.clone()
+    same.reason = .Some(.KeepLast)
+    same
+}
+
+priv fn miss(rule: Rule, instance: Instance, now_ms: i64) -> Instance {
+    let missed = instance.clone()
+    missed.missing += 1
+    if missed.missing < rule.missing_evaluations { return missed }
+    let last = moved(missed, .Normal, .Some(.MissingSeries), now_ms)
+    last.evicted = true
+    last
+}
+
+priv fn raised(rule: Rule, instance: Instance, target: State, reason: Option<Reason>, now_ms: i64) -> Instance {
+    if instance.state.is_firing() { return moved(instance, target, reason, now_ms) }
+    let started = if instance.state == .Pending { instance.since_ms } else { now_ms }
+    if now_ms - started >= rule.pending_ms { return moved(instance, target, reason, now_ms) }
+    moved(instance, .Pending, reason, now_ms)
+}
+
+priv fn moved(instance: Instance, state: State, reason: Option<Reason>, now_ms: i64) -> Instance {
+    let next = instance.clone()
+    next.resolved = instance.state.is_firing() && state == .Normal
+    if instance.state != state { next.since_ms = now_ms }
+    next.state = state
+    next.reason = reason
+    next
+}
+
+priv fn fresh(labels: frame.Labels, now_ms: i64) -> Instance {
+    Instance {
+        labels: labels.clone(), state: .Normal, reason: .None, value: .None, since_ms: now_ms
+        resolved: false, evicted: false, missing: 0
+    }
+}
+
+priv fn find(live: [Instance], labels: frame.Labels) -> Option<Instance> {
+    for instance in live { if instance.labels == labels { return .Some(instance.clone()) } }
+    .None
+}
+
+priv fn own_labels(rule: Rule, series: frame.Labels) -> frame.Labels {
+    let labels = series.clone()
+    for label in rule.labels.all() { labels.set(label.name, label.value) }
+    labels.set("alertname", rule.name)
+    labels.set("grafana_folder", rule.folder)
+    labels
+}

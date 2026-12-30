@@ -1,0 +1,94 @@
+namespace alerting
+
+priv const MINUTE: i64 = 60_000
+
+priv fn rule(pending_ms: i64) -> Rule {
+    Rule {
+        name: "High CPU", folder: "infra", datasource: "prom", labels: frame.Labels.from_pairs([("team", "ops")])
+        pending_ms, on_no_data: .Raise, on_error: .Raise, missing_evaluations: MISSING_EVALUATIONS
+    }
+}
+
+priv fn values(pairs: [(str, f64)]) -> Outcome {
+    let readings: Vec<Reading> = []
+    for pair in pairs {
+        readings.push(Reading { labels: frame.Labels.from_pairs([("host", pair.0.clone())]), value: .Some(pair.1) })
+    }
+    .Readings { readings }
+}
+
+priv fn failed() -> Outcome { .Failed { reason: "timeout" } }
+
+priv fn nothing() -> Outcome { .Readings { readings: [] } }
+
+test "an instance waits for the pending period" {
+    let rule = rule(2 * MINUTE)
+    let one = rule.evaluate([], values([("a", 1.0)]), 0)
+    assert one[0].state == .Pending && one[0].labels.get("team") == .Some("ops")
+    assert one[0].labels.get("alertname") == .Some("High CPU") && one[0].labels.get("grafana_folder") == .Some("infra")
+    let two = rule.evaluate(one, values([("a", 1.0)]), MINUTE)
+    assert two[0].state == .Pending && Rule.state(two) == .Pending
+    let three = rule.evaluate(two, values([("a", 1.0)]), 2 * MINUTE)
+    assert three[0].state == .Alerting && three[0].since_ms == 2 * MINUTE && Rule.state(three) == .Alerting
+    let four = rule.evaluate(three, values([("a", 0.0)]), 3 * MINUTE)
+    assert four[0].state == .Normal && four[0].resolved
+    let five = rule.evaluate(four, values([("a", 0.0)]), 4 * MINUTE)
+    assert !five[0].resolved
+}
+
+test "a pending instance that recovers was never firing" {
+    let rule = rule(2 * MINUTE)
+    let one = rule.evaluate([], values([("a", 1.0)]), 0)
+    let two = rule.evaluate(one, values([("a", 0.0)]), MINUTE)
+    assert two[0].state == .Normal && !two[0].resolved
+    let three = rule.evaluate(two, values([("a", 1.0)]), 2 * MINUTE)
+    assert three[0].state == .Pending
+}
+
+test "without a pending period the alert fires at once" {
+    assert rule(0).evaluate([], values([("a", 1.0), ("b", 0.0)]), 0)[0].state == .Alerting
+}
+
+test "a missing series resolves after two evaluations" {
+    let rule = rule(0)
+    let one = rule.evaluate([], values([("a", 0.0), ("b", 1.0)]), 0)
+    let two = rule.evaluate(one, values([("a", 0.0)]), MINUTE)
+    assert two[1].state == .Alerting && !two[1].evicted
+    let three = rule.evaluate(two, values([("a", 0.0)]), 2 * MINUTE)
+    assert three[1].state == .Normal && three[1].reason == .Some(.MissingSeries) && three[1].resolved && three[1].evicted
+    assert rule.evaluate(three, values([("a", 0.0)]), 3 * MINUTE).len() == 1
+    let back = rule.evaluate(two, values([("a", 0.0), ("b", 1.0)]), 2 * MINUTE)
+    assert rule.evaluate(back, values([("a", 0.0)]), 3 * MINUTE)[1].state == .Alerting
+}
+
+test "no data and errors raise their own alert" {
+    let waiting = rule(MINUTE)
+    let one = waiting.evaluate([], nothing(), 0)
+    assert one[0].state == .Pending && one[0].labels.get("alertname") == .Some("DatasourceNoData")
+    assert one[0].labels.get("rulename") == .Some("High CPU") && one[0].labels.get("datasource_uid") == .Some("prom")
+    assert waiting.evaluate(one, nothing(), MINUTE)[0].state == .NoData
+    let error = rule(0).evaluate([], failed(), 0)
+    assert error[0].state == .Error && error[0].labels.get("alertname") == .Some("DatasourceError")
+}
+
+test "no data can be handled as another state" {
+    let firing = rule(0).evaluate([], values([("a", 1.0)]), 0)
+    let normal = Rule { on_no_data: .Normal, ..rule(0) }.evaluate(firing, nothing(), MINUTE)
+    assert normal[0].state == .Normal && normal[0].reason == .Some(.NoData) && normal[0].resolved
+    assert normal[0].value == .Some(UNKNOWN_VALUE)
+    let kept = Rule { on_no_data: .KeepLast, ..rule(0) }.evaluate(firing, nothing(), MINUTE)
+    assert kept[0].state == .Alerting && kept[0].reason == .Some(.KeepLast) && kept[0].value == .Some(1.0)
+    let alerting = Rule { on_error: .Alerting, ..rule(0) }.evaluate([], failed(), MINUTE)
+    assert alerting[0].state == .Alerting && alerting[0].reason == .Some(.Error)
+}
+
+test "health follows the outcome" {
+    assert nothing().health() == .NoData && failed().health() == .Error && values([("a", 1.0)]).health() == .Ok
+}
+
+test "releasing a rule resolves what was firing" {
+    let known = rule(0).evaluate([], values([("a", 1.0), ("b", 0.0)]), 0)
+    let released = release(known, .Paused, MINUTE)
+    assert released[0].resolved && released[0].evicted && released[0].reason == .Some(.Paused)
+    assert !released[1].resolved && released[1].evicted
+}

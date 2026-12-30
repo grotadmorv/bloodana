@@ -1,0 +1,37 @@
+namespace dashboard
+
+@derive(Eq, Show)
+pub struct AnnotationFilter {
+    pub dashboard_uid: Option<str> = .None
+    pub panel_id: Option<u64> = .None
+    pub tags: Vec<str> = []
+    pub any_tag: bool = false
+    pub most: u64 = 100
+}
+
+pub fn AnnotationFilter.run(filter: AnnotationFilter, annotations: [Annotation], range: window.TimeRange) -> Vec<Annotation> {
+    let kept: Vec<Annotation> = []
+    for one in annotations {
+        if filter.accepts(one) && one.touches(range) { kept.push(one.clone()) }
+    }
+    kept.sort_by({ (a: Annotation, b: Annotation) -> std.Ordering => b.from_ms.cmp(a.from_ms) })
+    kept.truncate(filter.most)
+    kept
+}
+
+pub fn Annotation.touches(one: Annotation, range: window.TimeRange) -> bool {
+    one.from_ms <= range.to_ms && std.num.max(one.to_ms, one.from_ms) >= range.from_ms
+}
+
+pub fn annotations_on(annotations: [Annotation], panel_id: u64) -> Vec<Annotation> {
+    [one.clone() for one in annotations if one.panel_id.is_none() || one.panel_id == .Some(panel_id)]
+}
+
+pub fn AnnotationFilter.accepts(filter: AnnotationFilter, one: Annotation) -> bool {
+    if filter.dashboard_uid is .Some(uid) { if one.dashboard_uid != uid { return false } }
+    if filter.panel_id is .Some(id) { if one.panel_id != .Some(id) { return false } }
+    if filter.tags.is_empty() { return true }
+    if !filter.any_tag { return has_tags(one.tags, filter.tags) }
+    for tag in filter.tags { if one.tags.contains(tag) { return true } }
+    false
+}

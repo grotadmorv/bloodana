@@ -13,7 +13,10 @@ What Bloodana covers, checked against the Grafana documentation. A line is marke
 | Transformations | Engine, 23 of them |
 | Transformations: config from query results, format string, format time, group to nested tables, heatmap, join by labels, lookup fields, prepare time series, smoothing, spatial, time series to table | Not started |
 | Data sources | Not started |
-| Dashboards, folders, versions, library panels, playlists, snapshots | Not started |
+| Dashboards, nested folders, versions with compare and restore, library panels, playlists, snapshots, annotations, links | Engine, kept in files |
+| Dashboard variables: query, custom, text box, constant, data source, interval, switch, label filters | Engine, label filters are not added to queries by themselves |
+| Repeated panels and rows, field overrides, relative time | Engine |
+| Provisioning | Engine, read at start only |
 | Visualizations | Not started |
 | Explore | Not started |
 | Alert rule states, pending period, no data, errors, missing series | Engine |

@@ -1,0 +1,9 @@
+Package {
+    name: "variable"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "pattern" }
+        Dep { name: "window" }
+    ]
+}

@@ -1,0 +1,159 @@
+namespace variable
+
+@derive(Eq, Show)
+pub struct Binding {
+    pub name: str
+    pub values: Vec<str>
+    pub text: str
+}
+
+pub fn Binding.one(name: str, value: str) -> Binding {
+    Binding { name: name.clone(), values: [value.clone()], text: value.clone() }
+}
+
+@derive(Eq, Show)
+pub struct Scope {
+    pub bindings: Vec<Binding>
+    pub range: Option<window.TimeRange>
+}
+
+pub fn Scope.empty() -> Scope { Scope { bindings: [], range: .None } }
+
+pub fn Scope.bind(mut scope: Scope, binding: Binding) {
+    scope.bindings.retain({ known => known.name != binding.name })
+    scope.bindings.push(binding.clone())
+}
+
+pub fn Scope.bind_time(mut scope: Scope, range: window.TimeRange, interval_ms: i64, scrape_ms: i64) {
+    scope.range = .Some(range)
+    let rate = window.rate_interval_ms(interval_ms, scrape_ms)
+    let length = range.length_ms()
+    let seconds = length / window.SECOND
+    let known: Vec<(str, str)> = [
+        ("__interval", window.show_duration(interval_ms))
+        ("__interval_ms", "$interval_ms")
+        ("__rate_interval", window.show_duration(rate))
+        ("__rate_interval_ms", "$rate")
+        ("__range", "${seconds}s")
+        ("__range_s", "$seconds")
+        ("__range_ms", "$length")
+        ("__url_time_range", "from=${range.from_ms}&to=${range.to_ms}")
+    ]
+    for pair in known { scope.bind(Binding.one(pair.0, pair.1)) }
+}
+
+pub fn Scope.find(scope: Scope, name: str) -> Option<Binding> {
+    for binding in scope.bindings { if binding.name == name { return .Some(binding.clone()) } }
+    .None
+}
+
+pub fn Scope.fill(scope: Scope, text: str, default_shape: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    let kept: u64 = 0
+    while at < text.len() {
+        let found = reference_at(text, at)
+        let .Some(reference) = found else {
+            at += 1
+            continue
+        }
+        if scope.value_of(reference, default_shape) is .Some(value) {
+            out.push(text[kept..at])
+            out.push(value)
+            kept = reference.end
+        }
+        at = reference.end
+    }
+    out.push(text[kept..text.len()])
+    out
+}
+
+pub fn Scope.names_in(text: str) -> Vec<str> {
+    let names: Vec<str> = []
+    let at: u64 = 0
+    while at < text.len() {
+        if reference_at(text, at) is .Some(reference) {
+            if !names.contains(reference.name) { names.push(reference.name.clone()) }
+            at = reference.end
+        } else {
+            at += 1
+        }
+    }
+    names
+}
+
+priv struct Reference {
+    name: str
+    option: str
+    end: u64
+}
+
+priv fn Scope.value_of(scope: Scope, reference: Reference, default_shape: str) -> Option<str> {
+    if scope.range is .Some(range) {
+        if reference.name == "__from" { return .Some(show_edge(range.from_ms, reference.option)) }
+        if reference.name == "__to" { return .Some(show_edge(range.to_ms, reference.option)) }
+    }
+    let .Some(binding) = scope.find(reference.name) else { return .None }
+    if reference.option == "text" { return .Some(binding.text.clone()) }
+    let option = if reference.option.is_empty() { default_shape } else { reference.option }
+    .Some(shape(binding.name, binding.values, option))
+}
+
+priv fn show_edge(ms: i64, option: str) -> str {
+    if option == "date" || option == "date:iso" { return show_iso(ms) }
+    if option == "date:seconds" { return "${ms / window.SECOND}" }
+    if !option.starts_with("date:") { return "$ms" }
+    let time = std.time.Timestamp { ns: ms * 1_000_000 }
+    std.time.format_civil(std.time.utc(time), to_strftime(option[5..option.len()].clone()))
+}
+
+priv fn show_iso(ms: i64) -> str {
+    let time = std.time.Timestamp { ns: ms * 1_000_000 }
+    let millis = ""
+    std.text.push_pad_start(mut millis, "${ms % window.SECOND}", 3, std.text.Char(48))
+    "${std.time.format_civil(std.time.utc(time), "%Y-%m-%dT%H:%M:%S")}.${millis}Z"
+}
+
+priv fn to_strftime(format: str) -> str {
+    let names: Vec<(str, str)> = [
+        ("YYYY", "%Y"), ("YY", "%y"), ("MM", "%m"), ("DD", "%d"), ("HH", "%H"), ("mm", "%M"), ("ss", "%S")
+    ]
+    let out = format.replace("%", "%%")
+    for pair in names { out = out.replace(pair.0, pair.1) }
+    out
+}
+
+priv fn reference_at(text: str, at: u64) -> Option<Reference> {
+    if text.byte(at) != 36 || at + 1 >= text.len() { return .None }
+    if text.byte(at + 1) == 123 { return braced(text, at) }
+    let end = name_end(text, at + 1, false)
+    if end == at + 1 { return .None }
+    .Some(Reference { name: text[at + 1..end].clone(), option: "", end })
+}
+
+priv fn braced(text: str, at: u64) -> Option<Reference> {
+    let end = name_end(text, at + 2, true)
+    if end == at + 2 || end >= text.len() { return .None }
+    let name = text[at + 2..end].clone()
+    if text.byte(end) == 125 { return .Some(Reference { name, option: "", end: end + 1 }) }
+    if text.byte(end) != 58 { return .None }
+    let close = text.find_from("}", end) catch { _ => return .None }
+    .Some(Reference { name, option: text[end + 1..close].clone(), end: close + 1 })
+}
+
+priv fn name_end(text: str, start: u64, dots: bool) -> u64 {
+    let end = start
+    while end < text.len() {
+        let byte = text.byte(end)
+        let inside = end > start && (is_digit(byte) || (dots && byte == 46))
+        if !is_letter(byte) && !inside { break }
+        end += 1
+    }
+    end
+}
+
+priv fn is_letter(byte: u8) -> bool {
+    (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95
+}
+
+priv fn is_digit(byte: u8) -> bool { byte >= 48 && byte <= 57 }

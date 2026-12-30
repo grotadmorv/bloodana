@@ -1,0 +1,73 @@
+namespace variable
+
+pub fn shape(name: str, values: Vec<str>, option: str) -> str {
+    let (kind, rest) = split_once(option)
+    match kind {
+        "raw" | "csv" => std.text.join(values, ",")
+        "text" => std.text.join(values, " + ")
+        "pipe" => std.text.join(values, "|")
+        "join" => std.text.join(values, if rest.is_empty() { "," } else { rest })
+        "distributed" => std.text.join(values, ",$name=")
+        "json" => std.json.encode(values)
+        "doublequote" => quoted(values, "\"", "\\\"")
+        "singlequote" => quoted(values, "'", "\\'")
+        "sqlstring" => quoted(values, "'", "''")
+        "lucene" => lucene(values)
+        "regex" => alternatives([pattern.escape(value) for value in values], "(", "|", ")")
+        "percentencode" => percent_encode(std.text.join(values, ","))
+        "queryparam" => query_pairs(values, "var-$name", "")
+        "customqueryparam" => custom_pairs(name, values, rest)
+        _ => alternatives(values, "{", ",", "}")
+    }
+}
+
+pub fn percent_encode(text: str) -> str {
+    let out = ""
+    let digits = "0123456789ABCDEF"
+    for byte in std.bytes.of_str(text) {
+        if is_unreserved(byte) {
+            out.push_byte(byte)
+        } else {
+            out.push("%")
+            out.push_byte(digits.byte((byte / 16).to_u64()))
+            out.push_byte(digits.byte((byte % 16).to_u64()))
+        }
+    }
+    out
+}
+
+priv fn split_once(option: str) -> (str, str) {
+    let at = option.find(":") ?? option.len()
+    if at == option.len() { return (option.clone(), "") }
+    (option[0..at].clone(), option[at + 1..option.len()].clone())
+}
+
+priv fn alternatives(values: Vec<str>, open: str, between: str, close: str) -> str {
+    if values.len() == 1 { return values[0].clone() }
+    "$open${std.text.join(values, between)}$close"
+}
+
+priv fn quoted(values: [str], quote: str, escaped: str) -> str {
+    std.text.join(["$quote${value.replace(quote, escaped)}$quote" for value in values], ",")
+}
+
+priv fn lucene(values: [str]) -> str {
+    let terms = ["\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\"" for value in values]
+    if values.len() == 1 { return terms[0].clone() }
+    "(${std.text.join(terms, " OR ")})"
+}
+
+priv fn query_pairs(values: [str], name: str, prefix: str) -> str {
+    let key = percent_encode(name)
+    std.text.join(["$key=${percent_encode(prefix)}${percent_encode(value)}" for value in values], "&")
+}
+
+priv fn custom_pairs(name: str, values: [str], rest: str) -> str {
+    let (key, prefix) = split_once(rest)
+    query_pairs(values, if key.is_empty() { "var-$name" } else { key }, prefix)
+}
+
+priv fn is_unreserved(byte: u8) -> bool {
+    (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+        || byte == 45 || byte == 46 || byte == 95 || byte == 126
+}

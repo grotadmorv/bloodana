@@ -1,0 +1,82 @@
+namespace variable
+
+priv fn servers() -> Scope {
+    let scope = Scope.empty()
+    scope.bind(Binding { name: "servers", values: ["test1", "test2"], text: "test1 + test2" })
+    scope.bind(Binding.one("app", "web"))
+    scope
+}
+
+test "the documented shapes" {
+    let cases: Vec<(str, str)> = [
+        ("csv", "test1,test2")
+        ("raw", "test1,test2")
+        ("distributed", "test1,servers=test2")
+        ("doublequote", "\"test1\",\"test2\"")
+        ("singlequote", "'test1','test2'")
+        ("sqlstring", "'test1','test2'")
+        ("glob", "{test1,test2}")
+        ("join:&", "test1&test2")
+        ("join", "test1,test2")
+        ("json", "[\"test1\",\"test2\"]")
+        ("lucene", "(\"test1\" OR \"test2\")")
+        ("pipe", "test1|test2")
+        ("queryparam", "var-servers=test1&var-servers=test2")
+        ("customqueryparam:v-servers:x-", "v-servers=x-test1&v-servers=x-test2")
+        ("regex", "(test1|test2)")
+        ("text", "test1 + test2")
+        ("unknown", "{test1,test2}")
+    ]
+    for pair in cases { assert servers().fill("$${servers:${pair.0}}", "glob") == pair.1 }
+}
+
+test "values are escaped" {
+    assert shape("s", ["foo()bar BAZ", "test2"], "percentencode") == "foo%28%29bar%20BAZ%2Ctest2"
+    assert shape("s", ["a.b", "c/d"], "regex") == r#"(a\.b|c\/d)"#
+    assert shape("s", ["it's"], "sqlstring") == "'it''s'"
+    assert shape("s", ["a\"b"], "doublequote") == r#""a\"b""#
+}
+
+test "both syntaxes" {
+    let scope = servers()
+    assert scope.fill("a.$$app.b", "raw") == "a.web.b"
+    assert scope.fill("x$${app}y", "raw") == "xweby"
+    assert scope.fill("$$app/$$app", "raw") == "web/web"
+    scope.bind(Binding.one("__user.login", "ada"))
+    assert scope.fill("$${__user.login}", "raw") == "ada"
+}
+
+test "unknown references are left alone" {
+    for text in ["$$nope", "$${nope:csv}", "$$", "$${", "$${app", "50$$ é", "$$1"] { assert servers().fill(text, "raw") == text }
+}
+
+test "the default shape applies when none is written" {
+    assert servers().fill("$$servers", "regex") == "(test1|test2)"
+    assert servers().fill("$$app", "glob") == "web"
+}
+
+test "built-in time variables" {
+    let scope = Scope.empty()
+    let range = window.TimeRange { from_ms: 1_594_671_549_254, to_ms: 1_594_671_549_254 + window.HOUR }
+    scope.bind_time(range, window.MINUTE, 15 * window.SECOND)
+    let cases: Vec<(str, str)> = [
+        ("$${__from}", "1594671549254")
+        ("$$__from", "1594671549254")
+        ("$${__from:date}", "2020-07-13T20:19:09.254Z")
+        ("$${__from:date:iso}", "2020-07-13T20:19:09.254Z")
+        ("$${__from:date:seconds}", "1594671549")
+        ("$${__from:date:YYYY-MM}", "2020-07")
+        ("$${__to:date:HH}", "21")
+        ("$${__to:dateé}", "1594675149254")
+        ("$$__interval", "1m")
+        ("$$__interval_ms", "60000")
+        ("$$__range", "3600s")
+        ("$$__range_ms", "3600000")
+        ("rate(x[$$__rate_interval])", "rate(x[75s])")
+    ]
+    for pair in cases { assert scope.fill(pair.0, "raw") == pair.1 }
+}
+
+test "the names a text refers to" {
+    assert Scope.names_in("$$a $${b:csv} $$a $$") == ["a", "b"]
+}

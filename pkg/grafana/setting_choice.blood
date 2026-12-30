@@ -51,14 +51,8 @@ priv fn settings_of(visual: dashboard.Visual) -> Vec<Setting> {
         .AnnotationList => add_settings(mut all, ANNOTATIONS_SETTINGS)
         .NodeGraph => add_settings(mut all, NODES_SETTINGS)
         .Traces => add_settings(mut all, TRACES_SETTINGS)
-        .Geomap => {
-            add_settings(mut all, MAP_SETTINGS)
-            add_settings(mut all, TOOLTIP_SETTINGS)
-        }
-        .Canvas => {
-            add_settings(mut all, CANVAS_SETTINGS)
-            add_settings(mut all, TOOLTIP_SETTINGS)
-        }
+        .Geomap => add_settings(mut all, MAP_SETTINGS)
+        .Canvas => add_settings(mut all, CANVAS_SETTINGS)
         .FlameGraph | .Row => {}
     }
     let unread = unread_keys(visual)

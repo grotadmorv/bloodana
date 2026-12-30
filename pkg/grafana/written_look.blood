@@ -25,6 +25,8 @@ priv fn write_looks(mut sheet: Sheet, panel: dashboard.Panel) {
     }
     if panel.visual == .Heatmap { write_heat(mut sheet, options) }
     if panel.visual == .XyChart { write_points(mut sheet, panel) }
+    if panel.visual == .Geomap { write_geomap(mut sheet, options) }
+    if panel.visual == .Canvas { write_canvas(mut sheet, options) }
     if panel.visual == .Traces { write_span_filters(mut sheet, options.lookup("filters") ?? "") }
     let arcs = options.lookup("arc_sections") ?? ""
     if panel.visual == .NodeGraph && !arcs.is_empty() {

@@ -11,7 +11,7 @@ priv struct OldLooks {
 priv fn keep(mut looks: OldLooks, path: str, value: str) {
     if value.is_empty() { return }
     let full = if path.starts_with("custom.") { "$FIELD$path" } else { path.clone() }
-    let drawn_anyway = value == "never" || (path == "custom.drawStyle" && value == "bars")
+    let drawn_anyway = value == "never" || value == "none" || (path == "custom.drawStyle" && value == "bars")
     if put_setting(mut looks.options, looks.settings, full, value) == .Unknown && !drawn_anyway { looks.lost.push("$path ${quoted(value)}") }
 }
 

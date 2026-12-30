@@ -1,0 +1,96 @@
+namespace grafana
+
+priv const ELEMENTS: [str; 14] = [
+    "metric_value", "text", "rectangle", "ellipse", "triangle", "parallelogram", "cloud", "icon", "server", "wind_turbine", "drone_top"
+    "drone_front", "drone_side", "button"
+]
+
+priv fn read_canvas(mut draft: Draft, item: Node, mut options: Map<str, str>) {
+    let root = draft.reach(item, "options.root")
+    read_parts(mut draft, root, ROOT_BOX_SETTINGS, "", mut options)
+    draft.ignore_all(root, ["constraint", "placement", "name", "config"])
+    let count: u64 = 0
+    let wires: u64 = 0
+    for element in draft.items(root, "elements", 200) {
+        if is_full(mut draft, element, options) { continue }
+        count += 1
+        let prefix = "element.$count."
+        read_parts(mut draft, element, ELEMENT_SETTINGS, prefix, mut options)
+        let kind = options.lookup("${prefix}type") ?? "metric_value"
+        if !ELEMENTS.any({ known => known == kind }) { draft.note(draft.at(element, "type"), "the element type ${quoted(kind)} does not exist here") }
+        read_element_links(mut draft, element, prefix, mut options)
+        for wire in draft.items(element, "connections", 50) {
+            if is_full(mut draft, wire, options) { continue }
+            wires += 1
+            let start = "connection.$wires."
+            options.insert("${start}from", "$count")
+            read_parts(mut draft, wire, WIRE_SETTINGS, start, mut options)
+            draft.ignore_all(wire, ["sourceOriginal", "targetOriginal"])
+            let bends = ["${draft.text(bend, "x")},${draft.text(bend, "y")}" for bend in draft.items(wire, "vertices", 50)]
+            if !bends.is_empty() { options.insert("${start}bends", std.text.join(bends, ";")) }
+        }
+    }
+}
+
+priv fn read_element_links(mut draft: Draft, element: Node, prefix: str, mut options: Map<str, str>) {
+    let by_mode = draft.text(element, "oneClickMode") == "link"
+    let place: u64 = 0
+    for item in draft.items(element, "links", MOST_LINKS) {
+        place += 1
+        let direct = draft.flag(item, "oneClick")
+        let link = read_link(mut draft, item)
+        let start = "${prefix}link.$place."
+        options.insert("${start}title", link.title.clone())
+        options.insert("${start}url", link.url.clone())
+        options.insert("${start}new_tab", if link.new_tab { "true" } else { "false" })
+        if direct || (by_mode && place == 1) { options.insert("${start}one_click", "true") }
+    }
+}
+
+priv fn write_canvas(mut sheet: Sheet, options: Map<str, str>) {
+    let elements = groups_of(options, "element")
+    let wires = groups_of(options, "connection")
+    let names = [elements[i].lookup("name") ?? "Element ${i + 1}" for i in 0..elements.len()]
+    let all: Vec<str> = []
+    for i in 0..elements.len() {
+        let text = Sheet.new()
+        let links: Vec<str> = []
+        for link in groups_of(elements[i], "link") {
+            let pairs = [
+                ("title", std.json.encode(link.lookup("title") ?? "")), ("url", std.json.encode(link.lookup("url") ?? ""))
+                ("targetBlank", if (link.lookup("new_tab") ?? "") == "true" { "true" } else { "false" })
+                ("oneClick", if (link.lookup("one_click") ?? "") == "true" { "true" } else { "false" })
+            ]
+            links.push(named(pairs))
+        }
+        if !links.is_empty() { text.put("links", listed(links)) }
+        let own = [written_wire(wire, names) for wire in wires if (wire.lookup("from") ?? "") == "${i + 1}" || (wire.lookup("from") ?? "") == names[i]]
+        if !own.is_empty() { text.put("connections", listed(own)) }
+        all.push(joined_objects(written_parts(elements[i], ELEMENT_SETTINGS), text.close()))
+    }
+    let root = Sheet.new()
+    root.say("type", "frame")
+    root.put("elements", listed(all))
+    sheet.put("options.root", joined_objects(written_parts(options, ROOT_BOX_SETTINGS), root.close()))
+}
+
+priv fn written_wire(wire: Map<str, str>, names: [str]) -> str {
+    let copy = wire.clone()
+    let target = wire.lookup("to") ?? ""
+    let place = std.num.parse_u64(target) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+    if place > 0 && place <= names.len() { copy.insert("to", names[place - 1].clone()) }
+    let bends = Sheet.new()
+    let points: Vec<str> = []
+    for bend in (wire.lookup("bends") ?? "").split(";") {
+        let sides = bend.split(",")
+        if sides.len() == 2 { points.push(named([("x", typed(sides[0])), ("y", typed(sides[1]))])) }
+    }
+    if !points.is_empty() { bends.put("vertices", listed(points)) }
+    joined_objects(written_parts(copy, WIRE_SETTINGS), bends.close())
+}
+
+priv fn joined_objects(first: str, second: str) -> str {
+    if first == "{}" { return second.clone() }
+    if second == "{}" { return first.clone() }
+    "${first[0..first.len() - 1]},${second[1..second.len()]}"
+}

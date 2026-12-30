@@ -348,32 +348,138 @@ priv const TRACES_SETTINGS: [Setting; 2] = [
 ]
 
 priv const MAP_SETTINGS: [Setting; 19] = [
-    Setting { path: "options.view.id", key: "view_mode", usual: "", words: "" }
-    Setting { path: "options.view.lat", key: "view_lat", usual: "", words: "" }
-    Setting { path: "options.view.lon", key: "view_lon", usual: "", words: "" }
-    Setting { path: "options.view.zoom", key: "view_zoom", usual: "", words: "" }
-    Setting { path: "options.view.allLayers", key: "view_all_layers", usual: "", words: "" }
-    Setting { path: "options.view.layer", key: "view_layer", usual: "", words: "" }
-    Setting { path: "options.view.lastOnly", key: "view_last_only", usual: "", words: "" }
-    Setting { path: "options.view.padding", key: "view_padding", usual: "", words: "" }
-    Setting { path: "options.view.maxZoom", key: "view_max_zoom", usual: "", words: "" }
-    Setting { path: "options.view.shared", key: "view_shared", usual: "", words: "" }
-    Setting { path: "options.view.noRepeat", key: "view_no_repeat", usual: "", words: "" }
+    Setting { path: "options.view.id", key: "view", usual: "", words: "north-america>north_america|south-america>south_america|west-asia>west_asia|south-asia>south_asia|south-east-asia>south_east_asia|east-asia>east_asia" }
+    Setting { path: "options.view.lat", key: "latitude", usual: "", words: "" }
+    Setting { path: "options.view.lon", key: "longitude", usual: "", words: "" }
+    Setting { path: "options.view.zoom", key: "zoom", usual: "", words: "" }
+    Setting { path: "options.view.allLayers", key: "", usual: "true", words: "" }
+    Setting { path: "options.view.lastOnly", key: "", usual: "false", words: "" }
+    Setting { path: "options.view.layer", key: "fit_layer", usual: "", words: "" }
+    Setting { path: "options.view.padding", key: "padding", usual: "", words: "" }
+    Setting { path: "options.view.maxZoom", key: "", usual: "", words: "" }
+    Setting { path: "options.view.shared", key: "", usual: "false", words: "" }
+    Setting { path: "options.view.noRepeat", key: "no_repeat", usual: "", words: "" }
     Setting { path: "options.controls.showZoom", key: "show_zoom", usual: "", words: "" }
-    Setting { path: "options.controls.mouseWheelZoom", key: "wheel_zoom", usual: "", words: "" }
+    Setting { path: "options.controls.mouseWheelZoom", key: "", usual: "true", words: "" }
     Setting { path: "options.controls.showAttribution", key: "show_attribution", usual: "", words: "" }
     Setting { path: "options.controls.showScale", key: "show_scale", usual: "", words: "" }
-    Setting { path: "options.controls.showMeasure", key: "show_measure", usual: "", words: "" }
+    Setting { path: "options.controls.showMeasure", key: "", usual: "false", words: "" }
     Setting { path: "options.controls.showDebug", key: "show_debug", usual: "", words: "" }
-    Setting { path: "options.basemap", key: "basemap", usual: "", words: "json" }
-    Setting { path: "options.layers", key: "layers", usual: "", words: "json" }
+    Setting { path: "options.basemap.type", key: "", usual: "default", words: "" }
+    Setting { path: "options.tooltip.mode", key: "tooltip", usual: "", words: "" }
 ]
 
-priv const CANVAS_SETTINGS: [Setting; 6] = [
-    Setting { path: "options.inlineEditing", key: "inline_editing", usual: "", words: "" }
-    Setting { path: "options.showAdvancedTypes", key: "advanced_types", usual: "", words: "" }
-    Setting { path: "options.panZoom", key: "pan_zoom", usual: "", words: "" }
-    Setting { path: "options.zoomToContent", key: "zoom_to_content", usual: "", words: "" }
-    Setting { path: "options.infinitePan", key: "infinite_pan", usual: "", words: "" }
-    Setting { path: "options.root", key: "root", usual: "", words: "json" }
+priv const CANVAS_SETTINGS: [Setting; 7] = [
+    Setting { path: "options.inlineEditing", key: "", usual: "true", words: "" }
+    Setting { path: "options.showAdvancedTypes", key: "", usual: "true", words: "" }
+    Setting { path: "options.panZoom", key: "", usual: "false", words: "" }
+    Setting { path: "options.zoomToContent", key: "", usual: "false", words: "" }
+    Setting { path: "options.infinitePan", key: "", usual: "false", words: "" }
+    Setting { path: "options.tooltip.mode", key: "tooltip", usual: "", words: "none>disabled|single>enabled" }
+    Setting { path: "options.tooltip.disableForOneClick", key: "disable_one_click_tooltip", usual: "", words: "" }
+]
+
+priv const ROOT_BOX_SETTINGS: [Setting; 8] = [
+    Setting { path: "background.color", key: "background", usual: "", words: "paint" }
+    Setting { path: "background.image", key: "background_image", usual: "", words: "dim" }
+    Setting { path: "background.size", key: "image_size", usual: "", words: "" }
+    Setting { path: "border.color", key: "border_color", usual: "", words: "paint" }
+    Setting { path: "border.width", key: "border_width", usual: "", words: "" }
+    Setting { path: "border.radius", key: "border_radius", usual: "", words: "" }
+    Setting { path: "name", key: "", usual: "Element 1", words: "" }
+    Setting { path: "type", key: "", usual: "frame", words: "" }
+]
+
+priv const LAYER_SETTINGS: [Setting; 40] = [
+    Setting { path: "type", key: "type", usual: "", words: "dayNight>night_day" }
+    Setting { path: "name", key: "name", usual: "", words: "" }
+    Setting { path: "location.mode", key: "location", usual: "", words: "" }
+    Setting { path: "location.latitude", key: "latitude_field", usual: "", words: "" }
+    Setting { path: "location.longitude", key: "longitude_field", usual: "", words: "" }
+    Setting { path: "location.geohash", key: "geohash_field", usual: "", words: "" }
+    Setting { path: "location.lookup", key: "lookup_field", usual: "", words: "" }
+    Setting { path: "location.gazetteer", key: "gazetteer", usual: "", words: "public/gazetteer/countries.json>countries|public/gazetteer/usa-states.json>us_states|public/gazetteer/airports.geojson>airports" }
+    Setting { path: "tooltip", key: "show_tooltip", usual: "", words: "" }
+    Setting { path: "opacity", key: "opacity", usual: "", words: "" }
+    Setting { path: "config.showLegend", key: "show_legend", usual: "", words: "" }
+    Setting { path: "config.style.size", key: "size", usual: "", words: "dim" }
+    Setting { path: "config.style.color", key: "color", usual: "", words: "paint" }
+    Setting { path: "config.style.opacity", key: "opacity", usual: "", words: "" }
+    Setting { path: "config.style.symbol", key: "symbol", usual: "", words: "dim" }
+    Setting { path: "config.style.symbolAlign.horizontal", key: "symbol_align_x", usual: "", words: "" }
+    Setting { path: "config.style.symbolAlign.vertical", key: "symbol_align_y", usual: "", words: "" }
+    Setting { path: "config.style.rotation", key: "rotation", usual: "", words: "dim" }
+    Setting { path: "config.style.text", key: "label", usual: "", words: "dim" }
+    Setting { path: "config.style.textConfig.fontSize", key: "", usual: "12", words: "" }
+    Setting { path: "config.style.textConfig.offsetX", key: "", usual: "0", words: "" }
+    Setting { path: "config.style.textConfig.offsetY", key: "", usual: "0", words: "" }
+    Setting { path: "config.style.textConfig.textAlign", key: "", usual: "center", words: "" }
+    Setting { path: "config.style.textConfig.textBaseline", key: "", usual: "middle", words: "" }
+    Setting { path: "config.weight", key: "weight", usual: "", words: "dim" }
+    Setting { path: "config.radius", key: "radius", usual: "", words: "" }
+    Setting { path: "config.blur", key: "blur", usual: "", words: "" }
+    Setting { path: "config.arrow", key: "arrow", usual: "", words: "0>none|1>forward|-1>reverse|2>both" }
+    Setting { path: "config.show", key: "show", usual: "", words: "" }
+    Setting { path: "config.sun", key: "show_sun", usual: "", words: "" }
+    Setting { path: "config.nightColor", key: "color", usual: "", words: "paint" }
+    Setting { path: "config.src", key: "image_field", usual: "", words: "" }
+    Setting { path: "config.crop", key: "crop", usual: "", words: "" }
+    Setting { path: "config.border", key: "border", usual: "", words: "" }
+    Setting { path: "config.color", key: "border_color", usual: "", words: "paint" }
+    Setting { path: "config.shadow", key: "shadow", usual: "", words: "" }
+    Setting { path: "config.kind", key: "kind", usual: "", words: "" }
+    Setting { path: "config.edgeStyle.size", key: "edge_size", usual: "", words: "fixed" }
+    Setting { path: "config.edgeStyle.color", key: "edge_color", usual: "", words: "fixed" }
+    Setting { path: "config.edgeStyle.opacity", key: "edge_opacity", usual: "", words: "" }
+]
+
+priv const ELEMENT_SETTINGS: [Setting; 33] = [
+    Setting { path: "type", key: "type", usual: "", words: "metric-value>metric_value|windTurbine>wind_turbine|droneTop>drone_top|droneFront>drone_front|droneSide>drone_side" }
+    Setting { path: "name", key: "name", usual: "", words: "" }
+    Setting { path: "config.text", key: "text", usual: "", words: "dim" }
+    Setting { path: "config.color", key: "text_color", usual: "", words: "paint" }
+    Setting { path: "config.size", key: "text_size", usual: "", words: "" }
+    Setting { path: "config.align", key: "align", usual: "", words: "" }
+    Setting { path: "config.valign", key: "valign", usual: "", words: "" }
+    Setting { path: "config.path", key: "icon", usual: "", words: "dim" }
+    Setting { path: "config.fill", key: "fill", usual: "", words: "paint" }
+    Setting { path: "config.type", key: "server_type", usual: "", words: "Single>single|Stack>stack|Database>database|Terminal>terminal" }
+    Setting { path: "config.statusColor", key: "status_color", usual: "", words: "paint" }
+    Setting { path: "config.bulbColor", key: "bulb_color", usual: "", words: "paint" }
+    Setting { path: "config.blinkRate", key: "blink_rate", usual: "", words: "dim" }
+    Setting { path: "config.rpm", key: "rpm", usual: "", words: "dim" }
+    Setting { path: "config.yawAngle", key: "angle", usual: "", words: "dim" }
+    Setting { path: "config.rollAngle", key: "angle", usual: "", words: "dim" }
+    Setting { path: "config.pitchAngle", key: "angle", usual: "", words: "dim" }
+    Setting { path: "config.style.variant", key: "variant", usual: "", words: "" }
+    Setting { path: "background.color", key: "background", usual: "", words: "paint" }
+    Setting { path: "background.image", key: "background_image", usual: "", words: "dim" }
+    Setting { path: "background.size", key: "image_size", usual: "", words: "" }
+    Setting { path: "border.color", key: "border_color", usual: "", words: "paint" }
+    Setting { path: "border.width", key: "border_width", usual: "", words: "" }
+    Setting { path: "border.radius", key: "radius", usual: "", words: "" }
+    Setting { path: "constraint.horizontal", key: "horizontal", usual: "", words: "leftright>left_right" }
+    Setting { path: "constraint.vertical", key: "vertical", usual: "", words: "topbottom>top_bottom" }
+    Setting { path: "placement.left", key: "left", usual: "", words: "" }
+    Setting { path: "placement.top", key: "top", usual: "", words: "" }
+    Setting { path: "placement.right", key: "right", usual: "", words: "" }
+    Setting { path: "placement.bottom", key: "bottom", usual: "", words: "" }
+    Setting { path: "placement.width", key: "width", usual: "", words: "" }
+    Setting { path: "placement.height", key: "height", usual: "", words: "" }
+    Setting { path: "placement.rotation", key: "rotation", usual: "", words: "" }
+]
+
+priv const WIRE_SETTINGS: [Setting; 12] = [
+    Setting { path: "targetName", key: "to", usual: "", words: "" }
+    Setting { path: "source.x", key: "from_x", usual: "", words: "" }
+    Setting { path: "source.y", key: "from_y", usual: "", words: "" }
+    Setting { path: "target.x", key: "to_x", usual: "", words: "" }
+    Setting { path: "target.y", key: "to_y", usual: "", words: "" }
+    Setting { path: "color", key: "color", usual: "", words: "paint" }
+    Setting { path: "size", key: "size", usual: "", words: "dim" }
+    Setting { path: "lineStyle.style", key: "style", usual: "", words: "" }
+    Setting { path: "lineStyle.animate", key: "", usual: "false", words: "" }
+    Setting { path: "direction", key: "direction", usual: "", words: "dim" }
+    Setting { path: "radius", key: "radius", usual: "", words: "" }
+    Setting { path: "path", key: "", usual: "straight", words: "" }
 ]

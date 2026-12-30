@@ -1,0 +1,178 @@
+namespace alerting
+
+@derive(std.Json)
+pub struct GroupWire {
+    @std.Json(rename: "orgId") priv organization: i64 = 1
+    priv name: str
+    priv folder: str
+    priv interval: str
+    priv rules: Vec<RuleWire>
+}
+
+@derive(std.Json)
+priv struct RuleWire {
+    uid: str
+    title: str
+    condition: str = ""
+    data: Vec<DataWire>
+    @std.Json(rename: "noDataState") no_data: str = "NoData"
+    @std.Json(rename: "execErrState") on_error: str = "Alerting"
+    @std.Json(rename: "for") pending: str = "0s"
+    @std.Json(omit_empty) keep_firing_for: str = ""
+    @std.Json(omit_empty) missing_series_evals_to_resolve: Option<u64> = .None
+    @std.Json(omit_empty) annotations: Map<str, str> = Map.new()
+    @std.Json(omit_empty) labels: Map<str, str> = Map.new()
+    @std.Json(rename: "dashboardUid", omit_empty) dashboard: str = ""
+    @std.Json(rename: "panelId", omit_empty) panel: Option<i64> = .None
+    @std.Json(rename: "isPaused") paused: bool = false
+    @std.Json(omit_empty) notification_settings: Option<SettingsWire> = .None
+    @std.Json(omit_empty) record: Option<RecordWire> = .None
+}
+
+@derive(std.Json)
+priv struct DataWire {
+    @std.Json(rename: "refId") ref_id: str
+    @std.Json(rename: "relativeTimeRange", omit_empty) range: Option<RangeWire> = .None
+    @std.Json(rename: "datasourceUid") source: str
+    model: std.json.Value
+}
+
+@derive(Copy, std.Json)
+priv struct RangeWire {
+    from: i64 = 0
+    to: i64 = 0
+}
+
+@derive(std.Json)
+priv struct SettingsWire {
+    receiver: str
+    @std.Json(omit_empty) group_by: Option<Vec<str>> = .None
+    @std.Json(omit_empty) group_wait: str = ""
+    @std.Json(omit_empty) group_interval: str = ""
+    @std.Json(omit_empty) repeat_interval: str = ""
+    @std.Json(omit_empty) mute_time_intervals: Vec<str> = []
+    @std.Json(omit_empty) active_time_intervals: Vec<str> = []
+}
+
+@derive(std.Json)
+priv struct RecordWire {
+    metric: str
+    from: str
+    @std.Json(omit_empty) target_datasource_uid: str = ""
+}
+
+pub fn RuleGroup.to_wire(group: RuleGroup) -> GroupWire {
+    GroupWire {
+        organization: 1, name: group.name.clone(), folder: group.folder.clone(), interval: show_period(group.interval_ms)
+        rules: [rule_to_wire(rule) for rule in group.rules]
+    }
+}
+
+pub fn GroupWire.from_wire(wire: GroupWire) -> RuleGroup fails { Invalid } {
+    let rules: Vec<Rule> = []
+    for rule in wire.rules { rules.push(rule_from_wire(rule, wire.folder)?) }
+    let group = RuleGroup { folder: wire.folder.clone(), name: wire.name.clone(), interval_ms: read_period(wire.interval)?, rules }
+    group.check()?
+    group
+}
+
+priv fn rule_to_wire(rule: Rule) -> RuleWire {
+    let panel: Option<i64> = .None
+    if rule.annotations.get(PANEL_ID) is .Some(id) { panel = template.to_whole(id) }
+    RuleWire {
+        uid: rule.uid.clone(), title: rule.name.clone(), condition: rule.condition.clone()
+        data: [data_to_wire(rule, item) for item in rule.queries]
+        no_data: handling_name(rule.on_no_data, "NoData"), on_error: handling_name(rule.on_error, "Error")
+        pending: show_period(rule.pending_ms)
+        keep_firing_for: if rule.keep_firing_ms > 0 { show_period(rule.keep_firing_ms) } else { "" }
+        missing_series_evals_to_resolve: .Some(rule.missing_evaluations)
+        annotations: labels_to_map(rule.annotations), labels: labels_to_map(rule.labels)
+        dashboard: rule.annotations.get(DASHBOARD_UID) ?? "", panel, paused: rule.paused
+        notification_settings: settings_to_wire(rule.direct), record: record_to_wire(rule)
+    }
+}
+
+priv fn rule_from_wire(wire: RuleWire, folder: str) -> Rule fails { Invalid } {
+    let annotations = map_to_labels(wire.annotations)
+    if !wire.dashboard.is_empty() { annotations.set(DASHBOARD_UID, wire.dashboard) }
+    if wire.panel is .Some(panel) { annotations.set(PANEL_ID, "$panel") }
+    let recording: Option<Recording> = .None
+    let condition = wire.condition.clone()
+    if wire.record is .Some(record) {
+        condition = record.from.clone()
+        recording = .Some(Recording { metric: record.metric.clone(), target: record.target_datasource_uid.clone() })
+    }
+    let queries: Vec<RuleQuery> = []
+    let recovery: Option<expression.Condition> = .None
+    for data in wire.data {
+        queries.push(data_from_wire(data)?)
+        if data.ref_id == condition { recovery = recovery_from_model(data.model)? }
+    }
+    Rule {
+        uid: wire.uid.clone(), name: wire.title.clone(), folder: folder.clone(), labels: map_to_labels(wire.labels)
+        annotations, queries, condition, recovery, pending_ms: read_period(wire.pending)?
+        keep_firing_ms: if wire.keep_firing_for.is_empty() { 0 } else { read_period(wire.keep_firing_for)? }
+        on_no_data: read_handling(wire.no_data, "NoData")?, on_error: read_handling(wire.on_error, "Error")?
+        missing_evaluations: wire.missing_series_evals_to_resolve ?? MISSING_EVALUATIONS, paused: wire.paused
+        direct: settings_from_wire(wire.notification_settings)?, recording
+    }
+}
+
+priv fn data_to_wire(rule: Rule, item: RuleQuery) -> DataWire {
+    let recovery: Option<expression.Condition> = if item.query.ref_id == rule.condition { rule.recovery } else { .None }
+    DataWire {
+        ref_id: item.query.ref_id.clone(), range: .Some(RangeWire { from: item.from_ms / 1_000, to: item.to_ms / 1_000 })
+        source: if item.query.operation.is_some() { EXPRESSION_UID } else { item.query.source_uid.clone() }
+        model: query_to_model(item.query, recovery)
+    }
+}
+
+priv fn data_from_wire(wire: DataWire) -> RuleQuery fails { Invalid } {
+    let range = wire.range ?? RangeWire { from: 0, to: 0 }
+    RuleQuery {
+        query: query_from_model(wire.ref_id, wire.source, wire.model)?
+        from_ms: std.i64.saturating_mul(range.from, 1_000), to_ms: std.i64.saturating_mul(range.to, 1_000)
+    }
+}
+
+priv fn settings_to_wire(direct: Option<Policy>) -> Option<SettingsWire> {
+    let .Some(policy) = direct else { return .None }
+    .Some(SettingsWire {
+        receiver: policy.contact.clone() ?? "", group_by: policy.group_by.clone(), group_wait: show_optional(policy.wait_ms)
+        group_interval: show_optional(policy.interval_ms), repeat_interval: show_optional(policy.repeat_ms)
+        mute_time_intervals: policy.mute.clone(), active_time_intervals: policy.active.clone()
+    })
+}
+
+priv fn settings_from_wire(settings: Option<SettingsWire>) -> Option<Policy> fails { Invalid } {
+    let .Some(wire) = settings else { return .None }
+    .Some(Policy {
+        group_by: wire.group_by.clone(), wait_ms: read_optional(wire.group_wait)?, interval_ms: read_optional(wire.group_interval)?
+        repeat_ms: read_optional(wire.repeat_interval)?, mute: wire.mute_time_intervals.clone()
+        active: wire.active_time_intervals.clone(), ..Policy.root(wire.receiver)
+    })
+}
+
+priv fn record_to_wire(rule: Rule) -> Option<RecordWire> {
+    let .Some(recording) = rule.recording else { return .None }
+    .Some(RecordWire { metric: recording.metric.clone(), from: rule.condition.clone(), target_datasource_uid: recording.target.clone() })
+}
+
+priv fn handling_name(handling: Handling, raised: str) -> str {
+    match handling {
+        .Raise => raised.clone()
+        .Alerting => "Alerting"
+        .Normal => "OK"
+        .KeepLast => "KeepLast"
+    }
+}
+
+priv fn read_handling(name: str, raised: str) -> Handling fails { Invalid } {
+    if name == raised { return .Raise }
+    match name {
+        "Alerting" => .Alerting
+        "OK" | "Normal" => .Normal
+        "KeepLast" | "KeepLastState" => .KeepLast
+        _ => fail Invalid { reason: "unknown state $name" }
+    }
+}

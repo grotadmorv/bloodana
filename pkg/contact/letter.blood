@@ -1,0 +1,126 @@
+namespace contact
+
+pub struct Delivery {
+    pub contact: str
+    pub integration: Integration
+    pub notification: alerting.Notification
+    pub definitions: Vec<str>
+    pub external_url: str
+    pub now_ms: i64
+}
+
+priv const NOT_ENDED_MS: i64 = -62_135_596_800_000
+
+pub fn Integration.accepts(integration: Integration, notification: alerting.Notification) -> Option<alerting.Notification> {
+    let kept = notification.clone()
+    if integration.disable_resolved { kept.alerts.retain({ alert => alert.firing }) }
+    if kept.alerts.is_empty() { .None } else { .Some(kept) }
+}
+
+priv struct Letter {
+    delivery: Delivery
+    dot: template.Value
+    toolbox: template.Toolbox
+}
+
+priv fn to_letter(delivery: Delivery) -> Letter {
+    let toolbox = template.Toolbox { now_ms: delivery.now_ms, external_url: delivery.external_url.clone() }
+    let definitions: Vec<str> = [template.STANDARD]
+    for definition in delivery.definitions { definitions.push(definition.clone()) }
+    let whole = Delivery {
+        contact: delivery.contact.clone(), integration: delivery.integration.clone(), notification: delivery.notification.clone()
+        definitions, external_url: delivery.external_url.clone(), now_ms: delivery.now_ms
+    }
+    Letter { dot: to_value(whole, delivery.notification.alerts, 0, []), delivery: move whole, toolbox }
+}
+
+priv fn setting(letter: Letter, name: str) -> str { letter.delivery.integration.setting(name).trim() }
+
+priv fn is_on(letter: Letter, name: str) -> bool { setting(letter, name) == "true" }
+
+priv fn is_firing(letter: Letter) -> bool { has_firing(letter.delivery.notification.alerts) }
+
+priv fn has_firing(alerts: [alerting.Alert]) -> bool { alerts.find_index({ alert => alert.firing }).is_some() }
+
+priv fn written(letter: Letter, name: str) -> str needs { template.Zones } {
+    let integration = letter.delivery.integration
+    let text = integration.setting(name)
+    if !text.contains("{{") { return text }
+    draw(letter, text, letter.dot) catch {
+        template.Invalid { .. } => {
+            let otherwise = if integration.kind.field(name) is .Some(field) { field.otherwise.clone() } else { "" }
+            draw(letter, otherwise, letter.dot) ?? text
+        }
+    }
+}
+
+priv fn draw(letter: Letter, text: str, dot: template.Value) -> str needs { template.Zones } fails { template.Invalid } {
+    template.Program.parse(letter.delivery.definitions, text)?.render(dot, [], letter.toolbox)?
+}
+
+priv fn to_value(delivery: Delivery, alerts: [alerting.Alert], truncated: u64, variables: [template.Entry]) -> template.Value {
+    template.Value.record([
+        ("Receiver", template.Value.text(delivery.contact))
+        ("Status", template.Value.text(status_of(alerts)))
+        ("Alerts", .List { items: [alert_value(delivery, alert) for alert in alerts] })
+        ("GroupLabels", .Labels { labels: delivery.notification.group.clone() })
+        ("CommonLabels", .Labels { labels: shared_labels([alert.labels.clone() for alert in alerts]) })
+        ("CommonAnnotations", .Labels { labels: shared_labels([shown_annotations(alert) for alert in alerts]) })
+        ("ExternalURL", template.Value.text(delivery.external_url))
+        ("GroupKey", template.Value.text(delivery.notification.key))
+        ("TruncatedAlerts", .Whole { value: truncated.to_i64() })
+        ("Vars", .Record { entries: variables.to_vec() })
+    ])
+}
+
+priv fn alert_value(delivery: Delivery, alert: alerting.Alert) -> template.Value {
+    let links = links_of(alert, delivery.external_url, delivery.now_ms)
+    template.Value.record([
+        ("Status", template.Value.text(status_of([alert.clone()])))
+        ("Labels", .Labels { labels: alert.labels.clone() })
+        ("Annotations", .Labels { labels: shown_annotations(alert) })
+        ("StartsAt", template.Value.utc(alert.started_ms))
+        ("EndsAt", template.Value.utc(alert.ended_ms ?? NOT_ENDED_MS))
+        ("GeneratorURL", template.Value.text(links.rule))
+        ("SilenceURL", template.Value.text(links.silence))
+        ("DashboardURL", template.Value.text(links.dashboard))
+        ("PanelURL", template.Value.text(links.panel))
+        ("Fingerprint", template.Value.text(alerting.fingerprint(alert.labels)))
+        ("Values", .Record { entries: [template.Entry.new(measure.ref_id, .Number { value: measure.value }) for measure in alert.measures] })
+        ("ValueString", template.Value.text(alerting.value_text(alert.measures)))
+        ("OrgID", .Whole { value: 1 })
+    ])
+}
+
+priv fn status_of(alerts: [alerting.Alert]) -> str { if has_firing(alerts) { "firing" } else { "resolved" } }
+
+priv fn shown_annotations(alert: alerting.Alert) -> frame.Labels {
+    let shown = frame.Labels.empty()
+    for label in alert.annotations.all() { if !label.name.starts_with("__") { shown.set(label.name, label.value) } }
+    shown
+}
+
+priv fn shared_labels(all: [frame.Labels]) -> frame.Labels {
+    let shared = frame.Labels.empty()
+    if all.is_empty() { return shared }
+    for label in all[0].all() {
+        if all.find_index({ labels => labels.get(label.name) != .Some(label.value.clone()) }).is_none() { shared.set(label.name, label.value) }
+    }
+    shared
+}
+
+priv fn shorten(text: str, most: u64) -> str {
+    let size: u64 = 0
+    for code in text.chars() { size += width_of(code) }
+    if size <= most { return text.clone() }
+    let out = ""
+    let used: u64 = 1
+    for code in text.chars() {
+        used += width_of(code)
+        if used > most { break }
+        out.push_scalar(code)
+    }
+    "$out…"
+}
+
+priv fn width_of(code: u32) -> u64 { if code >= 65_536 { 2 } else { 1 } }

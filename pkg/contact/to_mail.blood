@@ -1,0 +1,25 @@
+namespace contact
+
+priv fn mail_parcels(letter: Letter) -> Vec<Parcel> needs { template.Zones } {
+    let addresses = read_addresses(setting(letter, "addresses")) ?? []
+    let subject = shorten(written(letter, "subject"), 900)
+    let message = written(letter, "message")
+    let page = to_page(subject, message, "${letter.delivery.external_url}/alerting/list", is_firing(letter))
+    if is_on(letter, "singleEmail") { return [Parcel.Post { mail: Mail { to: addresses, subject, text: message, page } }] }
+    [
+        Parcel.Post { mail: Mail { to: [address.clone()], subject: subject.clone(), text: message.clone(), page: page.clone() } }
+        for address in addresses
+    ]
+}
+
+priv fn to_page(subject: str, message: str, link: str, firing: bool) -> str {
+    let color = if firing { "#D63232" } else { "#36a64f" }
+    let title = template.escape_html(subject)
+    let body = template.escape_html(message)
+    std.text.join([
+        "<!doctype html><html><body style=\"margin:0;padding:24px;font-family:sans-serif;color:#1a1a1a\">"
+        "<h1 style=\"margin:0 0 16px;padding-left:12px;border-left:4px solid $color;font-size:18px\">$title</h1>"
+        "<pre style=\"white-space:pre-wrap;font-family:inherit;font-size:14px;line-height:1.5\">$body</pre>"
+        "<p><a href=\"${template.escape_html(link)}\">View alerts</a></p></body></html>"
+    ], "")
+}

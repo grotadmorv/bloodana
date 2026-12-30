@@ -1,0 +1,31 @@
+namespace template
+
+priv fn is_same(left: Value, right: Value) -> bool {
+    if order(left, right) is .Some(found) { return found == .Equal }
+    left == right
+}
+
+priv fn is_ordered(left: Value, right: Value) -> std.Ordering fails { Invalid } {
+    let .Some(found) = order(left, right) else { fail Invalid { reason: "these values cannot be compared" } }
+    found
+}
+
+priv fn order(left: Value, right: Value) -> Option<std.Ordering> {
+    if left is .Text { value: a } && right is .Text { value: b } { return .Some(std.text.cmp(a, b)) }
+    if left is .Whole { value: a } && right is .Whole { value: b } { return .Some(a.cmp(b)) }
+    if left is .Time { ms: a, .. } && right is .Time { ms: b, .. } { return .Some(a.cmp(b)) }
+    let .Some(a) = measured(left) else { return .None }
+    let .Some(b) = measured(right) else { return .None }
+    if a < b { return .Some(.Less) }
+    if a > b { return .Some(.Greater) }
+    if a == b { .Some(.Equal) } else { .None }
+}
+
+priv fn measured(value: Value) -> Option<f64> {
+    match value {
+        .Whole { value: whole } => .Some(whole.to_f64())
+        .Number { value: number } | .Measure { value: number, .. } => .Some(number)
+        .Span { ms } => .Some(ms.to_f64())
+        _ => .None
+    }
+}

@@ -1,0 +1,40 @@
+namespace template
+
+priv enum Node {
+    Raw { text: str }
+    Print { pipe: Pipe }
+    Set { name: str, declares: bool, pipe: Pipe }
+    If { check: Check, body: Vec<Node>, other: Vec<Node> }
+    With { check: Check, body: Vec<Node>, other: Vec<Node> }
+    Range { walk: Walk, body: Vec<Node>, other: Vec<Node> }
+    Include { name: str, dot: Option<Pipe> }
+    Break
+    Continue
+}
+
+priv struct Check {
+    name: Option<str>
+    pipe: Pipe
+}
+
+priv struct Walk {
+    names: Vec<str>
+    pipe: Pipe
+}
+
+priv struct Pipe { commands: Vec<Command> }
+
+priv struct Command { words: Vec<Word> }
+
+priv struct Word {
+    base: Base
+    path: Vec<str>
+}
+
+priv enum Base {
+    Dot
+    Constant { value: Value }
+    Variable { name: str }
+    Function { name: str }
+    Group { pipe: Pipe }
+}

@@ -1,0 +1,251 @@
+namespace template
+
+pub struct Toolbox {
+    pub now_ms: i64
+    pub external_url: str
+}
+
+priv const MOST_STEPS: u64 = 4_000_000
+priv const LONGEST_OUTPUT: u64 = 262_144
+priv const DEEPEST_RUN: u64 = 80
+
+@derive(Copy, Eq)
+priv enum Flow { Next, Break, Continue }
+
+priv struct Run {
+    toolbox: Toolbox
+    scope: Vec<Entry>
+    steps: u64
+    written: u64
+    depth: u64
+}
+
+pub fn Program.render(program: Program, dot: Value, variables: [Entry], toolbox: Toolbox) -> str
+    needs { Zones } fails { Invalid } {
+    let run = Run { toolbox: toolbox.clone(), scope: [Entry.new("", dot)], steps: 0, written: 0, depth: 0 }
+    for variable in variables { run.scope.push(variable.clone()) }
+    let out = ""
+    let _ = execute(program, program.main, dot, mut run, mut out)?
+    out
+}
+
+priv fn spend(mut run: Run, amount: u64) fails { Invalid } {
+    run.steps += amount
+    if run.steps > MOST_STEPS { fail Invalid { reason: "a template takes too long" } }
+}
+
+priv fn taken(mut run: Run, value: Value) -> Value fails { Invalid } {
+    spend(mut run, weight(value, 0)?)?
+    value.clone()
+}
+
+priv fn write(mut run: Run, mut out: str, text: str) fails { Invalid } {
+    run.written += text.len()
+    if run.written > LONGEST_OUTPUT { fail Invalid { reason: "a rendered text is too long" } }
+    out.push(text)
+}
+
+priv fn descend(mut run: Run) fails { Invalid } {
+    run.depth += 1
+    if run.depth > DEEPEST_RUN { fail Invalid { reason: "templates call each other too deeply" } }
+}
+
+priv fn execute(program: Program, nodes: [Node], dot: Value, mut run: Run, mut out: str) -> Flow
+    needs { Zones } fails { Invalid } {
+    descend(mut run)?
+    let known = run.scope.len()
+    let flow: Flow = .Next
+    for node in nodes {
+        spend(mut run, 1)?
+        flow = step(program, node, dot, mut run, mut out)?
+        if flow != .Next { break }
+    }
+    run.scope.truncate(known)
+    run.depth -= 1
+    flow
+}
+
+priv fn step(program: Program, node: Node, dot: Value, mut run: Run, mut out: str) -> Flow
+    needs { Zones } fails { Invalid } {
+    match node {
+        .Raw { text } => write(mut run, mut out, text)?
+        .Print { pipe } => {
+            let shown = show(evaluate(program, pipe, dot, mut run)?)?
+            write(mut run, mut out, shown)?
+        }
+        .Set { name, declares, pipe } => {
+            let value = evaluate(program, pipe, dot, mut run)?
+            if declares {
+                run.scope.push(Entry { name: name.clone(), value })
+            } else {
+                let at = variable_place(run, name)?
+                run.scope[at].value = move value
+            }
+        }
+        .If { check, body, other } | .With { check, body, other } => {
+            let known = run.scope.len()
+            let value = evaluate(program, check.pipe, dot, mut run)?
+            if check.name is .Some(name) { run.scope.push(Entry.new(name, value)) }
+            let inner = if node is .With { .. } { value.clone() } else { dot.clone() }
+            let flow = if value.is_empty() {
+                execute(program, other, dot, mut run, mut out)?
+            } else {
+                execute(program, body, inner, mut run, mut out)?
+            }
+            run.scope.truncate(known)
+            return flow
+        }
+        .Range { walk, body, other } => repeat(program, walk, body, other, dot, mut run, mut out)?
+        .Include { name, dot: passed } => {
+            let inner: Value = .Missing
+            if passed is .Some(pipe) { inner = evaluate(program, pipe, dot, mut run)? }
+            include(program, name, inner, mut run, mut out)?
+        }
+        .Break => return .Break
+        .Continue => return .Continue
+    }
+    .Next
+}
+
+priv fn repeat(program: Program, walk: Walk, body: [Node], other: [Node], dot: Value, mut run: Run, mut out: str)
+    needs { Zones } fails { Invalid } {
+    let entries = to_entries(evaluate(program, walk.pipe, dot, mut run)?)?
+    if entries.is_empty() {
+        let _ = execute(program, other, dot, mut run, mut out)?
+        return
+    }
+    let known = run.scope.len()
+    for entry in entries {
+        if walk.names.len() == 2 { run.scope.push(Entry.new(walk.names[0], entry.0)) }
+        if !walk.names.is_empty() { run.scope.push(Entry.new(walk.names[walk.names.len() - 1], entry.1)) }
+        let flow = execute(program, body, entry.1, mut run, mut out)?
+        run.scope.truncate(known)
+        if flow == .Break { break }
+    }
+}
+
+priv fn to_entries(value: Value) -> Vec<(Value, Value)> fails { Invalid } {
+    match value {
+        .List { items } => [(Value.Whole { value: i.to_i64() }, items[i].clone()) for i in 0..items.len()]
+        .Labels { labels } => [(Value.text(label.name), Value.text(label.value)) for label in labels.all()]
+        .Record { entries } => [(Value.text(entry.name), entry.value.clone()) for entry in entries]
+        .Missing => []
+        _ => fail Invalid { reason: "range needs a list or a map" }
+    }
+}
+
+priv fn include(program: Program, name: str, dot: Value, mut run: Run, mut out: str) needs { Zones } fails { Invalid } {
+    let .Some(nodes) = program.templates.get_view(name) else { fail Invalid { reason: "unknown template $name" } }
+    let outer = std.mem.replace(mut run.scope, [Entry.new("", dot)])
+    let _ = execute(program, nodes.view_of(), dot, mut run, mut out)?
+    run.scope = move outer
+}
+
+priv fn evaluate(program: Program, pipe: Pipe, dot: Value, mut run: Run) -> Value needs { Zones } fails { Invalid } {
+    descend(mut run)?
+    let last: Vec<Value> = []
+    for command in pipe.commands {
+        let value = perform(program, command, last, dot, mut run)?
+        last = [value]
+    }
+    run.depth -= 1
+    last[0].clone()
+}
+
+priv fn perform(program: Program, command: Command, piped: [Value], dot: Value, mut run: Run) -> Value
+    needs { Zones } fails { Invalid } {
+    let first = command.words[0]
+    let rest = command.words[1..command.words.len()]
+    if first.base is .Function { name } {
+        if name == "and" || name == "or" { return choose(program, name == "or", rest, piped, dot, mut run)? }
+        let args = arguments(program, rest, piped, dot, mut run)?
+        let value = if name.starts_with("tmpl.") {
+            render_inner(program, name, args, mut run)?
+        } else {
+            call(name, args, run.toolbox)?
+        }
+        return follow(value, first.path, [], mut run)?
+    }
+    let args = arguments(program, rest, piped, dot, mut run)?
+    if !args.is_empty() && first.path.is_empty() { fail Invalid { reason: "a value cannot take arguments" } }
+    resolve(program, first, args, dot, mut run)?
+}
+
+priv fn arguments(program: Program, words: [Word], piped: [Value], dot: Value, mut run: Run) -> Vec<Value>
+    needs { Zones } fails { Invalid } {
+    let args: Vec<Value> = []
+    for word in words { args.push(read(program, word, dot, mut run)?) }
+    for value in piped { args.push(value.clone()) }
+    args
+}
+
+priv fn read(program: Program, word: Word, dot: Value, mut run: Run) -> Value needs { Zones } fails { Invalid } {
+    resolve(program, word, [], dot, mut run)?
+}
+
+priv fn resolve(program: Program, word: Word, args: [Value], dot: Value, mut run: Run) -> Value
+    needs { Zones } fails { Invalid } {
+    match word.base {
+        .Dot => follow(dot, word.path, args, mut run)?
+        .Constant { value } => follow(value, word.path, args, mut run)?
+        .Function { name } => follow(call(name, [], run.toolbox)?, word.path, args, mut run)?
+        .Group { pipe } => follow(evaluate(program, pipe, dot, mut run)?, word.path, args, mut run)?
+        .Variable { name } => {
+            let at = variable_place(run, name)?
+            let value = std.mem.replace(mut run.scope[at].value, .Missing)
+            let found = follow(value, word.path, args, mut run)?
+            run.scope[at].value = move value
+            found
+        }
+    }
+}
+
+priv fn variable_place(run: Run, name: str) -> u64 fails { Invalid } {
+    let at = run.scope.len()
+    while at > 0 {
+        at -= 1
+        if run.scope[at].name == name { return at }
+    }
+    fail Invalid { reason: "undefined variable $$$name" }
+}
+
+priv fn follow(value: Value, path: [str], args: [Value], mut run: Run) -> Value needs { Zones } fails { Invalid } {
+    if path.is_empty() { return taken(mut run, value)? }
+    let rest = path[1..path.len()]
+    if value is .Record { entries } {
+        for entry in entries { if entry.name == path[0] { return follow(entry.value, rest, args, mut run)? } }
+    }
+    let found = if rest.is_empty() { member(value, path[0], args)? } else { member(value, path[0], [])? }
+    follow(found, rest, args, mut run)?
+}
+
+priv fn choose(program: Program, wants_full: bool, words: [Word], piped: [Value], dot: Value, mut run: Run) -> Value
+    needs { Zones } fails { Invalid } {
+    if words.is_empty() && piped.is_empty() { fail Invalid { reason: "and, or need an argument" } }
+    let value: Value = .Missing
+    for word in words {
+        value = read(program, word, dot, mut run)?
+        if value.is_empty() != wants_full { return value }
+    }
+    for last in piped { value = last.clone() }
+    value
+}
+
+priv fn render_inner(program: Program, name: str, args: [Value], mut run: Run) -> Value needs { Zones } fails { Invalid } {
+    let source = to_text(some_of(name, args)?)?
+    if args.len() > 2 { fail Invalid { reason: "$name takes at most 2 arguments" } }
+    let dot: Value = if args.len() == 2 { args[1].clone() } else { .Missing }
+    let out = ""
+    match name {
+        "tmpl.Exec" => include(program, source, dot, mut run, mut out)?
+        "tmpl.Inline" => {
+            spend(mut run, source.len())?
+            let inline = Program.parse([], source)?
+            let outer = std.mem.replace(mut run.scope, [Entry.new("", dot)])
+            let _ = execute(program, inline.main, dot, mut run, mut out)?
+            run.scope = move outer
+        }
+        _ => fail Invalid { reason: "unknown function $name" }
+    }
+    .Text { value: out }
+}

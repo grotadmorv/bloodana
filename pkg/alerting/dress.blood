@@ -1,0 +1,92 @@
+namespace alerting
+
+@derive(Copy, Eq)
+priv enum Slot { Label, Annotation }
+
+priv struct Dress {
+    rule: Rule
+    toolbox: template.Toolbox
+    parts: Vec<Part>
+}
+
+priv struct Part {
+    slot: Slot
+    name: str
+    raw: str
+    program: Option<template.Program>
+}
+
+priv fn dress_for(rule: Rule, toolbox: template.Toolbox) -> Dress {
+    let parts = [to_part(.Label, label) for label in rule.labels.all()]
+    for label in rule.annotations.all() { parts.push(to_part(.Annotation, label)) }
+    Dress { rule: rule.clone(), toolbox: toolbox.clone(), parts }
+}
+
+priv fn to_part(slot: Slot, label: frame.Label) -> Part {
+    let program: Option<template.Program> = .None
+    if label.value.contains("{{") {
+        program = .Some(template.Program.parse([], label.value) catch {
+            template.Invalid { .. } => return Part { slot, name: label.name.clone(), raw: label.value.clone(), program: .None }
+        })
+    }
+    Part { slot, name: label.name.clone(), raw: label.value.clone(), program }
+}
+
+priv fn label_series(dress: Dress, series: frame.Labels, measures: [Measure]) -> frame.Labels {
+    let labels = series.clone()
+    fill(dress, .Label, series, measures, mut labels)
+    labels.set("alertname", dress.rule.name)
+    labels.set("grafana_folder", dress.rule.folder)
+    labels
+}
+
+priv fn annotate(dress: Dress, series: frame.Labels, measures: [Measure]) -> frame.Labels {
+    let annotations = frame.Labels.empty()
+    fill(dress, .Annotation, series, measures, mut annotations)
+    annotations
+}
+
+priv fn fill(dress: Dress, slot: Slot, series: frame.Labels, measures: [Measure], mut into: frame.Labels) {
+    let variables: Vec<template.Entry> = []
+    for part in dress.parts {
+        if part.slot != slot { continue }
+        if part.program is .Some(program) {
+            if variables.is_empty() { variables = to_variables(dress.rule, series, measures) }
+            into.set(part.name, draw(program, variables, dress.toolbox) ?? part.raw.clone())
+        } else {
+            into.set(part.name, part.raw)
+        }
+    }
+}
+
+priv fn draw(program: template.Program, variables: [template.Entry], toolbox: template.Toolbox) -> str fails { template.Invalid } {
+    let dot = template.Value.record([
+        ("Labels", variables[0].value.clone()), ("Values", variables[1].value.clone()), ("Value", variables[2].value.clone())
+    ])
+    provide { template.Zones.Utc } { program.render(dot, variables, toolbox)? }
+}
+
+priv fn to_variables(rule: Rule, series: frame.Labels, measures: [Measure]) -> Vec<template.Entry> {
+    let values = [template.Entry.new(measure.ref_id, .Measure { value: measure.value, labels: measure.labels.clone() }) for measure in measures]
+    [
+        template.Entry.new("labels", .Labels { labels: series.clone() })
+        template.Entry.new("values", .Record { entries: values })
+        template.Entry.new("value", template.Value.text(shown_value(rule, measures)))
+    ]
+}
+
+priv fn shown_value(rule: Rule, measures: [Measure]) -> str {
+    let sources: Set<str> = Set.new()
+    for item in rule.queries { if item.query.operation.is_none() { sources.insert(item.query.source_uid.clone()) } }
+    if sources.len() <= 1 && !measures.is_empty() { return template.show_number(measures[0].value) }
+    value_text(measures)
+}
+
+pub fn value_text(measures: [Measure]) -> str {
+    let shown: Vec<str> = []
+    for measure in measures {
+        let labels = ["${label.name}=${label.value}" for label in measure.labels.all()]
+        shown.push("[ var='${measure.ref_id}' labels={${std.text.join(labels, ", ")}} value=${template.show_number(measure.value)} ]")
+    }
+    std.text.join(shown, ", ")
+}

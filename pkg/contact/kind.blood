@@ -1,0 +1,49 @@
+namespace contact
+
+@derive(Eq, Show)
+pub struct Failure {
+    pub reason: str
+    pub retryable: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Webhook, Email, Slack, Discord, Telegram, Teams, PagerDuty, Opsgenie, Pushover, GoogleChat }
+
+pub fn Kind.all() -> Vec<Kind> {
+    [.Email, .Slack, .Webhook, .Discord, .Telegram, .Teams, .PagerDuty, .Opsgenie, .Pushover, .GoogleChat]
+}
+
+pub fn Kind.name(kind: Kind) -> str {
+    match kind {
+        .Webhook => "webhook"
+        .Email => "email"
+        .Slack => "slack"
+        .Discord => "discord"
+        .Telegram => "telegram"
+        .Teams => "teams"
+        .PagerDuty => "pagerduty"
+        .Opsgenie => "opsgenie"
+        .Pushover => "pushover"
+        .GoogleChat => "googlechat"
+    }
+}
+
+pub fn Kind.title(kind: Kind) -> str {
+    match kind {
+        .Webhook => "Webhook"
+        .Email => "Email"
+        .Slack => "Slack"
+        .Discord => "Discord"
+        .Telegram => "Telegram"
+        .Teams => "Microsoft Teams"
+        .PagerDuty => "PagerDuty"
+        .Opsgenie => "Opsgenie"
+        .Pushover => "Pushover"
+        .GoogleChat => "Google Chat"
+    }
+}
+
+pub fn Kind.from_name(name: str) -> Option<Kind> {
+    for kind in Kind.all() { if kind.name() == name { return .Some(kind) } }
+    .None
+}

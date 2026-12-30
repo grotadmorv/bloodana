@@ -1,0 +1,149 @@
+namespace contact
+
+pub const REDACTED: str = "[REDACTED]"
+
+priv const MOST_INTEGRATIONS: u64 = 50
+priv const MOST_SETTINGS: u64 = 100
+priv const LONGEST_SETTING: u64 = 65_536
+priv const LONGEST_NAME: u64 = 190
+
+@derive(Eq)
+pub struct Integration {
+    pub uid: str
+    pub kind: Kind
+    pub settings: Map<str, str>
+    pub disable_resolved: bool
+}
+
+@derive(Eq)
+pub struct Point {
+    pub name: str
+    pub integrations: Vec<Integration>
+}
+
+pub fn Integration.new(uid: str, kind: Kind, settings: [(str, str)]) -> Integration {
+    let map: Map<str, str> = Map.new()
+    for pair in settings { map.insert(pair.0.clone(), pair.1.clone()) }
+    Integration { uid: uid.clone(), kind, settings: map, disable_resolved: false }
+}
+
+pub fn Integration.setting(integration: Integration, name: str) -> str {
+    let given = integration.settings.lookup(name) ?? ""
+    if !given.is_empty() { return given }
+    if integration.kind.field(name) is .Some(field) { field.otherwise.clone() } else { "" }
+}
+
+pub fn Point.check(contact: Point, definitions: [str]) fails { alerting.Invalid } {
+    if contact.name.trim().is_empty() || contact.name.len() > LONGEST_NAME { refuse("a contact point name has 1 to $LONGEST_NAME bytes")? }
+    if contact.integrations.is_empty() || contact.integrations.len() > MOST_INTEGRATIONS {
+        refuse("a contact point has 1 to $MOST_INTEGRATIONS integrations")?
+    }
+    for integration in contact.integrations { integration.check(definitions)? }
+}
+
+pub fn Integration.check(integration: Integration, definitions: [str]) fails { alerting.Invalid } {
+    let kind = integration.kind
+    if integration.uid.is_empty() || integration.uid.len() > 40 { refuse("an integration identifier has 1 to 40 characters")? }
+    if integration.settings.len() > MOST_SETTINGS { refuse("an integration has too many settings")? }
+    for (name, value) in integration.settings.entries() {
+        let .Some(field) = kind.field(name) else { return refuse("${kind.title()} does not support the setting $name")? }
+        if value.len() > LONGEST_SETTING { refuse("${field.title} is too long")? }
+        check_value(field, value, definitions)?
+    }
+    for field in kind.fields() {
+        if field.required && integration.setting(field.name).trim().is_empty() { refuse("${kind.title()} needs ${field.title}")? }
+    }
+    check_combination(integration)?
+}
+
+pub fn Integration.redacted(integration: Integration) -> Integration {
+    let shown = integration.clone()
+    for (name, value) in integration.settings.entries() {
+        if is_secret(integration.kind, name) && !value.is_empty() { shown.settings.insert(name.clone(), REDACTED.clone()) }
+    }
+    shown
+}
+
+pub fn Integration.with_secrets_of(next: Integration, known: Integration) -> Integration fails { alerting.Invalid } {
+    let full = next.clone()
+    if next.kind != known.kind {
+        for (_, value) in next.settings.entries() { if value == REDACTED { refuse("enter the secrets again")? } }
+        return full
+    }
+    let is_moved = false
+    for field in next.kind.fields() {
+        let target = next.setting(field.name)
+        if field.entry == .Link && target != REDACTED && target != known.setting(field.name) { is_moved = true }
+    }
+    for (name, value) in next.settings.entries() {
+        if value != REDACTED { continue }
+        if is_moved { refuse("the address changed: enter the secrets again")? }
+        full.settings.insert(name.clone(), known.settings.lookup(name) ?? "")
+    }
+    full
+}
+
+pub fn Point.redacted(contact: Point) -> Point {
+    Point { name: contact.name.clone(), integrations: [integration.redacted() for integration in contact.integrations] }
+}
+
+pub fn Point.with_secrets_of(next: Point, known: Point) -> Point fails { alerting.Invalid } {
+    let full = Point { name: next.name.clone(), integrations: [] }
+    for integration in next.integrations {
+        let at = known.integrations.find_index({ item => item.uid == integration.uid })
+        if at is .Some(i) {
+            full.integrations.push(integration.with_secrets_of(known.integrations[i])?)
+        } else {
+            for (_, value) in integration.settings.entries() { if value == REDACTED { refuse("a new integration needs its secrets")? } }
+            full.integrations.push(integration.clone())
+        }
+    }
+    full
+}
+
+priv fn is_secret(kind: Kind, name: str) -> bool { if kind.field(name) is .Some(field) { field.secret } else { true } }
+
+priv fn refuse(reason: str) fails { alerting.Invalid } { fail alerting.Invalid { reason: reason.clone() } }
+
+priv fn check_value(field: Field, value: str, definitions: [str]) fails { alerting.Invalid } {
+    if value.is_empty() { return }
+    match field.entry {
+        .Link => if !is_link(value) { refuse("${field.title} is not an http address")? }
+        .Truth => if value != "true" && value != "false" { refuse("${field.title} is true or false")? }
+        .Choice => if !field.choices.contains(value) { refuse("$value is not a valid ${field.title}")? }
+        .Line | .Lines | .Pairs => {
+            if field.secret || !value.contains("{{") { return }
+            let _ = template.Program.parse(definitions, value) catch {
+                template.Invalid { reason } => return refuse("${field.title}: $reason")?
+            }
+        }
+    }
+}
+
+priv fn is_link(value: str) -> bool {
+    if !value.starts_with("https://") && !value.starts_with("http://") { return false }
+    for i in 0..value.len() { if value.byte(i) <= 32 || value.byte(i) == 127 { return false } }
+    value.len() <= 4_096
+}
+
+priv fn check_combination(integration: Integration) fails { alerting.Invalid } {
+    match integration.kind {
+        .Slack => if integration.setting("url").is_empty() && (integration.setting("token").is_empty() || integration.setting("recipient").is_empty()) {
+            refuse("Slack needs a webhook URL, or a token and a recipient")?
+        }
+        .Webhook => {
+            let has_basic = !integration.setting("username").is_empty() || !integration.setting("password").is_empty()
+            if has_basic && !integration.setting("authorization_credentials").is_empty() {
+                refuse("choose either basic authentication or the authorization header")?
+            }
+            let .Some(most) = template.to_whole(integration.setting("maxAlerts")) else { return refuse("Max alerts is a number")? }
+            if most < 0 { refuse("Max alerts cannot be negative")? }
+        }
+        .Telegram => for i in 0..integration.setting("bottoken").len() {
+            let byte = integration.setting("bottoken").byte(i)
+            if !std.text.is_ascii_alnum(byte) && byte != 58 && byte != 45 && byte != 95 { refuse("the bot token has an unexpected character")? }
+        }
+        .Email => if read_addresses(integration.setting("addresses")).is_none() { refuse("an email address is not valid")? }
+        _ => ()
+    }
+}

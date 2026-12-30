@@ -1,0 +1,23 @@
+namespace alerting
+
+@derive(Eq, Show)
+pub struct Sample {
+    pub metric: str
+    pub target: str
+    pub labels: frame.Labels
+    pub value: f64
+    pub at_ms: i64
+}
+
+pub fn Rule.record(rule: Rule, outcome: Outcome, now_ms: i64) -> Vec<Sample> {
+    let .Some(recording) = rule.recording else { return [] }
+    let .Readings { readings } = outcome else { return [] }
+    let samples: Vec<Sample> = []
+    for reading in readings {
+        let .Some(value) = reading.value else { continue }
+        let labels = reading.labels.clone()
+        for label in rule.labels.all() { labels.set(label.name, label.value) }
+        samples.push(Sample { metric: recording.metric.clone(), target: recording.target.clone(), labels, value, at_ms: now_ms })
+    }
+    samples
+}

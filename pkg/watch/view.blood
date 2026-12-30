@@ -1,0 +1,92 @@
+namespace watch
+
+pub struct RuleView {
+    pub rule: alerting.Rule
+    pub group: str
+    pub interval_ms: i64
+    pub state: alerting.State
+    pub status: Status
+    pub next_ms: Option<i64>
+}
+
+pub struct AlertView {
+    pub alert: alerting.Alert
+    pub suppressed: bool
+}
+
+pub struct GroupView {
+    pub contact: str
+    pub labels: frame.Labels
+    pub alerts: Vec<AlertView>
+}
+
+pub struct SilenceView {
+    pub silence: alerting.Silence
+    pub phase: alerting.Phase
+    pub covered: u64
+}
+
+pub struct ContactView {
+    pub point: contact.Point
+    pub users: Vec<str>
+    pub reports: Vec<Report>
+}
+
+pub fn Desk.rule_views(desk: Desk) -> Vec<RuleView> {
+    let views: Vec<RuleView> = []
+    for group in desk.setup.groups {
+        for rule in group.rules {
+            let status = desk.statuses.lookup(rule.uid) ?? Status { instances: [], health: .Ok, failure: "", evaluated_ms: 0, took_ms: 0 }
+            let next_ms: Option<i64> = .None
+            if !rule.paused && status.evaluated_ms > 0 { next_ms = .Some((status.evaluated_ms / group.interval_ms + 1) * group.interval_ms) }
+            views.push(RuleView {
+                rule: rule.clone(), group: group.name.clone(), interval_ms: group.interval_ms, state: alerting.Rule.state(status.instances), status, next_ms
+            })
+        }
+    }
+    views
+}
+
+pub fn Desk.group_views(desk: Desk, now_ms: i64) -> Vec<GroupView> {
+    let suppression = desk.setup.suppression()
+    let firing = desk.notifier.firing()
+    let views: Vec<GroupView> = []
+    for group in desk.notifier.groups() {
+        let alerts = [
+            AlertView { alert: alert.clone(), suppressed: suppression.hides(alert.labels, firing, now_ms) }
+            for alert in group.alerts
+        ]
+        views.push(GroupView { contact: group.contact.clone(), labels: group.group.clone(), alerts })
+    }
+    views
+}
+
+pub fn Desk.silence_views(desk: Desk, now_ms: i64) -> Vec<SilenceView> {
+    let firing = desk.notifier.firing()
+    let views: Vec<SilenceView> = []
+    for silence in desk.setup.silences {
+        let covered: u64 = 0
+        for labels in firing { if alerting.covers_all(silence.matchers, labels) { covered += 1 } }
+        views.push(SilenceView { silence: silence.clone(), phase: silence.phase(now_ms), covered })
+    }
+    views
+}
+
+pub fn Desk.contact_views(desk: Desk) -> Vec<ContactView> {
+    let views: Vec<ContactView> = []
+    for point in desk.setup.contacts {
+        let reports: Vec<Report> = []
+        for integration in point.integrations { if last_report(desk, point.name, integration.uid) is .Some(found) { reports.push(found) } }
+        views.push(ContactView { point: point.redacted(), users: desk.setup.contact_users(point.name), reports })
+    }
+    views
+}
+
+priv fn last_report(desk: Desk, name: str, integration: str) -> Option<Report> {
+    let at = desk.reports.len()
+    while at > 0 {
+        at -= 1
+        if desk.reports[at].contact == name && desk.reports[at].integration == integration { return .Some(desk.reports[at].clone()) }
+    }
+    .None
+}

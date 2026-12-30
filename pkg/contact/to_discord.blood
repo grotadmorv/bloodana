@@ -1,0 +1,22 @@
+namespace contact
+
+priv const FIRING_COLOR: i64 = 14_037_554
+priv const RESOLVED_COLOR: i64 = 3_581_519
+
+priv fn to_discord(letter: Letter) -> Outgoing needs { template.Zones } {
+    let embed = object([
+        ("title", text(shorten(written(letter, "title"), 256)))
+        ("type", text("rich"))
+        ("url", text(letter.delivery.external_url))
+        ("color", std.json.Value.from_i64(if is_firing(letter) { FIRING_COLOR } else { RESOLVED_COLOR }))
+    ])
+    let entries: Vec<(str, std.json.Value)> = [
+        ("content", text(shorten(written(letter, "message"), 2_000)))
+        ("embeds", list([embed]))
+        ("allowed_mentions", object([("parse", list([text("users"), text("roles")]))]))
+    ]
+    if !is_on(letter, "use_discord_username") { entries.push(("username", text("Bloodana"))) }
+    let avatar = setting(letter, "avatar_url")
+    if !avatar.is_empty() { entries.push(("avatar_url", text(avatar))) }
+    post_json(setting(letter, "url"), object(entries))
+}

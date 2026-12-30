@@ -1,0 +1,133 @@
+namespace alerting
+
+priv fn full_rule() -> Rule {
+    let steps: Vec<(str, expression.Operation)> = [
+        ("B", .Reduce { input: "A", reducer: .Mean, mode: .ReplaceNonNumeric { value: 1.5 } })
+        ("C", .Math { formula: "$$B * 2" })
+        ("D", .Resample { input: "A", step_ms: 10_000, down: .Max, up: .Backfill })
+        ("E", .Threshold { input: "C", condition: .Within { low: 1.0, high: 2.5 } })
+    ]
+    let first = source.Query { legend: "{{host}}", instant: true, format: .Table, ..source.Query.new("A", "prom", "up") }
+    first.options.insert("step", "5")
+    let queries: Vec<RuleQuery> = [RuleQuery { query: first, from_ms: 600_000, to_ms: 60_000 }]
+    for step in steps {
+        let query = source.Query { operation: .Some(step.1.clone()), ..source.Query.new(step.0, "", "") }
+        queries.push(RuleQuery { query, from_ms: 0, to_ms: 0 })
+    }
+    Rule {
+        labels: frame.Labels.from_pairs([("team", "ops")]), queries, condition: "E", recovery: .Some(.Below { limit: 0.5 })
+        annotations: frame.Labels.from_pairs([(SUMMARY, "{{ $$value }}"), (DASHBOARD_UID, "dash"), (PANEL_ID, "7")])
+        pending_ms: 300_000, keep_firing_ms: 60_000, on_no_data: .KeepLast, on_error: .Normal, missing_evaluations: 3, paused: true
+        direct: .Some(Policy { group_by: .Some(["host"]), repeat_ms: .Some(3_600_000), mute: ["night"], ..Policy.root("pager") })
+        ..Rule.new("full-1", "Full", "infra")
+    }
+}
+
+test "rule groups survive a round trip" {
+    let recorded = Rule { recording: .Some(Recording { metric: "a:b", target: "prom" }), recovery: .None, ..Rule { uid: "rec", name: "Rec", ..full_rule() } }
+    let group = RuleGroup { folder: "infra", name: "one", interval_ms: 60_000, rules: [full_rule(), recorded] }
+    let text = std.json.encode(group.to_wire())
+    let back = std.json.decode<GroupWire>(text)?.from_wire()?
+    assert back == group && text.contains("\"interval\":\"1m\"") && text.contains("\"type\":\"within_range\"")
+}
+
+test "a documented rule file is read" {
+    let text = r#"{"name":"my_rule_group","folder":"my_first_folder","interval":"60s","rules":[{"uid":"my_id_1","title":"my_first_rule","condition":"A","data":[{"refId":"A","datasourceUid":"__expr__","model":{"conditions":[{"evaluator":{"params":[3],"type":"gt"},"operator":{"type":"and"},"query":{"params":["A"]},"reducer":{"type":"last"},"type":"query"}],"expression":"1==0","intervalMs":1000,"refId":"A","type":"math"}}],"dashboardUid":"my_dashboard","panelId":123,"noDataState":"Alerting","execErrState":"Alerting","for":"60s","annotations":{"some_key":"some_value"},"labels":{"team":"sre_team_1"}}]}"#
+    let rule = std.json.decode<GroupWire>(text)?.from_wire()?.rules[0].clone()
+    assert rule.uid == "my_id_1" && rule.pending_ms == 60_000 && rule.on_no_data == .Alerting && !rule.paused
+    assert rule.annotations.get(PANEL_ID) == .Some("123") && rule.queries[0].query.operation == .Some(.Math { formula: "1==0" })
+}
+
+test "hostile rule files are refused" {
+    let good = std.json.encode(RuleGroup { folder: "infra", name: "one", interval_ms: 60_000, rules: [full_rule()] }.to_wire())
+    let changes: Vec<(str, str)> = [
+        ("\"interval\":\"1m\"", "\"interval\":\"7s\""), ("\"interval\":\"1m\"", "\"interval\":\"99999999999999y\"")
+        ("full-1", "a/b"), ("within_range", "strange"), ("\"for\":\"5m\"", "\"for\":\"-5m\""), ("\"condition\":\"E\"", "\"condition\":\"Z\"")
+        ("\"from\":600", "\"from\":9223372036854775807"), ("backfilling", "x"), ("\"type\":\"reduce\"", "\"type\":\"sql\"")
+    ]
+    for change in changes {
+        assert good.contains(change.0)
+        assert (try std.json.decode<GroupWire>(good.replace(change.0, change.1))?.from_wire()).is_err()
+    }
+}
+
+test "the policy tree survives a round trip" {
+    let child = Policy {
+        contact: .Some("ops"), wait_ms: .Some(0), interval_ms: .Some(60_000), continues: true, active: ["day"]
+        ..Policy.new([Matcher.new("team", .Like, "a|b")?, Matcher.new("host", .Different, "")?])
+    }
+    let root = Policy { children: [child], group_by: .Some([EVERY_LABEL]), ..Policy.root("mail") }
+    assert std.json.decode<PolicyWire>(std.json.encode(root.to_wire()))?.from_wire()? == root
+    assert root.contacts().len() == 2 && root.timings().contains("day")
+    let text = r#"{"orgId":1,"receiver":"mail","routes":[{"matchers":["alertname = Watchdog","severity =~ \"warning|critical\""]}]}"#
+    let read = std.json.decode<PolicyWire>(text)?.from_wire()?
+    assert read.children[0].matchers == [Matcher.new("alertname", .Equal, "Watchdog")?, Matcher.new("severity", .Like, "warning|critical")?]
+    for text in ["{}", r#"{"receiver":"a","object_matchers":[["a","=","b"]]}"#, r#"{"receiver":"a","routes":[{"object_matchers":[["a","="]]}]}"#, r#"{"receiver":"a","group_interval":"0s"}"#] {
+        assert (try std.json.decode<PolicyWire>(text)?.from_wire()).is_err()
+    }
+    let deep = "${std.text.repeat(r#"{"receiver":"a","routes":["#, 40)}${std.text.repeat("]}", 40)}"
+    assert (try PolicyWire.from_wire(std.json.decode<PolicyWire>(deep) ?? Policy.new([]).to_wire())).is_err()
+    for text in ["", "=", "a", "a ~ b", "a=~("] { assert (try Matcher.parse(text)).is_err() }
+}
+
+test "timings, silences and inhibitions survive a round trip" {
+    let text = r#"{"orgId":1,"name":"mti_1","time_intervals":[{"times":[{"start_time":"06:00","end_time":"24:00"}],"weekdays":["monday:wednesday","saturday"],"days_of_month":["1:5","-3:-1"],"months":["january:march","december"],"years":["2020:2022","2030"],"location":"UTC+02:00"}]}"#
+    provide { SummerZone } {
+        let named = std.json.decode<TimingWire>(text.replace("UTC+02:00", "Europe/Paris"))?.from_wire()?
+        assert named.intervals[0].zone == .Some(paris()?) && std.json.encode(named.to_wire()).contains("Europe/Paris")
+        assert (try std.json.decode<TimingWire>(text.replace("UTC+02:00", "Mars/Base"))?.from_wire()).is_err()
+    }
+    let timing = provide { window.Zones.Missing } { std.json.decode<TimingWire>(text)?.from_wire()? }
+    assert timing.intervals[0].minutes == [Span { from: 360, to: 1_440 }] && timing.intervals[0].months[0] == Span { from: 1, to: 3 }
+    assert timing.intervals[0].offset_minutes == 120 && std.json.encode(timing.to_wire()) == text
+    for change in ["6:00", "25:00", "06:99", "24:00"] {
+        assert provide { window.Zones.Missing } { (try std.json.decode<TimingWire>(text.replace("06:00", change))?.from_wire()).is_err() }
+    }
+    let silence = Silence { uid: "s1", ..Silence.new([Matcher.new("a", .Equal, "b")?], 1_000, 1_700_000_000_123, "why", "me")? }
+    assert std.json.decode<SilenceWire>(std.json.encode(silence.to_wire()))?.from_wire()? == silence
+    assert silence.phase(0) == .Waiting && silence.phase(1_000) == .Active && silence.expire(2_000).phase(2_000) == .Expired
+    let rule = Inhibition { name: "n", source: silence.matchers.clone(), target: silence.matchers.clone(), equal: ["host"] }
+    assert std.json.decode<InhibitionWire>(std.json.encode(rule.to_wire()))?.from_wire()? == rule
+    assert (try Inhibition { source: [], ..rule }.check()).is_err()
+}
+
+test "the running state survives a round trip" {
+    let labels = frame.Labels.from_pairs([("host", "a")])
+    let measure = Measure { ref_id: "A", labels: labels.clone(), value: 1.5 }
+    let outcome = Outcome.Readings { readings: [Reading { labels, value: .Some(1.0), measures: [measure] }] }
+    let rule = Rule { direct: .None, ..full_rule() }
+    let known = rule.evaluate([], outcome, template.Toolbox { now_ms: 5, external_url: "" })
+    let kept = rule.evaluate(known, outcome, template.Toolbox { now_ms: 400_000, external_url: "" })
+    assert std.json.decode<InstanceWire>(std.json.encode(kept[0].to_wire()))?.from_wire()? == kept[0]
+    let change = transitions(rule, known, kept, 9)[0].clone()
+    assert std.json.decode<TransitionWire>(std.json.encode(change.to_wire()))?.from_wire()? == change
+    let notifier = Notifier.new()
+    let .Some(alert) = Alert.from_instance(kept[0], rule) else { return assert false }
+    notifier.receive(Policy.root("mail"), .None, [alert], 0)
+    assert notifier.flush(Suppression.none(), 30_000).len() == 1
+    let back = std.json.decode<NotifierWire>(std.json.encode(notifier.to_wire()))?.from_wire()?
+    assert back.flush(Suppression.none(), 330_000).is_empty() && back.groups().len() == 1
+    back.reroute(Policy { group_by: .Some([EVERY_LABEL]), ..Policy.root("mail") })
+    assert back.groups().is_empty()
+}
+
+test "a rule can notify a contact directly" {
+    let notifier = Notifier.new()
+    let direct = Policy { wait_ms: .Some(0), ..Policy.root("pager") }
+    let alert = Alert {
+        labels: frame.Labels.from_pairs([("alertname", "x")]), annotations: frame.Labels.empty(), firing: true, started_ms: 0
+        ended_ms: .None, measures: [], rule_uid: "x"
+    }
+    notifier.receive(Policy.root("mail"), .Some(direct), [alert.clone()], 0)
+    notifier.receive(Policy.root("mail"), .None, [alert], 0)
+    let sent = notifier.flush(Suppression.none(), 0)
+    assert sent.len() == 1 && sent[0].contact == "pager"
+    notifier.reroute(Policy { children: [], ..Policy.root("other") })
+    assert [group.contact.clone() for group in notifier.groups()] == ["pager", "other"]
+}
+
+priv layer SummerZone: window.Zones {
+    fn find(name: str) -> Option<window.Zone> { if name == "Europe/Paris" { try paris() } else { .None } }
+}
+
+priv fn paris() -> window.Zone fails { std.Malformed } { window.Zone.parse("Europe/Paris", paris_file())? }

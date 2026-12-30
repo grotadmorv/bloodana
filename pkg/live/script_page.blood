@@ -32,13 +32,14 @@ function morph(old, next) {
     if (figure && !calm.matches) figure.animate([{ opacity: .3 }, { opacity: 1 }], 300);
     return;
   }
+  if (old.nodeName == "STYLE") return;
   for (const { name } of [...old.attributes]) if (!next.hasAttribute(name) && !["open", "tabindex"].includes(name)) old.removeAttribute(name);
   for (const { name, value } of next.attributes) if (old.getAttribute(name) != value) old.setAttribute(name, value);
   const were = [...old.childNodes], will = [...next.childNodes];
   will.forEach((node, i) => {
     const own = were[i];
     if (!own) old.append(node);
-    else if (own.nodeName == node.nodeName) morph(own, node);
+    else if (own.nodeName == node.nodeName || own.nodeName == "STYLE") morph(own, node);
     else own.replaceWith(node);
   });
   were.slice(will.length).forEach(node => node.remove());
@@ -70,7 +71,7 @@ async function update() {
     const answer = await fetch(location.href, { cache: "no-store", signal: AbortSignal.timeout(30000) });
     const at = performance.now();
     if (answer.redirected && new URL(answer.url).pathname == "/login") return location.reload();
-    const page = new DOMParser().parseFromString(await answer.text(), "text/html");
+    const page = new DOMParser().parseFromString((await answer.text()).replace(/<style[^]*?<\/style>/g, "<i hidden></i>"), "text/html");
     const beat = page.querySelector("[data-live-every]");
     if (!answer.ok || !beat) throw answer;
     setClock(beat, at);

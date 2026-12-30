@@ -1,0 +1,93 @@
+namespace frame
+
+priv fn some(numbers: [f64]) -> Vec<Option<f64>> {
+    let values: Vec<Option<f64>> = []
+    for x in numbers { values.push(.Some(x)) }
+    values
+}
+
+test "basic calculations" {
+    let values = some([2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0])
+    assert Calculation.Mean.apply(values) == .Some(5.0)
+    assert Calculation.Total.apply(values) == .Some(40.0)
+    assert Calculation.Min.apply(values) == .Some(2.0)
+    assert Calculation.Max.apply(values) == .Some(9.0)
+    assert Calculation.Range.apply(values) == .Some(7.0)
+    assert Calculation.Count.apply(values) == .Some(8.0)
+    assert Calculation.Variance.apply(values) == .Some(4.0)
+    assert Calculation.StdDev.apply(values) == .Some(2.0)
+    assert Calculation.ChangeCount.apply(values) == .Some(4.0)
+    assert Calculation.DistinctCount.apply(values) == .Some(5.0)
+    assert Calculation.Difference.apply(values) == .Some(7.0)
+    assert Calculation.DifferencePercent.apply(values) == .Some(3.5)
+    assert Calculation.Step.apply(values) == .Some(0.0)
+}
+
+test "delta only counts increments" {
+    assert Calculation.Delta.apply(some([1.0, 5.0, 2.0, 3.0])) == .Some(5.0)
+}
+
+test "nulls are skipped except where the calculation is about them" {
+    let values: Vec<Option<f64>> = [.None, .Some(3.0), .Some(1.0), .None]
+    assert Calculation.First.apply(values) == .None
+    assert Calculation.FirstNotNull.apply(values) == .Some(3.0)
+    assert Calculation.Last.apply(values) == .None
+    assert Calculation.LastNotNull.apply(values) == .Some(1.0)
+    assert Calculation.Mean.apply(values) == .Some(2.0)
+    assert Calculation.Count.apply(values) == .Some(4.0)
+    assert Calculation.AllNulls.apply(values) == .Some(0.0)
+    assert Calculation.AllNulls.apply([.None, .None]) == .Some(1.0)
+}
+
+test "not a number is not a number" {
+    let nan = std.f64.NAN
+    assert Calculation.LastNotNull.apply([.Some(4.0), .Some(nan)]) == .Some(4.0)
+    assert Calculation.Max.apply([.Some(nan)]) == .None
+}
+
+test "percentiles pick a value of the series" {
+    let values = some([(i + 1).to_f64() for i in 0..101])
+    assert Calculation.Percentile { rank: 1 }.apply(values) == .Some(2.0)
+    assert Calculation.Percentile { rank: 95 }.apply(values) == .Some(96.0)
+    assert Calculation.Median.apply(values) == .Some(51.0)
+}
+
+test "zero and positive minimum" {
+    assert Calculation.AllZeros.apply(some([0.0, 0.0])) == .Some(1.0)
+    assert Calculation.AllZeros.apply(some([0.0, 1.0])) == .Some(0.0)
+    assert Calculation.MinAboveZero.apply(some([-1.0, 0.0, 3.0, 2.0])) == .Some(2.0)
+    assert Calculation.MinAboveZero.apply(some([-1.0])) == .None
+    assert Calculation.DifferencePercent.apply(some([0.0, 1.0])) == .None
+}
+
+test "nothing comes out of an empty series" {
+    for calculation in Calculation.all() {
+        let got = calculation.apply([])
+        assert got.is_none() || calculation == .Count || calculation == .AllNulls
+    }
+}
+
+test "every calculation is found by its name" {
+    for calculation in Calculation.all() {
+        assert Calculation.from_name(calculation.name()) == .Some(calculation)
+    }
+    assert Calculation.from_name("p42") == .Some(.Percentile { rank: 42 })
+    assert Calculation.from_name("p100") == .None
+    assert Calculation.from_name("nope") == .None
+}
+
+test "labels are sorted and unique" {
+    let labels = Labels.from_pairs([("job", "api"), ("env", "dev"), ("job", "web")])
+    assert labels.len() == 2
+    assert labels.text() == r#"{env="dev", job="web"}"#
+    assert labels == Labels.from_pairs([("job", "web"), ("env", "dev")])
+    assert labels.without("env").is_subset_of(labels)
+    assert !labels.is_subset_of(labels.without("env"))
+}
+
+test "a series is titled by its name, then its labels" {
+    let labels = Labels.from_pairs([("cpu", "0")])
+    assert Series.new("load", labels, []).title() == "load"
+    assert Series.new("", labels, []).title() == r#"{cpu="0"}"#
+    assert Series.new("", Labels.empty(), []).title() == "value"
+}

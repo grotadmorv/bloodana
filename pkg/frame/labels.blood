@@ -1,0 +1,70 @@
+namespace frame
+
+@derive(Eq, Show)
+pub struct Label {
+    pub name: str
+    pub value: str
+}
+
+@derive(Eq, Show)
+pub struct Labels { priv items: Vec<Label> }
+
+pub fn Labels.empty() -> Labels { Labels { items: [] } }
+
+pub fn Labels.from_pairs(pairs: [(str, str)]) -> Labels {
+    let labels = Labels.empty()
+    for pair in pairs { labels.set(pair.0, pair.1) }
+    labels
+}
+
+pub fn Labels.set(mut labels: Labels, name: str, value: str) {
+    let at = position(labels.items, name)
+    if at < labels.items.len() && labels.items[at].name == name {
+        labels.items[at].value = value.clone()
+        return
+    }
+    let label = Label { name: name.clone(), value: value.clone() }
+    let shifted: Vec<Label> = []
+    for i in 0..labels.items.len() {
+        if i == at { shifted.push(label.clone()) }
+        shifted.push(labels.items[i].clone())
+    }
+    if at == labels.items.len() { shifted.push(label.clone()) }
+    labels.items = shifted
+}
+
+pub fn Labels.get(labels: Labels, name: str) -> Option<str> {
+    for label in labels.items {
+        if label.name == name { return .Some(label.value.clone()) }
+    }
+    .None
+}
+
+pub fn Labels.all(labels: Labels) -> [Label] { labels.items }
+
+pub fn Labels.len(labels: Labels) -> u64 { labels.items.len() }
+
+pub fn Labels.is_empty(labels: Labels) -> bool { labels.items.is_empty() }
+
+pub fn Labels.without(labels: Labels, name: str) -> Labels {
+    Labels { items: [label.clone() for label in labels.items if label.name != name] }
+}
+
+pub fn Labels.is_subset_of(labels: Labels, other: Labels) -> bool {
+    for label in labels.items {
+        if !other.items.contains(label) { return false }
+    }
+    true
+}
+
+pub fn Labels.text(labels: Labels) -> str {
+    let parts = ["${label.name}=\"${label.value}\"" for label in labels.items]
+    "{${std.text.join(parts, ", ")}}"
+}
+
+priv fn position(items: [Label], name: str) -> u64 {
+    for i in 0..items.len() {
+        if items[i].name >= name { return i }
+    }
+    items.len()
+}

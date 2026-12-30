@@ -1,0 +1,28 @@
+namespace frame
+
+@derive(Copy, Eq, Show)
+pub struct Point {
+    pub at_ms: i64
+    pub value: Option<f64>
+}
+
+@derive(Eq, Show)
+pub struct Series {
+    pub name: str
+    pub labels: Labels
+    pub points: Vec<Point>
+}
+
+pub fn Series.new(name: str, labels: Labels, points: [Point]) -> Series {
+    Series { name: name.clone(), labels: labels.clone(), points: points.to_vec() }
+}
+
+pub fn Series.values(series: Series) -> Vec<Option<f64>> {
+    [point.value for point in series.points]
+}
+
+pub fn Series.title(series: Series) -> str {
+    if !series.name.is_empty() { return series.name.clone() }
+    if series.labels.is_empty() { return "value" }
+    series.labels.text()
+}

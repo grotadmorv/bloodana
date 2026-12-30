@@ -1,0 +1,152 @@
+namespace chart
+
+priv struct Candles {
+    prices: bool
+    bars: bool
+    open: u64
+    high: u64
+    low: u64
+    close: u64
+    volume: Option<u64>
+    since_close: bool
+    up: Tint
+    down: Tint
+    ohlc: bool
+}
+
+priv fn draw_candlestick(panel: dashboard.Panel, tables: [frame.Table], annotations: [dashboard.Annotation], view: dashboard.View) -> html.Html {
+    let options = panel.options
+    let mode = choice(options, "mode", "both")
+    let names: Vec<str> = ["open", "high", "low", "close", "volume"]
+    for table in tables {
+        if table.first_of(.Time).is_none() { continue }
+        let found = [price_field(table, options, name) for name in names]
+        let indices: Vec<Option<u64>> = []
+        let lines: Vec<Line> = []
+        for i in 0..names.len() {
+            let wanted = if i == 4 { mode != "candles" } else { mode != "volume" || i == 0 || i == 3 }
+            let own = price_line(panel, table, if wanted { found[i].clone() } else { .None }, i, view)
+            if own is .Some(line) {
+                indices.push(.Some(lines.len()))
+                lines.push(line.clone())
+            } else {
+                indices.push(.None)
+            }
+        }
+        let has_prices = indices[0].is_some() && indices[1].is_some() && indices[2].is_some() && indices[3].is_some() && mode != "volume"
+        if !has_prices && (mode != "volume" || indices[4].is_none()) { continue }
+        if choice(options, "extra", "ignore") == "include" {
+            let taken = [if field is .Some(known) { known.name.clone() } else { "" } for field in found]
+            for line in read_lines(panel, tables, .Time, "", taken).all { lines.push(line.clone()) }
+        }
+        let first = indices[0] ?? 0
+        let candles = Candles {
+            prices: has_prices, bars: indices[4].is_some(), open: first, high: indices[1] ?? first, low: indices[2] ?? first, close: indices[3] ?? first
+            volume: indices[4], since_close: choice(options, "color_strategy", "since_open") == "since_prior_close"
+            up: named_tint(choice(options, "up_color", "green")) ?? color_tint(.Green), down: named_tint(choice(options, "down_color", "red")) ?? color_tint(.Red)
+            ohlc: choice(options, "candle_style", "candles") == "ohlc"
+        }
+        return draw_graph(Graph { panel: panel.clone(), view, lines, left_out: 0, across: .Time, notes: notes_for(panel, annotations, view.range) }, .Some(candles))
+    }
+    notice(panel, if no_rows(tables) { "No data" } else { "The data has no open, high, low and close fields" })
+}
+
+priv fn price_field(table: frame.Table, options: Map<str, str>, name: str) -> Option<frame.Field> {
+    let wanted = choice(options, "${name}_field", "")
+    if !wanted.is_empty() { return table.field(wanted) }
+    for field in table.fields { if field.kind == .Number && lowered(field.name) == name { return .Some(field.clone()) } }
+    for field in table.fields { if field.kind == .Number && lowered(field.name).starts_with(name) { return .Some(field.clone()) } }
+    .None
+}
+
+priv fn lowered(text: str) -> str {
+    let out = ""
+    for scalar in text.chars() { std.text.push_scalar(mut out, if scalar >= 65 && scalar <= 90 { scalar + 32 } else { scalar }) }
+    out
+}
+
+priv fn price_line(panel: dashboard.Panel, table: frame.Table, field: Option<frame.Field>, at: u64, view: dashboard.View) -> Option<Line> {
+    let .Some(known) = field else { return .None }
+    let .Some(axis) = table.first_of(.Time) else { return .None }
+    let settings = settings_for(panel, table, known)
+    settings.insert("draw", "nothing")
+    settings.insert("hide_in", "legend")
+    if at != 4 && choice(panel.options, "mode", "both") == "volume" { settings.insert("axis", "hidden") }
+    let points = points_of(axis, known)
+    if !is_ascending(points) { points.sort_by({ (a: Point, b: Point) -> std.Ordering => compare(a.x, b.x) }) }
+    if at == 4 {
+        let extent = extent_of([point.y for point in points if point.x >= view.range.from_ms.to_f64() && point.x <= view.range.to_ms.to_f64()])
+        let share: f64 = if choice(panel.options, "mode", "both") == "volume" { 1.0 } else { 4.0 }
+        settings.insert("axis", if share > 1.0 { "hidden" } else { "left" })
+        settings.insert("min", "0")
+        settings.insert("unit", choice(settings, "volume_unit", "short"))
+        if !is_nothing(extent) { settings.insert("soft_max", "${held(extent.high * share)}") }
+    }
+    .Some(line_from(panel, known, settings, at, points))
+}
+
+priv fn write_candles(mut out: str, scene: Scene, candles: Candles) {
+    let open_line = scene.lines[candles.open]
+    let count = open_line.xs.len()
+    let apart = scene.area.w
+    let last = std.f64.NEG_INFINITY
+    for row in 0..count {
+        let x = x_in(scene.area, scene.across, open_line.xs[row])
+        if x - last > 0.01 { apart = std.f64.min(apart, x - last) }
+        last = x
+    }
+    let width = std.f64.min(std.f64.max(apart * 0.7, 1.0), 24.0)
+    let drawn_to = std.f64.NEG_INFINITY
+    for row in 0..count {
+        let x = x_in(scene.area, scene.across, open_line.xs[row])
+        if x < scene.area.x - width || x > right_of(scene.area) + width || x - drawn_to < 0.4 { continue }
+        drawn_to = x
+        let start = value_on(open_line, row)
+        let end = value_on(scene.lines[candles.close], row)
+        let rises = is_rising(open_line, scene.lines[candles.close], row, candles.since_close)
+        if candles.volume is .Some(at) { write_volume(mut out, scene, at, row, x, width, if rises { candles.up } else { candles.down }) }
+        if !candles.prices { continue }
+        let .Some(opened) = start else { continue }
+        let .Some(closed) = end else { continue }
+        let hollow = candles.since_close && closed >= opened
+        write_candle(mut out, scene, candles, row, x, width, opened, closed, if rises { candles.up } else { candles.down }, hollow)
+    }
+}
+
+priv fn value_on(line: Line, row: u64) -> Option<f64> { if row < line.values.len() { line.values[row] } else { .None } }
+
+priv fn is_rising(opens: Line, closes: Line, row: u64, since_close: bool) -> bool {
+    let start = value_on(opens, row) ?? 0.0
+    if since_close && row > 0 { return start >= (value_on(closes, row - 1) ?? start) }
+    (value_on(closes, row) ?? start) >= start
+}
+
+priv fn write_volume(mut out: str, scene: Scene, at: u64, row: u64, x: f64, width: f64, tint: Tint) {
+    let .Some(value) = value_on(scene.lines[at], row) else { return }
+    let top = y_in(scene.area, scene.axes[scene.axis_of[at]].scale, std.f64.max(value, 0.0))
+    leaf(mut out, "rect", [
+        ("x", px(x - width / 2.0)), ("y", px(top)), ("width", px(width)), ("height", px(bottom_of(scene.area) - top)), ("class", tint.class.clone()), ("fill", tint.ink.clone())
+        ("fill-opacity", "0.35")
+    ])
+}
+
+priv fn write_candle(mut out: str, scene: Scene, candles: Candles, row: u64, x: f64, width: f64, opened: f64, closed: f64, tint: Tint, hollow: bool) {
+    let scale = scene.axes[scene.axis_of[candles.open]].scale
+    let high = value_on(scene.lines[candles.high], row) ?? std.f64.max(opened, closed)
+    let low = value_on(scene.lines[candles.low], row) ?? std.f64.min(opened, closed)
+    let top = y_in(scene.area, scale, std.f64.max(opened, closed))
+    let bottom = y_in(scene.area, scale, std.f64.min(opened, closed))
+    let from = y_in(scene.area, scale, high)
+    let to = y_in(scene.area, scale, low)
+    let half = width / 2.0
+    if candles.ohlc {
+        let start = y_in(scene.area, scale, opened)
+        let end = y_in(scene.area, scale, closed)
+        leaf(mut out, "path", [
+            ("d", "M${px(x)} ${px(from)}V${px(to)}M${px(x - half)} ${px(start)}H${px(x)}M${px(x)} ${px(end)}H${px(x + half)}"), ("class", "ch-wick ${tint.class}")
+        ])
+        return
+    }
+    leaf(mut out, "path", [("d", "M${px(x)} ${px(from)}V${px(to)}"), ("class", "ch-wick ${tint.class}")])
+    rect_at(mut out, Area { x: x - half, y: top, w: width, h: std.f64.max(bottom - top, 1.0) }, if hollow { "ch-hollow ${tint.class}" } else { "ch-solid ${tint.class}" })
+}

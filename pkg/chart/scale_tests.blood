@@ -1,0 +1,57 @@
+namespace chart
+
+test "ticks fall on round numbers" {
+    let linear = Scale { curve: .Linear, low: 0.0, high: 100.0 }
+    assert ticks_of(linear, 5, false) == [0.0, 20.0, 40.0, 60.0, 80.0, 100.0]
+    assert nice_step(0.0, 7.0, 4, false) == 2.0
+    assert nice_step(0.0, 3_000.0, 4, true) == 1_024.0
+    let log = Scale { curve: .Log { base: 10.0 }, low: 1.0, high: 1_000.0 }
+    assert ticks_of(log, 6, false) == [1.0, 10.0, 100.0, 1_000.0]
+    let both = Scale { curve: .SymLog { base: 10.0, threshold: 1.0 }, low: -100.0, high: 100.0 }
+    assert ticks_of(both, 8, false) == [-100.0, -10.0, -1.0, 0.0, 1.0, 10.0, 100.0]
+}
+
+test "a scale places values" {
+    assert share_in(Scale { curve: .Linear, low: 10.0, high: 20.0 }, 15.0) == 0.5
+    assert std.f64.abs(share_in(Scale { curve: .Log { base: 2.0 }, low: 1.0, high: 16.0 }, 4.0) - 0.5) < 0.000001
+    assert std.f64.abs(share_in(Scale { curve: .SymLog { base: 10.0, threshold: 1.0 }, low: -100.0, high: 100.0 }, 0.0) - 0.5) < 0.000001
+    assert !accepts(.Log { base: 10.0 }, 0.0)
+}
+
+test "limits follow the options" {
+    let limits = Limits { low: .None, high: .None, soft_low: .Some(0.0), soft_high: .None, centered: false, from_zero: false }
+    let soft = scale_for(Extent { low: 40.0, high: 95.0 }, limits, .Linear, 5, false)
+    assert soft.low == 0.0 && soft.high == 100.0
+    let hard_top = scale_for(Extent { low: 40.0, high: 95.0 }, Limits { high: .Some(70.0), ..limits }, .Linear, 5, false)
+    assert hard_top.high == 70.0
+    let centered = scale_for(Extent { low: -10.0, high: 95.0 }, Limits { centered: true, ..limits }, .Linear, 5, false)
+    assert centered.low == -centered.high
+}
+
+test "extreme extents still give a usable scale" {
+    let limits = Limits { low: .None, high: .None, soft_low: .None, soft_high: .None, centered: false, from_zero: false }
+    let extents: Vec<Extent> = [
+        no_extent(), Extent { low: 5.0, high: 5.0 }, Extent { low: 0.0, high: 0.0 }, Extent { low: -std.f64.MAX, high: std.f64.MAX }
+        Extent { low: 1.0e15, high: 1.0e15 + 0.25 }, Extent { low: 5.0e-324, high: 1.0e-323 }
+    ]
+    let curves: Vec<Curve> = [.Linear, .Log { base: 10.0 }, .Log { base: 2.0 }, .SymLog { base: 10.0, threshold: 1.0 }]
+    for extent in extents {
+        for curve in curves {
+            let scale = scale_for(extent, limits, curve, 5, false)
+            assert scale.low < scale.high && std.f64.is_finite(scale.low) && std.f64.is_finite(scale.high)
+            assert ticks_of(scale, 5, false).len() <= MOST_TICKS
+        }
+    }
+}
+
+test "time ticks follow the local day and the calendar" {
+    let day = window.TimeRange { from_ms: 1_704_063_600_000, to_ms: 1_704_063_600_000 + window.DAY }
+    let texts = [tick.text.clone() for tick in time_ticks(day, 60, 4)]
+    assert texts == ["01/01", "06:00", "12:00", "18:00", "01/02"]
+    let year = window.TimeRange { from_ms: 1_704_067_200_000, to_ms: 1_704_067_200_000 + window.DAY * 366 }
+    assert time_ticks(year, 0, 5)[0].text == "2024-01"
+    assert time_ticks(year, 0, 5)[1].text == "2024-04"
+    let hostile = window.TimeRange { from_ms: std.i64.MIN, to_ms: std.i64.MAX }
+    assert time_ticks(hostile, std.i64.MAX, 5).len() <= MOST_TICKS + 2
+    assert full_time(std.i64.MIN, std.i64.MIN, 1).len() > 0
+}

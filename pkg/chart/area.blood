@@ -1,0 +1,44 @@
+namespace chart
+
+@derive(Copy, Eq, Show)
+priv struct Area {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+priv fn x_in(area: Area, scale: Scale, value: f64) -> f64 { area.x + share_in(scale, value) * area.w }
+
+priv fn y_in(area: Area, scale: Scale, value: f64) -> f64 { area.y + (1.0 - share_in(scale, value)) * area.h }
+
+priv fn right_of(area: Area) -> f64 { area.x + area.w }
+
+priv fn bottom_of(area: Area) -> f64 { area.y + area.h }
+
+priv fn inset(area: Area, left: f64, top: f64, right: f64, bottom: f64) -> Area {
+    Area {
+        x: area.x + left, y: area.y + top
+        w: std.f64.max(area.w - left - right, 1.0), h: std.f64.max(area.h - top - bottom, 1.0)
+    }
+}
+
+priv fn view_area(view: dashboard.View) -> Area {
+    Area { x: 0.0, y: 0.0, w: sane_length(view.width, 600.0, 4_000.0), h: sane_length(view.height, 300.0, 3_000.0) }
+}
+
+priv fn sane_length(length: f64, otherwise: f64, most: f64) -> f64 {
+    if !std.f64.is_finite(length) || length <= 0.0 { return otherwise }
+    std.f64.min(std.f64.max(length, 40.0), most)
+}
+
+priv fn rect_at(mut out: str, area: Area, class: str) {
+    leaf(mut out, "rect", [("x", px(area.x)), ("y", px(area.y)), ("width", px(area.w)), ("height", px(area.h)), ("class", class.clone())])
+}
+
+priv fn open_clip(mut out: str, area: Area) {
+    let box = "${px(area.x)} ${px(area.y)} ${px(area.w)} ${px(area.h)}"
+    open(mut out, "svg", [
+        ("x", px(area.x)), ("y", px(area.y)), ("width", px(area.w)), ("height", px(area.h)), ("viewBox", box), ("class", "ch-clip")
+    ])
+}

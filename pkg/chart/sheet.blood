@@ -1,0 +1,29 @@
+namespace chart
+
+priv fn sheet(panel: dashboard.Panel, legend: Legend, room: Area, summary: str) -> str {
+    let out = ""
+    open(mut out, "div", [("class", if legend.on_right { "ch ch-beside" } else { "ch" })])
+    let title = if panel.title.is_empty() { panel.visual.name() } else { panel.title.clone() }
+    open(mut out, "svg", [
+        ("class", "ch-plot"), ("viewBox", "0 0 ${px(room.w)} ${px(room.h)}"), ("role", "img"), ("aria-label", "${shortened(title, 200)}: $summary")
+    ])
+    out
+}
+
+priv fn sealed(move out: str, legend: Legend) -> html.Html {
+    let text = out
+    close(mut text, "svg")
+    write_legend(mut text, legend)
+    close(mut text, "div")
+    html.Html.raw_trusted(text)
+}
+
+priv fn notice(panel: dashboard.Panel, text: str) -> html.Html {
+    let out = ""
+    open(mut out, "div", [("class", "ch ch-empty"), ("role", "img"), ("aria-label", "${shortened(panel.title, 200)}: $text")])
+    element(mut out, "p", [], text)
+    close(mut out, "div")
+    html.Html.raw_trusted(out)
+}
+
+priv fn counted(count: u64, one: str, many: str) -> str { if count == 1 { "1 $one" } else { "$count $many" } }

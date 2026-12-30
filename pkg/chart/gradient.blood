@@ -1,0 +1,69 @@
+namespace chart
+
+priv fn fill_ink(mut out: str, line: Line, id: str, area: Area, scale: Scale) -> str {
+    let mode = choice(line.settings, "gradient", "none")
+    if mode == "scheme" { return scheme_ink(mut out, line, id, area, scale) }
+    if line.tint.class.is_empty() || (mode != "opacity" && mode != "hue") { return line.tint.ink.clone() }
+    let name = "ch-$mode-${line.tint.class}"
+    open(mut out, "linearGradient", [("id", name.clone()), ("x1", "0"), ("x2", "0"), ("y1", "0"), ("y2", "1")])
+    leaf(mut out, "stop", [("offset", "0"), ("class", "ch-stop ${line.tint.class}")])
+    if mode == "opacity" {
+        leaf(mut out, "stop", [("offset", "1"), ("class", "ch-stop ${line.tint.class}"), ("stop-opacity", "0.05")])
+    } else {
+        leaf(mut out, "stop", [("offset", "1"), ("class", "ch-stop ch-dim")])
+    }
+    close(mut out, "linearGradient")
+    "url(#$name)"
+}
+
+priv fn stroke_ink(mut out: str, line: Line, id: str, area: Area, scale: Scale) -> str {
+    if choice(line.settings, "gradient", "none") == "scheme" { scheme_ink(mut out, line, id, area, scale) } else { line.tint.ink.clone() }
+}
+
+priv fn scheme_ink(mut out: str, line: Line, id: str, area: Area, scale: Scale) -> str {
+    let stops = scheme_marks(line, scale)
+    if stops.is_empty() { return line.tint.ink.clone() }
+    open(mut out, "linearGradient", [
+        ("id", id.clone()), ("gradientUnits", "userSpaceOnUse"), ("x1", "0"), ("x2", "0"), ("y1", px(bottom_of(area))), ("y2", px(area.y))
+    ])
+    for stop in stops { leaf(mut out, "stop", [("offset", px(std.f64.min(std.f64.max(stop.0, 0.0), 1.0))), ("class", "ch-stop ${stop.1}")]) }
+    close(mut out, "linearGradient")
+    "url(#$id)"
+}
+
+priv fn scheme_marks(line: Line, scale: Scale) -> Vec<(f64, str)> {
+    let low = line.style.low ?? line.extent.low
+    let high = line.style.high ?? line.extent.high
+    let marks: Vec<(f64, str)> = []
+    match line.paint {
+        .ByThreshold => {
+            let last = color_class(line.style.thresholds.base)
+            marks.push((0.0, last.clone()))
+            for step in threshold_steps(line.style.thresholds, low, high) {
+                let place = share_in(scale, step.start)
+                marks.push((place, last))
+                last = color_class(step.color)
+                marks.push((place, last.clone()))
+            }
+        }
+        .Blend { stops } => {
+            for i in 0..stops.len() {
+                let share = i.to_f64() / std.num.max(stops.len() - 1, 1).to_f64()
+                marks.push((share_in(scale, low + (high - low) * share), stops[i].clone()))
+            }
+        }
+        .Flat { .. } | .Shade { .. } => {}
+    }
+    marks
+}
+
+priv fn threshold_steps(thresholds: display.Thresholds, low: f64, high: f64) -> Vec<display.Step> {
+    let steps: Vec<display.Step> = []
+    for step in thresholds.steps {
+        if steps.len() >= MOST_STEPS { break }
+        let start = if thresholds.mode == .Percentage { low + (high - low) * step.start / 100.0 } else { step.start }
+        if std.f64.is_finite(start) { steps.push(display.Step { start, color: step.color }) }
+    }
+    steps.sort_by({ (a: display.Step, b: display.Step) -> std.Ordering => compare(a.start, b.start) })
+    steps
+}

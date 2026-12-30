@@ -1,0 +1,79 @@
+namespace chart
+
+priv const MOST_NOTES: u64 = 500
+priv const NOTE_REACH: f64 = 8.0
+
+priv struct Note {
+    start: f64
+    end: f64
+    texts: Vec<str>
+}
+
+priv fn notes_for(panel: dashboard.Panel, annotations: [dashboard.Annotation], range: window.TimeRange) -> Vec<Note> {
+    let notes: Vec<Note> = []
+    for annotation in annotations {
+        if notes.len() >= MOST_NOTES { break }
+        if annotation.panel_id is .Some(id) { if id != panel.id { continue } }
+        let end = std.num.max(annotation.from_ms, annotation.to_ms)
+        if end < range.from_ms || annotation.from_ms > range.to_ms { continue }
+        notes.push(Note { start: annotation.from_ms.to_f64(), end: end.to_f64(), texts: [note_text(annotation)] })
+    }
+    notes.sort_by({ (a: Note, b: Note) -> std.Ordering => compare(a.start, b.start) })
+    notes
+}
+
+priv fn note_text(annotation: dashboard.Annotation) -> str {
+    let text = shortened(annotation.text, 300)
+    if !annotation.tags.is_empty() { text.push(" [${shortened(std.text.join(annotation.tags, ", "), 100)}]") }
+    if !annotation.author.is_empty() { text.push(" (${shortened(annotation.author, 60)})") }
+    text
+}
+
+priv fn clustered(notes: [Note], area: Area, across: Scale) -> Vec<Note> {
+    let clusters: Vec<Note> = []
+    for note in notes {
+        let last = clusters.len()
+        if last > 0 && x_in(area, across, note.start) - x_in(area, across, clusters[last - 1].end) <= NOTE_REACH {
+            clusters[last - 1].end = std.f64.max(clusters[last - 1].end, note.end)
+            for text in note.texts { clusters[last - 1].texts.push(text.clone()) }
+        } else {
+            clusters.push(note.clone())
+        }
+    }
+    clusters
+}
+
+priv fn write_notes(mut out: str, scene: Scene, notes: [Note], options: Map<str, str>, offset: i64) {
+    let chosen = if flag(options, "annotation_clusters", false) { clustered(notes, scene.area, scene.across) } else { notes.to_vec() }
+    let lines = flag(options, "annotation_lines", true)
+    for note in chosen { write_note(mut out, scene, note, lines, options, offset) }
+}
+
+priv fn write_note(mut out: str, scene: Scene, note: Note, lines: bool, options: Map<str, str>, offset: i64) {
+    let area = scene.area
+    let start = std.f64.min(std.f64.max(x_in(area, scene.across, note.start), area.x), right_of(area))
+    let end = std.f64.min(std.f64.max(x_in(area, scene.across, note.end), start), right_of(area))
+    let foot = bottom_of(area)
+    let is_region = note.end > note.start
+    open(mut out, "g", [("class", "ch-note")])
+    if lines {
+        if is_region { rect_at(mut out, Area { x: start, w: end - start, ..area }, "ch-note-area") }
+        line_at(mut out, start, area.y, start, foot, "ch-note-line")
+        if is_region { line_at(mut out, end, area.y, end, foot, "ch-note-line") }
+    }
+    open(mut out, "g", [("class", "ch-hit")])
+    if is_region {
+        rect_at(mut out, Area { x: start, y: foot, w: std.f64.max(end - start, 2.0), h: 4.0 }, "ch-note-mark")
+    } else {
+        leaf(mut out, "path", [("d", "M${px(start - 5.0)} ${px(foot + 6.0)}h10l-5 -7Z"), ("class", "ch-note-mark")])
+    }
+    let middle = (start + end) / 2.0
+    let reach = std.f64.max(end - start, 14.0)
+    rect_at(mut out, Area { x: middle - reach / 2.0, y: foot - 4.0, w: reach, h: 12.0 }, "ch-target")
+    let head = full_time(note.start.to_i64(), offset, window.SECOND)
+    if is_region { head.push(" to ${full_time(note.end.to_i64(), offset, window.SECOND)}") }
+    let rows = [TipRow { tint: Tint { class: "ch-note", ink: "currentColor", again: false }, name: text.clone(), value: "", rank: 1.0 } for text in note.texts]
+    write_tip(mut out, scene.room, middle, head, rows, options)
+    close(mut out, "g")
+    close(mut out, "g")
+}

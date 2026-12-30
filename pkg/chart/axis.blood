@@ -1,0 +1,159 @@
+namespace chart
+
+priv const TICK_SIZE: f64 = 11.0
+
+priv struct Axis {
+    key: str
+    side: str
+    settings: Map<str, str>
+    style: display.Style
+    scale: Scale
+    ticks: Vec<f64>
+    texts: Vec<str>
+    width: f64
+    tint: Tint
+}
+
+priv fn axis_key(line: Line) -> str {
+    let s = line.settings
+    let names: Vec<str> = ["axis", "scale", "log_base", "linear_threshold", "soft_min", "soft_max", "axis_label", "centered_zero"]
+    let parts = [choice(s, name, "") for name in names]
+    parts.push(line.style.unit.clone())
+    parts.push("${line.style.low} ${line.style.high}")
+    std.text.join(parts, "|")
+}
+
+priv fn sides_for(lines: [Line]) -> Vec<str> {
+    let sides: Vec<str> = []
+    let first_key: Option<str> = .None
+    for line in lines {
+        let wanted = choice(line.settings, "axis", "auto")
+        if wanted == "left" || wanted == "right" || wanted == "hidden" {
+            sides.push(wanted)
+            continue
+        }
+        let key = line.style.unit.clone()
+        if first_key.is_none() { first_key = .Some(key.clone()) }
+        sides.push(if (first_key ?? "") == key { "left" } else { "right" })
+    }
+    sides
+}
+
+priv fn axis_for(line: Line, side: str, data: Extent, from_zero: bool, percent: bool, height: f64) -> Axis {
+    let style = line.style.clone()
+    if percent {
+        style.unit = "percent"
+        style.low = .Some(0.0)
+        style.high = .Some(100.0)
+        if data.low < 0.0 { style.low = .Some(-100.0) }
+        if !(data.high > 0.0) { style.high = .Some(0.0) }
+    }
+    let count = std.f64.min(std.f64.max(std.f64.floor(height / 42.0), 2.0), 12.0).to_u64()
+    let binary = is_binary(style.unit)
+    let scale = scale_for(data, limits_from(line.settings, style, from_zero), curve_from(line.settings), count, binary)
+    axis_from(axis_key(line), side, line.settings, style, scale, ticks_of(scale, count, binary), line.tint)
+}
+
+priv fn axis_from(key: str, side: str, settings: Map<str, str>, style: display.Style, scale: Scale, ticks: [f64], tint: Tint) -> Axis {
+    let unit = display.Unit.find(style.unit)
+    let texts = [shortened(unit.show(tick, style.decimals), 24) for tick in ticks]
+    let widest: f64 = 0.0
+    for text in texts { widest = std.f64.max(widest, text_width(text, TICK_SIZE)) }
+    let label_room: f64 = if choice(settings, "axis_label", "").is_empty() { 0.0 } else { 16.0 }
+    let width = if side == "hidden" { 0.0 } else { number_in(settings, "axis_width", widest + 10.0 + label_room, 0.0, 400.0) }
+    Axis {
+        key: key.clone(), side: side.clone(), settings: settings.clone(), style: style.clone(), scale, ticks: ticks.to_vec(), texts, width
+        tint: tint.clone()
+    }
+}
+
+priv fn write_grid(mut out: str, area: Area, axes: [Axis]) {
+    let drawn = false
+    for axis in axes {
+        let wanted = choice(axis.settings, "grid", "auto")
+        if wanted == "off" || (wanted != "on" && (drawn || axis.side == "hidden")) { continue }
+        for tick in axis.ticks {
+            let y = y_in(area, axis.scale, tick)
+            line_at(mut out, area.x, y, right_of(area), y, if tick == 0.0 { "ch-zero" } else { "ch-grid" })
+        }
+        drawn = true
+    }
+}
+
+priv fn write_axes(mut out: str, area: Area, axes: [Axis]) {
+    let left = area.x
+    let right = right_of(area)
+    for axis in axes {
+        if axis.side == "hidden" { continue }
+        let on_left = axis.side == "left"
+        let edge = if on_left { left } else { right }
+        write_axis(mut out, area, axis, edge, on_left)
+        if on_left { left = left - axis.width } else { right = right + axis.width }
+    }
+}
+
+priv fn write_axis(mut out: str, area: Area, axis: Axis, edge: f64, on_left: bool) {
+    let colored = choice(axis.settings, "axis_color", "text") == "series"
+    open(mut out, "g", [("class", if colored { "ch-axis ch-tinted ${axis.tint.class}" } else { "ch-axis" }), ("fill", if colored { axis.tint.ink.clone() } else { "" })])
+    if flag(axis.settings, "axis_border", false) { line_at(mut out, edge, area.y, edge, bottom_of(area), "ch-border") }
+    let x = if on_left { edge - 6.0 } else { edge + 6.0 }
+    for i in 0..axis.ticks.len() {
+        text_at(mut out, x, y_in(area, axis.scale, axis.ticks[i]) + 4.0, if on_left { "ch-end" } else { "ch-start" }, axis.texts[i])
+    }
+    let label = choice(axis.settings, "axis_label", "")
+    if !label.is_empty() {
+        let at = if on_left { edge - axis.width + 11.0 } else { edge + axis.width - 4.0 }
+        let middle = area.y + area.h / 2.0
+        element(mut out, "text", [
+            ("x", px(at)), ("y", px(middle)), ("class", "ch-middle ch-label"), ("transform", "rotate(-90 ${px(at)} ${px(middle)})")
+        ], shortened(label, 60))
+    }
+    close(mut out, "g")
+}
+
+priv fn write_time_axis(mut out: str, area: Area, range: window.TimeRange, scale: Scale, offsets: [i64], grid: bool) {
+    let count = std.f64.min(std.f64.max(std.f64.floor(area.w / 80.0), 1.0), 40.0).to_u64()
+    open(mut out, "g", [("class", "ch-axis")])
+    for row in 0..offsets.len() {
+        for tick in time_ticks(range, offsets[row], count) {
+            let x = x_in(area, scale, tick.at_ms.to_f64())
+            if grid && row == 0 { line_at(mut out, x, area.y, x, bottom_of(area), "ch-grid") }
+            write_x_label(mut out, area, x, bottom_of(area) + 15.0 + row.to_f64() * 14.0, tick.text)
+        }
+    }
+    close(mut out, "g")
+}
+
+priv fn write_number_axis(mut out: str, area: Area, axis: Axis) {
+    open(mut out, "g", [("class", "ch-axis")])
+    for i in 0..axis.ticks.len() {
+        write_x_label(mut out, area, x_in(area, axis.scale, axis.ticks[i]), bottom_of(area) + 15.0, axis.texts[i])
+    }
+    close(mut out, "g")
+}
+
+priv fn write_x_label(mut out: str, area: Area, x: f64, y: f64, text: str) {
+    let half = text_width(text, TICK_SIZE) / 2.0
+    if x - half < 0.0 || x < area.x - 1.0 || x > right_of(area) + 1.0 { return }
+    text_at(mut out, x, y, "ch-middle", text)
+}
+
+priv fn offsets_from(settings: Map<str, str>, own: i64) -> Vec<i64> {
+    let offsets: Vec<i64> = [own]
+    for part in parts_of(choice(settings, "time_zones", "")) {
+        if offsets.len() >= 4 { break }
+        if parse_offset(part) is .Some(minutes) { offsets.push(minutes) }
+    }
+    offsets
+}
+
+priv fn parse_offset(text: str) -> Option<i64> {
+    if text == "UTC" || text == "utc" { return .Some(0) }
+    if text.len() != 6 || text.byte(3) != 58 || (text.byte(0) != 43 && text.byte(0) != 45) { return .None }
+    for i in 0..6u64 { if text.byte(i) > 127 { return .None } }
+    let hours = std.num.parse_u64(text[1..3]) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    let minutes = std.num.parse_u64(text[4..6]) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    if hours > 14 || minutes > 59 { return .None }
+    let total = (hours * 60 + minutes).to_i64()
+    .Some(if text.byte(0) == 45 { -total } else { total })
+}

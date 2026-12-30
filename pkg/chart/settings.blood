@@ -1,0 +1,36 @@
+namespace chart
+
+priv const MOST_STEPS: u64 = 50
+
+priv fn settings_for(panel: dashboard.Panel, table: frame.Table, field: frame.Field) -> Map<str, str> {
+    let settings = panel.options.clone()
+    for entry in panel.settings_for(table, field).entries() { settings.insert(entry.0.clone(), entry.1.clone()) }
+    settings
+}
+
+priv fn choice(settings: Map<str, str>, name: str, otherwise: str) -> str {
+    let found = settings.lookup(name) ?? ""
+    if found.is_empty() { otherwise.clone() } else { found }
+}
+
+priv fn flag(settings: Map<str, str>, name: str, otherwise: bool) -> bool {
+    match choice(settings, name, "") {
+        "on" | "true" | "yes" | "1" => true
+        "off" | "false" | "no" | "0" => false
+        _ => otherwise
+    }
+}
+
+priv fn number(settings: Map<str, str>, name: str) -> Option<f64> { parse_number(choice(settings, name, "")) }
+
+priv fn number_in(settings: Map<str, str>, name: str, otherwise: f64, low: f64, high: f64) -> f64 {
+    std.f64.min(std.f64.max(number(settings, name) ?? otherwise, low), high)
+}
+
+priv fn parse_number(text: str) -> Option<f64> {
+    if text.is_empty() || text.len() > 40 { return .None }
+    let value = std.num.parse_f64(text.trim()) catch { std.Malformed { .. } => return .None }
+    if std.f64.is_finite(value) { .Some(value) } else { .None }
+}
+
+priv fn parts_of(text: str) -> Vec<str> { [part.trim() for part in text.split(",") if !part.trim().is_empty()] }

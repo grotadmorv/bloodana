@@ -1,0 +1,142 @@
+namespace template
+
+priv fn draw(main: str) -> str needs { Zones } fails { Invalid } { draw_with([], main, .Missing)? }
+
+priv fn draw_with(definitions: [str], main: str, dot: Value) -> str needs { Zones } fails { Invalid } {
+    let labels = frame.Labels.from_pairs([("instance", "server1"), ("team", "ops")])
+    let variables: Vec<Entry> = [
+        Entry.new("labels", .Labels { labels: labels.clone() })
+        Entry.new("values", Value.record([("A", .Measure { value: 81.2345, labels: labels.clone() }), ("1B", .Measure { value: 1.0, labels })]))
+        Entry.new("value", Value.text("81.234"))
+    ]
+    let toolbox = Toolbox { now_ms: 1_730_318_505_227, external_url: "https://example.com/grafana" }
+    Program.parse(definitions, main)?.render(dot, variables, toolbox)?
+}
+
+layer Zones.Paris: Zones {
+    fn offset(zone: str, _at_ms: i64) -> Option<Offset> {
+        if zone == "Europe/Paris" { .Some(Offset { seconds: 3_600, name: "CET" }) } else { .None }
+    }
+}
+
+priv fn check(cases: [(str, str)]) needs { Zones, std.test.Asserts } {
+    for sample in cases {
+        let got = draw(sample.0) catch { Invalid { reason } => "failed: $reason" }
+        std.test.assert_eq(sample.0, got, sample.1)
+    }
+}
+
+test "labels and values are printed" {
+    provide { Zones.Utc } {
+        check([
+            (r#"CPU of {{ $labels.instance }}"#, "CPU of server1")
+            (r#"{{ $values.A.Value }}|{{ $values.A.Labels.instance }}|{{ $values.A }}"#, "81.2345|server1|81.2345")
+            (r#"{{ index $values "1B" }} {{ index $labels "instance" }}{{ $value }}"#, "1 server181.234")
+            (r#"{{ $labels }}"#, "map[instance:server1 team:ops]")
+            (r#"{{ $labels.other }}{{ .x }}"#, "<no value>")
+            (r#"{{ $labels.SortedPairs.Values | join "-" }}"#, "server1-ops")
+            (r#"{{ $labels.Remove (stringSlice "team") }}"#, "map[instance:server1]")
+        ])
+    }
+}
+
+test "the documented functions give the documented results" {
+    provide { Zones.Utc } {
+        check([
+            (r#"{{ humanize 1000.0 }} {{ humanize 1234567 }} {{ humanize 0.00012 }} {{ humanize "0" }}"#, "1k 1.235M 120u 0")
+            (r#"{{ humanize1024 1024.0 }} {{ humanize1024 1048576 }}"#, "1ki 1Mi")
+            (r#"{{ humanizeDuration 60.0 }} {{ humanizeDuration 90061 }} {{ humanizeDuration 0.5 }} {{ humanizeDuration 12.5 }}"#, "1m 0s 1d 1h 1m 1s 500ms 12.5s")
+            (r#"{{ humanizePercentage 0.2 }} {{ humanizePercentage 0.12345 }}"#, "20% 12.35%")
+            (r#"{{ humanizeTimestamp 1577836800.0 }}"#, "2020-01-01 00:00:00 +0000 UTC")
+            (r#"{{ toTime 1727802106 }}"#, "2024-10-01 17:01:46 +0000 UTC")
+            (r#"{{ title "hello, world!" }} {{ toUpper "é" }} {{ toLower "ABC" }}"#, "Hello, World! É abc")
+            (r#"{{ stripPort "example.com:8080" }} {{ stripDomain "example.com:8080" }} {{ stripDomain "10.0.0.1:80" }}"#, "example.com example:8080 10.0.0.1:80")
+            (r#"{{ match "a.*" "abc" }}"#, "true")
+            (r#"{{ reReplaceAll "localhost:(.*)" "example.com:$1" "localhost:8080" }}"#, "example.com:8080")
+            (r#"{{ parseDuration "1h" }} {{ parseDuration "1h30m" }}"#, "3600 5400")
+            (r#"{{ externalURL }} {{ pathPrefix }}"#, "https://example.com/grafana /grafana")
+            (r#"{{ safeHtml "<b>Text</b>" }} {{ stringSlice "a" "b" }} {{ trimSpace " a " }}"#, "<b>Text</b> [a b] a")
+            (r#"{{define "x"}}{{.arg0}} {{.arg1}}{{end}}{{template "x" (args 1 "2")}}"#, "1 2")
+            (r#"{{ html "<a>" }} {{ urlquery "a b&c" }} {{ js "it's" }}"#, "&lt;a&gt; a+b%26c it\\'s")
+        ])
+        assert draw(r#"{{ graphLink "{\"expr\": \"up\", \"datasource\": \"gdev-prometheus\"}" }}"#)?
+            == r#"/explore?left=["now-1h","now","gdev-prometheus",{"datasource":"gdev-prometheus","expr":"up","instant":false,"range":true}]"#
+    }
+}
+
+test "the language" {
+    provide { Zones.Utc } {
+        check([
+            (r#"{{ if eq $labels.team "dev" "ops" }}yes{{ else }}no{{ end }}"#, "yes")
+            (r#"{{ if false }}a{{ else if 0 }}b{{ else if 1.5 }}c{{ else }}d{{ end }}"#, "c")
+            (r#"{{ with $labels.team }}[{{ . }}]{{ else }}none{{ end }}{{ with nil }}x{{ else }}none{{ end }}"#, "[ops]none")
+            (r#"{{ range $i, $x := stringSlice "a" "b" }}{{ $i }}{{ $x }}{{ end }}"#, "0a1b")
+            (r#"{{ range $k, $v := $labels }}{{ $k }}={{ $v }};{{ end }}"#, "instance=server1;team=ops;")
+            (r#"{{ range (stringSlice) }}x{{ else }}empty{{ end }}"#, "empty")
+            (r#"{{ range stringSlice "a" "b" "c" }}{{ if eq . "b" }}{{ continue }}{{ end }}{{ . }}{{ end }}"#, "ac")
+            (r#"{{ range stringSlice "a" "b" "c" }}{{ if eq . "b" }}{{ break }}{{ end }}{{ . }}{{ end }}"#, "a")
+            (r#"{{ $x := 1 }}{{ if true }}{{ $x = 2 }}{{ $y := 3 }}{{ end }}{{ $x }}"#, "2")
+            (r#"a  {{- /* note */ -}}  b {{- 1 }} {{ 2 -}} c"#, "ab1 2c")
+            (r#"{{ `raw "text"` }} {{ "\u00e9\n" }}"#, "raw \"text\" é\n")
+            (r#"{{ and 1 0 2 }} {{ or 0 "x" }} {{ not 1 }} {{ len "abc" }} {{ slice "abcd" 1 3 }}"#, "0 x false 3 bc")
+            (r#"{{ and false (index (stringSlice) 4) }}"#, "false")
+            (r#"{{ gt 3 2.5 }} {{ le "a" "b" }} {{ ne 1 1 }}"#, "true true false")
+            (r#"{{ printf "%05.1f|%-4s|%4d|%q|%v|%%" 3.14159 "ab" 42 "x" 1.5 }}"#, "003.1|ab  |  42|\"x\"|1.5|%")
+            (r#"{{ print 1 2 "a" 3 }} {{ 1234567.0 }} {{ 100000.0 }} {{ 0.00001 }}"#, "1 2a3 1.234567e+06 100000 1e-05")
+            (r#"{{ "a.b" | reReplaceAll "[.]" "-" | toUpper }}"#, "A-B")
+        ])
+    }
+}
+
+test "collections and JSON" {
+    provide { Zones.Utc } {
+        check([
+            (r#"{{ coll.Dict "b" 1 "a" (coll.Slice 1 "x" true) | data.ToJSON }}"#, r#"{"a":[1,"x",true],"b":1}"#)
+            (r#"{{ $s := coll.Slice "a" }}{{ $s = coll.Append "b" $s }}{{ range $s }}{{ . }},{{ end }}"#, "a,b,")
+            (r#"{{ (`{"a":{"b":5}}` | data.JSON).a.b }}"#, "5")
+            (r#"{{ coll.Dict "a" "<&>" | data.ToJSONPretty " " }}"#, "{\n \"a\": \"\\u003c\\u0026\\u003e\"\n}")
+            (r#"{{ tmpl.Inline `{{ print "critical" | toUpper }}` . }}"#, "CRITICAL")
+        ])
+        let info = r#"{{ define "info" -}} {{ coll.Dict "team" "infra" | data.ToJSON }} {{- end }}"#
+        assert draw_with([info], r#"{{ coll.Dict "info" (tmpl.Exec `info` . | data.JSON) | data.ToJSON }}"#, .Missing)? == r#"{"info":{"team":"infra"}}"#
+    }
+}
+
+test "times" {
+    provide { Zones.Paris } {
+        let dot = Value.record([("At", Value.utc(1_730_318_505_227)), ("Zero", Value.utc(-62_135_596_800_000))])
+        let cases: Vec<(str, str)> = [
+            (r#"{{ .At }}"#, "2024-10-30 20:01:45.227 +0000 UTC")
+            (r#"{{ .At | tz "Europe/Paris" }}"#, "2024-10-30 21:01:45.227 +0100 CET")
+            (r#"{{ .At | tz "Europe/Paris" | date "15:04:05 MST" }}"#, "21:01:45 CET")
+            (r#"{{ .At.Year }}/{{ .At.Month }}/{{ .At.Day }} {{ .At.YearDay }}-{{ .At.Weekday }}"#, "2024/October/30 304-Wednesday")
+            (r#"{{ .At.Unix }} {{ (.At.Add -3600000000000).UnixMilli }}"#, "1730318505 1730314905227")
+            (r#"{{ .At.AddDate 1 0 2 }}"#, "2025-11-01 20:01:45.227 +0000 UTC")
+            (r#"{{ (time.Now).Sub (.At.Add -90061000000000) }}"#, "25h1m1s")
+            (r#"{{ (time.Now).UTC.Format "Monday, January 2, 2006 at 3:04 PM Z07:00" }}"#, "Wednesday, October 30, 2024 at 8:01 PM Z")
+            (r#"{{ .Zero | data.ToJSON }}{{ .Zero.Year }}"#, "\"0001-01-01T00:00:00Z\"1")
+        ]
+        for sample in cases { std.test.assert_eq(sample.0, draw_with([], sample.0, dot)?, sample.1) }
+        assert (try draw_with([], r#"{{ .At | tz "Mars/One" }}"#, dot)).is_err()
+    }
+}
+
+priv fn grown(start: str, step: str, count: u64) -> str { "$start${std.text.repeat(step, count)}" }
+
+test "hostile templates are refused" {
+    provide { Zones.Utc } {
+        for source in [
+            r#"{{"#, r#"{{ }}"#, r#"{{ if }}x{{ end }}"#, r#"{{ if 1 }}x"#, r#"{{ end }}"#, r#"{{ "a }}"#, r#"{{ $missing }}"#, r#"{{ nothing 1 }}"#, r#"{{ break }}"#
+            r#"{{ template "none" }}"#, r#"{{ index (stringSlice "a") 4 }}"#, r#"{{ slice "é" 1 }}"#, r#"{{ printf "%99999999d" 1 }}"#
+            r#"{{ printf "%d" }}"#, r#"{{ humanize "x" }}"#, r#"{{ 1 | 2 }}"#, r#"{{ /* x }}"#, r#"{{ ~ }}"#, r#"{{ toTime 1e300 }}"#
+            r#"{{ (toTime 1).AddDate 99999999999 0 0 }}"#, r#"{{ match "(" "a" }}"#, r#"{{ data.JSON "{" }}"#, r#"{{ gt "a" 1 }}"#
+            r#"{{ define "a" }}{{ template "a" }}{{ end }}{{ template "a" }}"#
+            r#"{{ define "a" }}{{ tmpl.Exec "a" . }}{{ end }}{{ template "a" . }}"#
+        ] { assert (try draw(source)).is_err() }
+        assert (try draw("{{ ${std.text.repeat("(", 5_000)}1")).is_err()
+        assert (try draw(std.text.repeat(r#"{{ if 1 }}"#, 3_000))).is_err()
+        assert (try draw(grown(r#"{{ $x := "aaaaaaaaaaaaaaaa" }}"#, r#"{{ $x = print $x $x $x $x }}"#, 40))).is_err()
+        assert (try draw(grown(r#"{{ $x := 1 }}"#, r#"{{ $x = coll.Slice $x $x $x $x }}"#, 40))).is_err()
+        assert (try draw(grown(r#"{{ $x := 1 }}"#, r#"{{ $x = coll.Slice $x }}"#, 60))).is_err()
+    }
+}

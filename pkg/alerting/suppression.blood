@@ -2,6 +2,7 @@ namespace alerting
 
 @derive(Eq, Show)
 pub struct Silence {
+    pub uid: str
     pub matchers: Vec<Matcher>
     pub starts_ms: i64
     pub ends_ms: i64
@@ -13,7 +14,20 @@ pub fn Silence.new(matchers: [Matcher], starts_ms: i64, ends_ms: i64, comment: s
     fails { Invalid } {
     if matchers.is_empty() { fail Invalid { reason: "a silence needs at least one matcher" } }
     if ends_ms <= starts_ms { fail Invalid { reason: "a silence ends after it starts" } }
-    Silence { matchers: matchers.to_vec(), starts_ms, ends_ms, comment: comment.clone(), author: author.clone() }
+    Silence { uid: "", matchers: matchers.to_vec(), starts_ms, ends_ms, comment: comment.clone(), author: author.clone() }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Waiting, Active, Expired }
+
+pub fn Silence.phase(silence: Silence, now_ms: i64) -> Phase {
+    if now_ms < silence.starts_ms { return .Waiting }
+    if silence.is_active(now_ms) { .Active } else { .Expired }
+}
+
+pub fn Silence.expire(silence: Silence, now_ms: i64) -> Silence {
+    if silence.ends_ms <= now_ms { return silence.clone() }
+    Silence { starts_ms: std.num.min(silence.starts_ms, now_ms), ends_ms: now_ms, ..silence.clone() }
 }
 
 pub fn Silence.is_active(silence: Silence, now_ms: i64) -> bool {

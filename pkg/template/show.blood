@@ -1,0 +1,29 @@
+namespace template
+
+pub const NO_VALUE: str = "<no value>"
+
+priv fn show(value: Value) -> str needs { Zones } fails { Invalid } {
+    match value {
+        .Missing => NO_VALUE
+        .Truth { value: truth } => "$truth"
+        .Whole { value: whole } => "$whole"
+        .Number { value: number } | .Measure { value: number, .. } => show_number(number)
+        .Text { value: text } => text.clone()
+        .Time { ms, zone } => format_moment(locate(ms, zone)?, SHOWN_LAYOUT)
+        .Span { ms } => show_span(ms)
+        .List { items } => {
+            let shown: Vec<str> = []
+            for item in items { shown.push(show(item)?) }
+            "[${std.text.join(shown, " ")}]"
+        }
+        .Labels { labels } => {
+            let shown = ["${label.name}:${label.value}" for label in labels.all()]
+            "map[${std.text.join(shown, " ")}]"
+        }
+        .Record { entries } => {
+            let shown: Vec<str> = []
+            for entry in entries { shown.push("${entry.name}:${show(entry.value)?}") }
+            "map[${std.text.join(shown, " ")}]"
+        }
+    }
+}

@@ -1,0 +1,99 @@
+namespace watch
+
+@derive(Eq)
+pub struct Dispatch {
+    pub id: u64
+    pub integration: str
+    pub notification: alerting.Notification
+    pub attempts: u64
+    pub next_ms: i64
+}
+
+@derive(Eq, Show)
+pub struct Report {
+    pub at_ms: i64
+    pub contact: str
+    pub integration: str
+    pub key: str
+    pub alerts: u64
+    pub attempts: u64
+    pub failure: str
+    pub given_up: bool
+}
+
+priv const MOST_AT_ONCE: u64 = 50
+priv const MOST_WAITING: u64 = 5_000
+priv const MOST_REPORTS: u64 = 1_000
+priv const MOST_ATTEMPTS: u64 = 10
+priv const FIRST_PAUSE_MS: i64 = 10_000
+priv const LONGEST_PAUSE_MS: i64 = 600_000
+
+pub fn Desk.start_deliveries(mut desk: Desk, now_ms: i64) -> Vec<Dispatch> {
+    for notification in desk.notifier.flush(desk.setup.suppression(), now_ms) { queue(mut desk, notification, now_ms) }
+    let due: Vec<Dispatch> = []
+    for dispatch in desk.waiting {
+        if due.len() == MOST_AT_ONCE { break }
+        if dispatch.next_ms <= now_ms && !desk.sending.contains(dispatch.id) { due.push(dispatch.clone()) }
+    }
+    for dispatch in due { desk.sending.insert(dispatch.id) }
+    due
+}
+
+pub fn Desk.end_delivery(mut desk: Desk, id: u64, failure: Option<contact.Failure>, now_ms: i64) {
+    desk.sending.remove(id)
+    let .Some(at) = desk.waiting.find_index({ dispatch => dispatch.id == id }) else { return }
+    let dispatch = desk.waiting[at].clone()
+    dispatch.attempts += 1
+    let given_up = false
+    if failure is .Some(found) { given_up = !found.retryable || dispatch.attempts >= MOST_ATTEMPTS }
+    report(mut desk, dispatch, failure, given_up, now_ms)
+    if failure.is_none() || given_up {
+        desk.waiting.retain({ item => item.id != id })
+        return
+    }
+    dispatch.next_ms = now_ms + pause_after(dispatch.attempts)
+    desk.waiting[at] = move dispatch
+}
+
+priv fn pause_after(attempts: u64) -> i64 {
+    let pause = FIRST_PAUSE_MS
+    for _ in 1..attempts { pause = std.num.min(pause * 2, LONGEST_PAUSE_MS) }
+    pause
+}
+
+priv fn queue(mut desk: Desk, notification: alerting.Notification, now_ms: i64) {
+    let .Some(point) = desk.setup.contact(notification.contact) else { return }
+    for integration in point.integrations {
+        let full = notification.clone()
+        let older = desk.waiting.find_index({ dispatch =>
+            dispatch.integration == integration.uid && dispatch.notification.contact == point.name && dispatch.notification.key == notification.key
+                && !desk.sending.contains(dispatch.id)
+        })
+        if older is .Some(at) {
+            for alert in desk.waiting[at].notification.alerts {
+                let is_known = full.alerts.find_index({ item => item.labels == alert.labels }).is_some()
+                if !alert.firing && !is_known { full.alerts.push(alert.clone()) }
+            }
+            let replaced = desk.waiting[at].id
+            desk.waiting.retain({ item => item.id != replaced })
+        }
+        let .Some(kept) = integration.accepts(full) else { continue }
+        if desk.waiting.len() >= MOST_WAITING {
+            let oldest = desk.waiting[0].clone()
+            report(mut desk, oldest, .Some(contact.Failure { reason: "too many notifications are waiting", retryable: false }), true, now_ms)
+            desk.waiting.retain({ item => item.id != oldest.id })
+        }
+        desk.waiting.push(Dispatch { id: desk.next_id, integration: integration.uid.clone(), notification: kept, attempts: 0, next_ms: now_ms })
+        desk.next_id += 1
+    }
+}
+
+priv fn report(mut desk: Desk, dispatch: Dispatch, failure: Option<contact.Failure>, given_up: bool, now_ms: i64) {
+    let reason = if failure is .Some(found) { found.reason.clone() } else { "" }
+    desk.reports.push(Report {
+        at_ms: now_ms, contact: dispatch.notification.contact.clone(), integration: dispatch.integration.clone(), key: dispatch.notification.key.clone()
+        alerts: dispatch.notification.alerts.len(), attempts: dispatch.attempts, failure: reason, given_up
+    })
+    let size = desk.reports.len()
+    if size > MOST_REPORTS + MOST_REPORTS / 4 { desk.reports = desk.reports[size - MOST_REPORTS..size].to_vec() }
+}

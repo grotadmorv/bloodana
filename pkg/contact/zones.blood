@@ -1,0 +1,10 @@
+namespace contact
+
+pub layer SystemZones: template.Zones needs { std.sys.Fs } {
+    fn offset(zone: str, at_ms: i64) -> Option<template.Offset> {
+        if zone == "UTC" { return .Some(template.Offset { seconds: 0, name: "UTC" }) }
+        let known = time.load_system(zone) catch { time.TzError { .. } | std.sys.IoError { .. } => return .None }
+        let info = known.offset_at(std.i64.div_floor(at_ms, 1_000))
+        .Some(template.Offset { seconds: info.offset_secs.to_i64(), name: info.abbrev.clone() })
+    }
+}

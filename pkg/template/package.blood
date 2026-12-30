@@ -1,0 +1,10 @@
+Package {
+    name: "template"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "frame" }
+        Dep { name: "pattern" }
+        Dep { name: "window" }
+    ]
+}

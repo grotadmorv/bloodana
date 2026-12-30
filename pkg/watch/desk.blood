@@ -1,0 +1,65 @@
+namespace watch
+
+@derive(Eq, Show)
+pub struct Status {
+    pub instances: Vec<alerting.Instance>
+    pub health: alerting.Health
+    pub failure: str
+    pub evaluated_ms: i64
+    pub took_ms: i64
+}
+
+@derive(Eq)
+pub struct Desk {
+    pub setup: Setup
+    pub statuses: Map<str, Status>
+    pub rounds: Map<str, i64>
+    pub notifier: alerting.Notifier
+    pub history: alerting.History
+    pub waiting: Vec<Dispatch>
+    pub reports: Vec<Report>
+    pub trouble: str
+    priv running: Set<str>
+    priv sending: Set<u64>
+    priv next_id: u64
+}
+
+priv const MOST_CHANGES: u64 = 5_000
+
+pub fn Desk.new(setup: Setup) -> Desk {
+    Desk {
+        setup: setup.clone(), statuses: Map.new(), rounds: Map.new(), notifier: alerting.Notifier.new(), history: alerting.History.new(MOST_CHANGES)
+        waiting: [], reports: [], trouble: "", running: Set.new(), sending: Set.new(), next_id: 1
+    }
+}
+
+pub fn Desk.adopt(mut desk: Desk, next: Setup, now_ms: i64) {
+    for rule in desk.setup.rules() {
+        let reason: alerting.Reason = .Updated
+        if next.rule(rule.uid) is .Some(found) {
+            if found.paused && !rule.paused { reason = .Paused } else if !rule.resets(found) { continue }
+        } else {
+            reason = .RuleDeleted
+        }
+        let known = desk.instances(rule.uid)
+        record(mut desk, rule, known, alerting.release(known, reason, now_ms), now_ms)
+        desk.statuses.remove(rule.uid)
+    }
+    desk.setup = next.clone()
+    desk.notifier.reroute(next.policy)
+    let keys: Set<str> = Set.new()
+    for group in next.groups { keys.insert(group.key()) }
+    for key in desk.rounds.keys() { if !keys.contains(key) { desk.rounds.remove(key) } }
+}
+
+pub fn Desk.instances(desk: Desk, uid: str) -> Vec<alerting.Instance> {
+    let .Some(status) = desk.statuses.lookup(uid) else { return [] }
+    status.instances.clone()
+}
+
+priv fn record(mut desk: Desk, rule: alerting.Rule, before: [alerting.Instance], after: [alerting.Instance], now_ms: i64) {
+    desk.history.add(alerting.transitions(rule, before, after, now_ms))
+    let alerts: Vec<alerting.Alert> = []
+    for instance in after { if alerting.Alert.from_instance(instance, rule) is .Some(alert) { alerts.push(alert) } }
+    desk.notifier.receive(desk.setup.policy, rule.direct, alerts, now_ms)
+}

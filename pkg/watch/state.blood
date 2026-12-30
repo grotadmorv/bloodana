@@ -1,0 +1,134 @@
+namespace watch
+
+@derive(std.Json)
+priv struct StateWire {
+    version: i64
+    rules: Vec<StatusWire> = []
+    rounds: Map<str, i64> = Map.new()
+    notifier: alerting.NotifierWire
+    history: Vec<alerting.TransitionWire> = []
+    waiting: Vec<DispatchWire> = []
+    reports: Vec<ReportWire> = []
+    next_id: u64 = 1
+}
+
+@derive(std.Json)
+priv struct StatusWire {
+    uid: str
+    health: str
+    failure: str = ""
+    evaluated_ms: i64
+    took_ms: i64
+    instances: Vec<alerting.InstanceWire>
+}
+
+@derive(std.Json)
+priv struct DispatchWire {
+    id: u64
+    integration: str
+    contact: str
+    key: str
+    group: Map<str, str>
+    alerts: Vec<alerting.AlertWire>
+    attempts: u64
+    next_ms: i64
+}
+
+@derive(std.Json)
+priv struct ReportWire {
+    at_ms: i64
+    contact: str
+    integration: str
+    key: str
+    alerts: u64
+    attempts: u64
+    failure: str = ""
+    given_up: bool = false
+}
+
+priv fn write_state(desk: Desk) -> str {
+    let rules: Vec<StatusWire> = []
+    for (uid, status) in desk.statuses.entries() {
+        rules.push(StatusWire {
+            uid: uid.clone(), health: health_name(status.health), failure: status.failure.clone(), evaluated_ms: status.evaluated_ms
+            took_ms: status.took_ms, instances: [instance.to_wire() for instance in status.instances]
+        })
+    }
+    std.json.encode(StateWire {
+        version: 1, rules, rounds: desk.rounds.clone(), notifier: desk.notifier.to_wire()
+        history: [change.to_wire() for change in desk.history.all()], waiting: [dispatch_to_wire(dispatch) for dispatch in desk.waiting]
+        reports: [report_to_wire(item) for item in desk.reports], next_id: desk.next_id
+    })
+}
+
+priv fn read_state(text: str, setup: Setup) -> Desk fails { alerting.Invalid } {
+    let wire = std.json.decode<StateWire>(text) catch { bad => fail alerting.Invalid { reason: "the alert state is not valid: ${bad.format()}" } }
+    let desk = Desk.new(setup)
+    for item in wire.rules {
+        if setup.rule(item.uid).is_none() { continue }
+        let instances: Vec<alerting.Instance> = []
+        for instance in item.instances { instances.push(instance.from_wire()?) }
+        desk.statuses.insert(item.uid.clone(), Status {
+            instances, health: read_health(item.health), failure: item.failure.clone(), evaluated_ms: item.evaluated_ms, took_ms: item.took_ms
+        })
+    }
+    desk.rounds = wire.rounds.clone()
+    desk.notifier = wire.notifier.from_wire()?
+    let changes: Vec<alerting.Transition> = []
+    for change in wire.history { changes.push(change.from_wire()?) }
+    desk.history.add(changes)
+    for item in wire.waiting { desk.waiting.push(dispatch_from_wire(item)?) }
+    for item in wire.reports { desk.reports.push(report_from_wire(item)) }
+    desk.next_id = std.num.min(wire.next_id, 1_000_000_000_000)
+    for dispatch in desk.waiting { desk.next_id = std.num.max(desk.next_id, dispatch.id + 1) }
+    desk
+}
+
+priv fn health_name(health: alerting.Health) -> str {
+    match health {
+        .Ok => "ok"
+        .NoData => "nodata"
+        .Error => "error"
+    }
+}
+
+priv fn read_health(name: str) -> alerting.Health {
+    match name {
+        "error" => .Error
+        "nodata" => .NoData
+        _ => .Ok
+    }
+}
+
+priv fn dispatch_to_wire(dispatch: Dispatch) -> DispatchWire {
+    let notification = dispatch.notification
+    DispatchWire {
+        id: dispatch.id, integration: dispatch.integration.clone(), contact: notification.contact.clone(), key: notification.key.clone()
+        group: alerting.labels_to_map(notification.group), alerts: [alert.to_wire() for alert in notification.alerts]
+        attempts: dispatch.attempts, next_ms: dispatch.next_ms
+    }
+}
+
+priv fn dispatch_from_wire(wire: DispatchWire) -> Dispatch fails { alerting.Invalid } {
+    if wire.id > 1_000_000_000_000 { fail alerting.Invalid { reason: "a waiting notification has a broken number" } }
+    let alerts: Vec<alerting.Alert> = []
+    for alert in wire.alerts { alerts.push(alert.from_wire()?) }
+    let notification = alerting.Notification {
+        contact: wire.contact.clone(), key: wire.key.clone(), group: alerting.map_to_labels(wire.group), alerts
+    }
+    Dispatch { id: wire.id, integration: wire.integration.clone(), notification, attempts: std.num.min(wire.attempts, MOST_ATTEMPTS), next_ms: wire.next_ms }
+}
+
+priv fn report_to_wire(item: Report) -> ReportWire {
+    ReportWire {
+        at_ms: item.at_ms, contact: item.contact.clone(), integration: item.integration.clone(), key: item.key.clone(), alerts: item.alerts
+        attempts: item.attempts, failure: item.failure.clone(), given_up: item.given_up
+    }
+}
+
+priv fn report_from_wire(wire: ReportWire) -> Report {
+    Report {
+        at_ms: wire.at_ms, contact: wire.contact.clone(), integration: wire.integration.clone(), key: wire.key.clone(), alerts: wire.alerts
+        attempts: wire.attempts, failure: wire.failure.clone(), given_up: wire.given_up
+    }
+}

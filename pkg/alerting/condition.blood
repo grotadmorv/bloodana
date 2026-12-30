@@ -1,0 +1,148 @@
+namespace alerting
+
+priv const MOST_POINTS: u64 = 43_200
+priv const MOST_SERIES: u64 = 10_000
+
+@derive(Eq, Show)
+pub struct Ask {
+    pub queries: Vec<source.Query>
+    pub request: source.Request
+}
+
+pub fn Rule.asks(rule: Rule, now_ms: i64) -> Vec<Ask> {
+    let asks: Vec<Ask> = []
+    for item in rule.queries {
+        if item.query.operation.is_some() { continue }
+        let range = window.TimeRange { from_ms: now_ms - item.from_ms, to_ms: now_ms - item.to_ms }
+        let request = source.Request { range, interval_ms: range.interval_ms(MOST_POINTS, window.SECOND), max_points: MOST_POINTS }
+        if asks.find_index({ ask => ask.request == request }) is .Some(at) {
+            asks[at].queries.push(item.query.clone())
+        } else {
+            asks.push(Ask { queries: [item.query.clone()], request })
+        }
+    }
+    asks
+}
+
+pub fn Rule.read(rule: Rule, answers: [source.Answer], known: [Instance], now_ms: i64) -> Outcome {
+    let results = compute(rule, answers, now_ms) catch { Invalid { reason } => return .Failed { reason: reason.clone() } }
+    let items = results.lookup(rule.condition) ?? []
+    if items.len() > MOST_SERIES { return .Failed { reason: "the condition returns more than $MOST_SERIES series" } }
+    let numbers = numbers_by_reference(rule, results)
+    let recovery = if rule.recovery is .Some(condition) { recovered_series(rule, condition, results, known) } else { Map.new() }
+    let readings: Vec<Reading> = []
+    for item in items {
+        let .Number { value } = item.body else {
+            return .Failed { reason: "the condition ${rule.condition} must give one number for each series: add a reduce expression" }
+        }
+        let held = recovery.lookup(item.labels.text())
+        readings.push(Reading {
+            labels: item.labels.clone(), value: if value.is_some() { held ?? value } else { value }
+            measures: matching_measures(numbers, item.labels)
+        })
+    }
+    .Readings { readings }
+}
+
+priv fn compute(rule: Rule, answers: [source.Answer], now_ms: i64) -> Map<str, Vec<expression.Item>> fails { Invalid } {
+    let queried: Map<str, Vec<expression.Item>> = Map.new()
+    let steps: Vec<expression.Step> = []
+    let from_ms = now_ms
+    let to_ms = now_ms
+    for item in rule.queries {
+        if item.query.operation is .Some(operation) {
+            steps.push(expression.Step { id: item.query.ref_id.clone(), operation: operation.clone() })
+            continue
+        }
+        from_ms = std.num.min(from_ms, now_ms - item.from_ms)
+        queried.insert(item.query.ref_id.clone(), items_for(item.query, answers)?)
+    }
+    expression.run(steps, queried, from_ms, to_ms) catch { expression.Invalid { reason } => fail Invalid { reason: reason.clone() } }
+}
+
+priv fn items_for(query: source.Query, answers: [source.Answer]) -> Vec<expression.Item> fails { Invalid } {
+    for answer in answers {
+        if answer.ref_id != query.ref_id { continue }
+        if answer.failure is .Some(failure) { fail Invalid { reason: "${query.ref_id}: ${failure.reason}" } }
+        let items: Vec<expression.Item> = []
+        for table in answer.tables { for item in items_of(table, query.instant)? { items.push(item.clone()) } }
+        return items
+    }
+    fail Invalid { reason: "${query.ref_id} has no answer" }
+}
+
+priv fn items_of(table: frame.Table, is_instant: bool) -> Vec<expression.Item> fails { Invalid } {
+    if table.first_of(.Time).is_none() { return rows_of(table)? }
+    let items: Vec<expression.Item> = []
+    for series in table.to_series() {
+        if is_instant {
+            let last: Option<f64> = .None
+            if !series.points.is_empty() { last = series.points[series.points.len() - 1].value }
+            items.push(expression.Item.number(series.labels, last))
+        } else {
+            items.push(expression.Item.from_series(series))
+        }
+    }
+    items
+}
+
+priv fn rows_of(table: frame.Table) -> Vec<expression.Item> fails { Invalid } {
+    let numbers = [field.clone() for field in table.fields if field.kind == .Number]
+    if table.rows() == 0 || table.fields.is_empty() { return [] }
+    if numbers.len() != 1 { fail Invalid { reason: "a table needs exactly one number column to feed an alert" } }
+    let items: Vec<expression.Item> = []
+    for row in 0..table.rows() {
+        let labels = numbers[0].labels.clone()
+        for field in table.fields {
+            if field.cell(row) is .Text { value } && field.kind == .Text { labels.set(field.name, value) }
+        }
+        items.push(expression.Item.number(labels, numbers[0].cell(row).as_number()))
+    }
+    items
+}
+
+priv struct Numbers {
+    ref_id: str
+    items: Vec<expression.Item>
+    places: Map<str, u64>
+}
+
+priv fn numbers_by_reference(rule: Rule, results: Map<str, Vec<expression.Item>>) -> Vec<Numbers> {
+    let all: Vec<Numbers> = []
+    for item in rule.queries {
+        let numbers = Numbers { ref_id: item.query.ref_id.clone(), items: [], places: Map.new() }
+        for found in results.lookup(item.query.ref_id) ?? [] {
+            if found.body is .Number { .. } {
+                numbers.places.insert(found.labels.text(), numbers.items.len())
+                numbers.items.push(found.clone())
+            }
+        }
+        if !numbers.items.is_empty() { all.push(move numbers) }
+    }
+    all
+}
+
+priv fn matching_measures(all: [Numbers], labels: frame.Labels) -> Vec<Measure> {
+    let measures: Vec<Measure> = []
+    for numbers in all {
+        let at = numbers.places.lookup(labels.text())
+        if at.is_none() && numbers.items.len() == 1 && numbers.items[0].labels.is_subset_of(labels) { at = .Some(0) }
+        let .Some(place) = at else { continue }
+        if numbers.items[place].body is .Number { value: .Some(value) } {
+            measures.push(Measure { ref_id: numbers.ref_id.clone(), labels: numbers.items[place].labels.clone(), value })
+        }
+    }
+    measures
+}
+
+priv fn recovered_series(rule: Rule, recovery: expression.Condition, results: Map<str, Vec<expression.Item>>, known: [Instance]) -> Map<str, Option<f64>> {
+    let active: Set<str> = Set.new()
+    for instance in known { if instance.state != .Normal { active.insert(instance.series.text()) } }
+    let held: Map<str, Option<f64>> = Map.new()
+    for item in results.lookup(threshold_input(rule) ?? "") ?? [] {
+        let .Number { value: .Some(value) } = item.body else { continue }
+        if !active.contains(item.labels.text()) { continue }
+        held.insert(item.labels.text(), .Some(if recovery.holds(value) { 0.0 } else { 1.0 }))
+    }
+    held
+}

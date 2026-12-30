@@ -3,16 +3,23 @@ namespace alerting
 priv const MINUTE: i64 = 60_000
 
 priv fn rule(pending_ms: i64) -> Rule {
+    let query = source.Query.new("A", "prom", "cpu")
+    let threshold = source.Query { operation: .Some(.Threshold { input: "A", condition: .Above { limit: 80.0 } }), ..source.Query.new("B", "", "") }
     Rule {
-        name: "High CPU", folder: "infra", datasource: "prom", labels: frame.Labels.from_pairs([("team", "ops")])
-        pending_ms, on_no_data: .Raise, on_error: .Raise, missing_evaluations: MISSING_EVALUATIONS
+        labels: frame.Labels.from_pairs([("team", "ops")]), pending_ms, condition: "B"
+        queries: [RuleQuery { query, from_ms: 10 * MINUTE, to_ms: 0 }, RuleQuery { query: threshold, from_ms: 0, to_ms: 0 }]
+        ..Rule.new("cpu", "High CPU", "infra")
     }
 }
+
+priv fn tools(now_ms: i64) -> template.Toolbox { template.Toolbox { now_ms, external_url: "" } }
 
 priv fn values(pairs: [(str, f64)]) -> Outcome {
     let readings: Vec<Reading> = []
     for pair in pairs {
-        readings.push(Reading { labels: frame.Labels.from_pairs([("host", pair.0.clone())]), value: .Some(pair.1) })
+        let labels = frame.Labels.from_pairs([("host", pair.0.clone())])
+        let measures = [Measure { ref_id: "A", labels: labels.clone(), value: pair.1 }]
+        readings.push(Reading { labels, value: .Some(pair.1), measures: measures.to_vec() })
     }
     .Readings { readings }
 }
@@ -23,62 +30,62 @@ priv fn nothing() -> Outcome { .Readings { readings: [] } }
 
 test "an instance waits for the pending period" {
     let rule = rule(2 * MINUTE)
-    let one = rule.evaluate([], values([("a", 1.0)]), 0)
+    let one = rule.evaluate([], values([("a", 1.0)]), tools(0))
     assert one[0].state == .Pending && one[0].labels.get("team") == .Some("ops")
     assert one[0].labels.get("alertname") == .Some("High CPU") && one[0].labels.get("grafana_folder") == .Some("infra")
-    let two = rule.evaluate(one, values([("a", 1.0)]), MINUTE)
+    let two = rule.evaluate(one, values([("a", 1.0)]), tools(MINUTE))
     assert two[0].state == .Pending && Rule.state(two) == .Pending
-    let three = rule.evaluate(two, values([("a", 1.0)]), 2 * MINUTE)
+    let three = rule.evaluate(two, values([("a", 1.0)]), tools(2 * MINUTE))
     assert three[0].state == .Alerting && three[0].since_ms == 2 * MINUTE && Rule.state(three) == .Alerting
-    let four = rule.evaluate(three, values([("a", 0.0)]), 3 * MINUTE)
+    let four = rule.evaluate(three, values([("a", 0.0)]), tools(3 * MINUTE))
     assert four[0].state == .Normal && four[0].resolved
-    let five = rule.evaluate(four, values([("a", 0.0)]), 4 * MINUTE)
+    let five = rule.evaluate(four, values([("a", 0.0)]), tools(4 * MINUTE))
     assert !five[0].resolved
 }
 
 test "a pending instance that recovers was never firing" {
     let rule = rule(2 * MINUTE)
-    let one = rule.evaluate([], values([("a", 1.0)]), 0)
-    let two = rule.evaluate(one, values([("a", 0.0)]), MINUTE)
+    let one = rule.evaluate([], values([("a", 1.0)]), tools(0))
+    let two = rule.evaluate(one, values([("a", 0.0)]), tools(MINUTE))
     assert two[0].state == .Normal && !two[0].resolved
-    let three = rule.evaluate(two, values([("a", 1.0)]), 2 * MINUTE)
+    let three = rule.evaluate(two, values([("a", 1.0)]), tools(2 * MINUTE))
     assert three[0].state == .Pending
 }
 
 test "without a pending period the alert fires at once" {
-    assert rule(0).evaluate([], values([("a", 1.0), ("b", 0.0)]), 0)[0].state == .Alerting
+    assert rule(0).evaluate([], values([("a", 1.0), ("b", 0.0)]), tools(0))[0].state == .Alerting
 }
 
 test "a missing series resolves after two evaluations" {
     let rule = rule(0)
-    let one = rule.evaluate([], values([("a", 0.0), ("b", 1.0)]), 0)
-    let two = rule.evaluate(one, values([("a", 0.0)]), MINUTE)
+    let one = rule.evaluate([], values([("a", 0.0), ("b", 1.0)]), tools(0))
+    let two = rule.evaluate(one, values([("a", 0.0)]), tools(MINUTE))
     assert two[1].state == .Alerting && !two[1].evicted
-    let three = rule.evaluate(two, values([("a", 0.0)]), 2 * MINUTE)
+    let three = rule.evaluate(two, values([("a", 0.0)]), tools(2 * MINUTE))
     assert three[1].state == .Normal && three[1].reason == .Some(.MissingSeries) && three[1].resolved && three[1].evicted
-    assert rule.evaluate(three, values([("a", 0.0)]), 3 * MINUTE).len() == 1
-    let back = rule.evaluate(two, values([("a", 0.0), ("b", 1.0)]), 2 * MINUTE)
-    assert rule.evaluate(back, values([("a", 0.0)]), 3 * MINUTE)[1].state == .Alerting
+    assert rule.evaluate(three, values([("a", 0.0)]), tools(3 * MINUTE)).len() == 1
+    let back = rule.evaluate(two, values([("a", 0.0), ("b", 1.0)]), tools(2 * MINUTE))
+    assert rule.evaluate(back, values([("a", 0.0)]), tools(3 * MINUTE))[1].state == .Alerting
 }
 
 test "no data and errors raise their own alert" {
     let waiting = rule(MINUTE)
-    let one = waiting.evaluate([], nothing(), 0)
+    let one = waiting.evaluate([], nothing(), tools(0))
     assert one[0].state == .Pending && one[0].labels.get("alertname") == .Some("DatasourceNoData")
     assert one[0].labels.get("rulename") == .Some("High CPU") && one[0].labels.get("datasource_uid") == .Some("prom")
-    assert waiting.evaluate(one, nothing(), MINUTE)[0].state == .NoData
-    let error = rule(0).evaluate([], failed(), 0)
+    assert waiting.evaluate(one, nothing(), tools(MINUTE))[0].state == .NoData
+    let error = rule(0).evaluate([], failed(), tools(0))
     assert error[0].state == .Error && error[0].labels.get("alertname") == .Some("DatasourceError")
 }
 
 test "no data can be handled as another state" {
-    let firing = rule(0).evaluate([], values([("a", 1.0)]), 0)
-    let normal = Rule { on_no_data: .Normal, ..rule(0) }.evaluate(firing, nothing(), MINUTE)
+    let firing = rule(0).evaluate([], values([("a", 1.0)]), tools(0))
+    let normal = Rule { on_no_data: .Normal, ..rule(0) }.evaluate(firing, nothing(), tools(MINUTE))
     assert normal[0].state == .Normal && normal[0].reason == .Some(.NoData) && normal[0].resolved
-    assert normal[0].value == .Some(UNKNOWN_VALUE)
-    let kept = Rule { on_no_data: .KeepLast, ..rule(0) }.evaluate(firing, nothing(), MINUTE)
-    assert kept[0].state == .Alerting && kept[0].reason == .Some(.KeepLast) && kept[0].value == .Some(1.0)
-    let alerting = Rule { on_error: .Alerting, ..rule(0) }.evaluate([], failed(), MINUTE)
+    assert normal[0].measures[0].value == UNKNOWN_VALUE
+    let kept = Rule { on_no_data: .KeepLast, ..rule(0) }.evaluate(firing, nothing(), tools(MINUTE))
+    assert kept[0].state == .Alerting && kept[0].reason == .Some(.KeepLast) && kept[0].measures[0].value == 1.0
+    let alerting = Rule { on_error: .Alerting, ..rule(0) }.evaluate([], failed(), tools(MINUTE))
     assert alerting[0].state == .Alerting && alerting[0].reason == .Some(.Error)
 }
 
@@ -87,8 +94,76 @@ test "health follows the outcome" {
 }
 
 test "releasing a rule resolves what was firing" {
-    let known = rule(0).evaluate([], values([("a", 1.0), ("b", 0.0)]), 0)
+    let known = rule(0).evaluate([], values([("a", 1.0), ("b", 0.0)]), tools(0))
     let released = release(known, .Paused, MINUTE)
     assert released[0].resolved && released[0].evicted && released[0].reason == .Some(.Paused)
     assert !released[1].resolved && released[1].evicted
+}
+
+test "an alert keeps firing after the condition clears" {
+    let rule = Rule { keep_firing_ms: 2 * MINUTE, ..rule(0) }
+    let one = rule.evaluate([], values([("a", 1.0)]), tools(0))
+    let two = rule.evaluate(one, values([("a", 0.0)]), tools(MINUTE))
+    assert two[0].state == .Recovering && two[0].state.is_firing() && !two[0].resolved && Rule.state(two) == .Alerting
+    let three = rule.evaluate(two, values([("a", 0.0)]), tools(2 * MINUTE))
+    assert three[0].state == .Recovering && three[0].since_ms == MINUTE
+    let back = rule.evaluate(three, values([("a", 1.0)]), tools(150_000))
+    assert back[0].state == .Alerting && back[0].started_ms == 0
+    let done = rule.evaluate(three, values([("a", 0.0)]), tools(3 * MINUTE))
+    assert done[0].state == .Normal && done[0].resolved
+}
+
+test "labels and annotations are templates" {
+    let rule = Rule {
+        labels: frame.Labels.from_pairs([("severity", r#"{{ if gt $values.A.Value 90.0 }}critical{{ else }}warning{{ end }}"#), ("broken", "{{ nope }}")])
+        annotations: frame.Labels.from_pairs([(SUMMARY, r#"{{ $labels.host }} is at {{ $value }}"#), ("ref", "{{ .Values.A }}")])
+        ..rule(0)
+    }
+    let one = rule.evaluate([], values([("a", 95.5)]), tools(0))
+    assert one[0].labels.get("severity") == .Some("critical") && one[0].labels.get("broken") == .Some("{{ nope }}")
+    assert one[0].annotations.get(SUMMARY) == .Some("a is at 95.5") && one[0].annotations.get("ref") == .Some("95.5")
+    let alert = Alert.from_instance(one[0], rule)
+    if alert is .Some(found) { assert found.firing && found.rule_uid == "cpu" } else { assert false }
+}
+
+test "only documented changes keep the state" {
+    let first = rule(0)
+    let louder = first.clone()
+    louder.queries[1].query.operation = .Some(.Threshold { input: "A", condition: .Below { limit: 5.0 } })
+    assert !first.resets(louder) && !first.resets(Rule { pending_ms: 5, keep_firing_ms: 9, recovery: .Some(.Below { limit: 3.0 }), ..first.clone() })
+    let other = first.clone()
+    other.queries[0].query.text = "memory"
+    assert first.resets(other) && first.resets(Rule { name: "Other", ..first.clone() })
+    assert first.resets(Rule { labels: frame.Labels.empty(), ..first.clone() })
+}
+
+test "a rule is checked" {
+    assert (try rule(0).check()).is_ok()
+    assert (try Rule { uid: "a b", ..rule(0) }.check()).is_err() && (try Rule { condition: "Z", ..rule(0) }.check()).is_err()
+    assert (try Rule { pending_ms: -1, ..rule(0) }.check()).is_err() && (try Rule { queries: [], ..rule(0) }.check()).is_err()
+    assert (try Rule { recovery: .Some(.Below { limit: 1.0 }), condition: "A", ..rule(0) }.check()).is_err()
+    assert (try Rule { recording: .Some(Recording { metric: "a b", target: "prom" }), ..rule(0) }.check()).is_err()
+    let group = RuleGroup { folder: "infra", name: "one", interval_ms: MINUTE, rules: [rule(0)] }
+    assert (try check_groups([group.clone()])).is_ok() && (try check_groups([group.clone(), group.clone()])).is_err()
+    assert (try RuleGroup { interval_ms: 15_000, ..group.clone() }.check()).is_err()
+    assert group.is_due(.None, 5) && !group.is_due(.Some(MINUTE), MINUTE + 9) && group.is_due(.Some(MINUTE + 9), 2 * MINUTE)
+}
+
+test "the history keeps the last changes" {
+    let first = rule(0)
+    let firing = first.evaluate([], values([("a", 1.0), ("b", 0.0)]), tools(0))
+    let quiet = first.evaluate(firing, values([("a", 0.0), ("b", 0.0)]), tools(MINUTE))
+    let history = History.new(4)
+    history.add(transitions(first, [], firing, 0))
+    history.add(transitions(first, firing, quiet, MINUTE))
+    history.add(transitions(first, quiet, quiet, 2 * MINUTE))
+    assert history.all().len() == 2 && history.for_rule("cpu", 1)[0].to == .Normal && history.for_rule("other", 9).is_empty()
+    for _ in 0..20 { history.add(transitions(first, [], firing, 0)) }
+    assert history.all().len() == 4
+}
+
+test "a fingerprint follows the labels" {
+    let left = frame.Labels.from_pairs([("a", "bc")])
+    assert fingerprint(left) == fingerprint(frame.Labels.from_pairs([("a", "bc")])) && fingerprint(left).len() == 16
+    assert fingerprint(left) != fingerprint(frame.Labels.from_pairs([("ab", "c")]))
 }

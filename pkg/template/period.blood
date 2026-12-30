@@ -1,0 +1,16 @@
+namespace template
+
+pub fn read_period(text: str) -> i64 fails { Invalid } {
+    let total: i64 = 0
+    let at: u64 = 0
+    if text.is_empty() || text.len() > 64 { fail Invalid { reason: "invalid duration" } }
+    while at < text.len() {
+        let unit = std.text.skip_bytes(text, at, { byte => std.text.is_ascii_digit(byte) })
+        let end = std.text.skip_bytes(text, unit, { byte => std.text.is_ascii_alpha(byte) })
+        if end == at { fail Invalid { reason: "invalid duration $text" } }
+        let part = window.parse_duration(text[at..end]) catch { _ => fail Invalid { reason: "invalid duration $text" } }
+        total = std.i64.saturating_add(total, part)
+        at = end
+    }
+    total
+}

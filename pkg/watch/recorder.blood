@@ -1,0 +1,9 @@
+namespace watch
+
+pub service Recorder { fn write(samples: [alerting.Sample]) fails { contact.Failure } }
+
+pub layer Recorder.Missing: Recorder {
+    fn write(_samples: [alerting.Sample]) fails { contact.Failure } {
+        fail contact.Failure { reason: "no database is configured for recording rules", retryable: false }
+    }
+}

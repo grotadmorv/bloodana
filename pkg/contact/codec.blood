@@ -1,0 +1,81 @@
+namespace contact
+
+@derive(std.Json)
+pub struct Wire {
+    @std.Json(rename: "orgId") priv organization: i64 = 1
+    priv name: str
+    priv receivers: Vec<ReceiverWire>
+}
+
+@derive(std.Json)
+priv struct ReceiverWire {
+    uid: str
+    @std.Json(rename: "type") kind: str
+    @std.Json(rename: "disableResolveMessage") disable_resolved: bool = false
+    settings: std.json.Value
+}
+
+priv const DEEPEST_SETTING: u64 = 3
+
+priv struct Placed {
+    path: Vec<str>
+    value: std.json.Value
+}
+
+pub fn Point.to_wire(contact: Point) -> Wire {
+    Wire { organization: 1, name: contact.name.clone(), receivers: [to_receiver(integration) for integration in contact.integrations] }
+}
+
+pub fn Wire.from_wire(wire: Wire, definitions: [str]) -> Point fails { alerting.Invalid } {
+    let contact = Point { name: wire.name.clone(), integrations: [] }
+    for receiver in wire.receivers {
+        let .Some(kind) = Kind.from_name(receiver.kind) else { return fail alerting.Invalid { reason: "unsupported integration ${receiver.kind}" } }
+        let settings: Map<str, str> = Map.new()
+        flatten(receiver.settings, "", 0, mut settings)?
+        contact.integrations.push(Integration { uid: receiver.uid.clone(), kind, settings, disable_resolved: receiver.disable_resolved })
+    }
+    contact.check(definitions)?
+    contact
+}
+
+priv fn to_receiver(integration: Integration) -> ReceiverWire {
+    let placed: Vec<Placed> = []
+    for (name, value) in integration.settings.entries() {
+        let .Some(field) = integration.kind.field(name) else { continue }
+        let path = std.text.split(field.name, ".")
+        if field.entry == .Pairs { path.push(name[field.name.len() + 1..name.len()].clone()) }
+        placed.push(Placed { path, value: if field.entry == .Truth { .Bool { value: value == "true" } } else { text(value) } })
+    }
+    ReceiverWire {
+        uid: integration.uid.clone(), kind: integration.kind.name(), disable_resolved: integration.disable_resolved, settings: nest(placed, 0)
+    }
+}
+
+priv fn nest(placed: [Placed], depth: u64) -> std.json.Value {
+    let built = std.json.object()
+    let done: Set<str> = Set.new()
+    for item in placed {
+        let name = item.path[depth].clone()
+        if !done.insert(name.clone()) { continue }
+        if item.path.len() == depth + 1 {
+            built.push(name, item.value)
+        } else {
+            built.push(name, nest([other.clone() for other in placed if other.path.len() > depth + 1 && other.path[depth] == name], depth + 1))
+        }
+    }
+    built.finish()
+}
+
+priv fn flatten(value: std.json.Value, name: str, depth: u64, mut into: Map<str, str>) fails { alerting.Invalid } {
+    match value {
+        .Null => ()
+        .Bool { value: truth } => { into.insert(name.clone(), "$truth") }
+        .Number { value: number } => { into.insert(name.clone(), number.text.clone()) }
+        .Str { value: given } => { into.insert(name.clone(), given.clone()) }
+        .List { .. } => refuse("the setting $name cannot be a list")?
+        .Object { keys, values } => {
+            if depth > DEEPEST_SETTING || keys.len() > MOST_SETTINGS { refuse("the settings are nested too deeply")? }
+            for i in 0..keys.len() { flatten(values[i], if name.is_empty() { keys[i].clone() } else { "$name.${keys[i]}" }, depth + 1, mut into)? }
+        }
+    }
+}

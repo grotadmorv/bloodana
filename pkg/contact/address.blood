@@ -1,0 +1,23 @@
+namespace contact
+
+priv const MOST_ADDRESSES: u64 = 100
+
+priv fn read_addresses(text: str) -> Option<Vec<str>> {
+    let addresses: Vec<str> = []
+    for part in std.text.split(text.replace(";", ",").replace("\n", ","), ",") {
+        let address = part.trim()
+        if address.is_empty() { continue }
+        if !is_address(address) || addresses.len() == MOST_ADDRESSES { return .None }
+        addresses.push(address)
+    }
+    if addresses.is_empty() { .None } else { .Some(addresses) }
+}
+
+priv fn is_address(address: str) -> bool {
+    let at = address.find("@") catch { std.NotFound {} => return false }
+    for i in 0..address.len() {
+        let byte = address.byte(i)
+        if byte <= 32 || byte >= 127 || byte == 60 || byte == 62 || byte == 34 || byte == 92 || (byte == 64 && i != at) { return false }
+    }
+    at > 0 && at + 1 < address.len() && address.len() <= 254
+}

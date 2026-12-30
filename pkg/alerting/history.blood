@@ -1,0 +1,62 @@
+namespace alerting
+
+@derive(Eq, Show)
+pub struct Transition {
+    pub at_ms: i64
+    pub rule_uid: str
+    pub labels: frame.Labels
+    pub from: State
+    pub from_reason: Option<Reason>
+    pub to: State
+    pub to_reason: Option<Reason>
+    pub measures: Vec<Measure>
+}
+
+pub fn transitions(rule: Rule, before: [Instance], after: [Instance], now_ms: i64) -> Vec<Transition> {
+    let places = places_of(before)
+    let changes: Vec<Transition> = []
+    for instance in after {
+        let from: State = .Normal
+        let from_reason: Option<Reason> = .None
+        if places.lookup(instance.labels.text()) is .Some(at) {
+            from = before[at].state
+            from_reason = before[at].reason
+        }
+        if from == instance.state && from_reason == instance.reason { continue }
+        changes.push(Transition {
+            at_ms: now_ms, rule_uid: rule.uid.clone(), labels: instance.labels.clone(), from, from_reason
+            to: instance.state, to_reason: instance.reason, measures: instance.measures.clone()
+        })
+    }
+    changes
+}
+
+@derive(Eq, Show)
+pub struct History {
+    priv entries: Vec<Transition>
+    priv most: u64
+}
+
+pub fn History.new(most: u64) -> History { History { entries: [], most: std.num.max(most, 1) } }
+
+pub fn History.add(mut history: History, changes: [Transition]) {
+    for change in changes { history.entries.push(change.clone()) }
+    let size = history.entries.len()
+    if size > history.most + history.most / 4 { history.entries = history.entries[size - history.most..size].to_vec() }
+}
+
+pub fn History.all(history: History) -> [Transition] {
+    let size = history.entries.len()
+    history.entries[size - std.num.min(size, history.most)..size]
+}
+
+pub fn History.for_rule(history: History, rule_uid: str, most: u64) -> Vec<Transition> {
+    let found: Vec<Transition> = []
+    let entries = history.all()
+    let at = entries.len()
+    while at > 0 && found.len() < most {
+        at -= 1
+        if entries[at].rule_uid == rule_uid { found.push(entries[at].clone()) }
+    }
+    found
+}

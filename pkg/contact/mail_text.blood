@@ -1,0 +1,70 @@
+namespace contact
+
+priv const BOUNDARY: str = "=_bloodana_part"
+priv const WIDEST_LINE: u64 = 76
+
+@derive(Eq)
+pub struct Envelope {
+    pub from: str
+    pub sender: str
+    pub at_ms: i64
+    pub id: str
+}
+
+pub fn Mail.to_text(mail: Mail, envelope: Envelope) -> str {
+    let head: Vec<str> = [
+        "From: ${sender_text(envelope)}"
+        "To: ${std.text.join(mail.to, ",\r\n ")}"
+        "Subject: ${header_text(mail.subject)}"
+        "Date: ${date_text(envelope.at_ms)}"
+        "Message-ID: <${envelope.id}>"
+        "MIME-Version: 1.0"
+        "Content-Type: multipart/alternative; boundary=\"$BOUNDARY\""
+    ]
+    let parts = "${part("text/plain", mail.text)}${part("text/html", mail.page)}--$BOUNDARY--\r\n"
+    "${std.text.join(head, "\r\n")}\r\n\r\n$parts"
+}
+
+priv fn sender_text(envelope: Envelope) -> str {
+    if envelope.sender.is_empty() { envelope.from.clone() } else { "${header_text(envelope.sender)} <${envelope.from}>" }
+}
+
+priv fn part(kind: str, body: str) -> str {
+    "--$BOUNDARY\r\nContent-Type: $kind; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${folded(base64(body), "\r\n")}\r\n"
+}
+
+priv fn folded(encoded: str, separator: str) -> str {
+    let lines: Vec<str> = []
+    let at: u64 = 0
+    while at < encoded.len() {
+        let end = std.num.min(at + WIDEST_LINE, encoded.len())
+        lines.push(encoded[at..end].clone())
+        at = end
+    }
+    std.text.join(lines, separator)
+}
+
+priv fn header_text(value: str) -> str {
+    let words: Vec<str> = []
+    let word = ""
+    for code in value.chars() {
+        let letter = std.text.from_scalar(if code < 32 || code == 127 { 32 } else { code })
+        if word.len() + letter.len() > 42 {
+            words.push("=?utf-8?B?${base64(word)}?=")
+            word = ""
+        }
+        word.push(letter)
+    }
+    if !word.is_empty() { words.push("=?utf-8?B?${base64(word)}?=") }
+    std.text.join(words, "\r\n ")
+}
+
+priv fn date_text(at_ms: i64) -> str {
+    let time = template.Value.utc(at_ms)
+    let written = provide { template.Zones.Utc } {
+        template.format_time(time, "Mon, 02 Jan 2006 15:04:05 -0700") ?? ""
+    }
+    written
+}
+
+priv fn base64(text: str) -> str { std.enc.base64_str(std.bytes.of_str(text), .Standard) }

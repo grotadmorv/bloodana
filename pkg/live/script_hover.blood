@@ -70,8 +70,10 @@ function tell(chart, i) {
     tip.replaceChildren();
     tip.style.maxWidth = chart.width ? chart.width + "px" : "";
     add(tip, "p", "live-head", headOf(chart, i));
-    const most = Math.max(Math.floor((innerHeight - 70) / 20), 3);
-    for (const line of lines.slice(0, most)) {
+    const most = Math.min(Math.max(Math.floor((innerHeight - 70) / 20), 3), 20);
+    const rows = lines.slice(0, most);
+    if (closest && !rows.includes(closest)) rows[most - 1] = closest;
+    for (const line of rows) {
       const row = add(tip, "p", line == closest ? "live-near" : "");
       const key = add(row, "i", "ch-key " + (line.again ? "ch-again " : "") + line.tint);
       if (line.ink) key.style.background = line.ink;

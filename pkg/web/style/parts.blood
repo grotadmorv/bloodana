@@ -134,7 +134,7 @@ main:has(.scene){padding:0}
 .s8 .ch-line,.s9 .ch-line,.ch-line.s8,.ch-line.s9{stroke-dasharray:5 4}
 .c-red{color:#ff2a1a}.c-orange{color:#f08a3c}.c-yellow{color:#f5b13d}.c-green{color:#4cc38a}.c-blue{color:#3987e5}.c-purple{color:#9085e9}.c-gray{color:#b3aca2}.c-white{color:#f2ebe0}
 .ch-tip-box{border-radius:0;border-color:var(--edge);background:#000}
-i.ch-block{border-radius:0}
+.panel :is(div,span,i,p,a,summary,td,b){border-radius:0}
 
 @media (max-width:1100px){.editor{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:760px){
@@ -148,6 +148,12 @@ i.ch-block{border-radius:0}
 .tool,.panel .menu>summary{min-width:44px;height:44px}
 .vital{padding-top:8px}
 .vital.tanked{padding-right:36px}
+.vital .tool:not(.on){display:none}
+.vital>header{min-height:36px}
+.vital .fig{font-size:38px;line-height:44px}
+.vital .fig small{font-size:15px}
+.vital .spark{min-height:24px;margin-top:8px}
+.panel .menu>summary{min-width:36px}
 .bar .field{max-width:none;flex:1 1 140px}
 .bar .end,.strip{width:100%}
 .bar .end{margin-left:0}

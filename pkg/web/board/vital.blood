@@ -127,23 +127,25 @@ priv fn level_look(panel: dashboard.Panel, value: f64) -> str { if tone_of(panel
 priv fn vial(panel: dashboard.Panel, value: f64) -> html.Html {
     let fill = fill_of(panel, value)
     let top = tenths(100.0 - fill)
-    let marks = [html"<path class='mark' d='M0 ${tenths(100.0 - limit)}H6'/>" for limit in limits_of(panel)]
-    html"<svg class='vial' viewBox='0 0 20 100' preserveAspectRatio='none' aria-hidden='true'><rect class='${level_look(panel, value)}' x='6' y='$top' width='14' height='${tenths(fill)}'/><path class='surface' d='M6 ${top}H20'/><path class='wall' d='M6.5 0V100H19.5V0'/>$marks</svg>"
+    let limits = limits_of(panel)
+    let marks = std.text.join(["M0 ${tenths(100.0 - limit)}H6" for limit in limits], "")
+    html"<svg class='vial' viewBox='0 0 20 100' preserveAspectRatio='none' aria-hidden='true'><rect class='${level_look(panel, value)}' x='6' y='$top' width='14' height='${tenths(fill)}'/><path class='surface' d='M6 ${top}H20'/><path class='wall' d='M6.5 0V100H19.5V0'/><path class='mark' d='$marks'/></svg>"
 }
 
 priv fn tank_rows(panel: dashboard.Panel, signs: [Vital]) -> html.Html {
-    let marks = [html"<path class='mark' d='M${tenths(limit * 10.0)} 0V4'/>" for limit in limits_of(panel)]
+    let limits = limits_of(panel)
+    let marks = std.text.join(["M${tenths(limit * 10.0)} 0V4" for limit in limits], "")
     let rows: Vec<html.Html> = []
     for sign in signs {
         let value = last_of(sign)
         let across = tenths(fill_of(panel, value) * 10.0)
         rows.push(html"""
             <li><span class="tank-name" title="${sign.title}">${sign.title}</span>
-            <svg class="tank" viewBox="0 0 1000 22" preserveAspectRatio="none" aria-hidden="true"><rect class="${level_look(panel, value)}" y="5" width="$across" height="16"/><path class="surface" d="M$across 5V21"/><path class="wall" d="M0 5H1000V21H0Z"/>$marks</svg>
+            <svg class="tank" viewBox="0 0 1000 22" preserveAspectRatio="none" aria-hidden="true"><rect class="${level_look(panel, value)}" y="5" width="$across" height="16"/><path class="surface" d="M$across 5V21"/><path class="wall" d="M0 5H1000V21H0Z"/><path class="mark" d="$marks"/></svg>
             <span class="tank-value ${tone_of(panel, value)}">${shown_in(panel, value)}</span></li>
             """)
     }
-    let limits = [plain_text(panel, step.start) for step in panel.style.thresholds.steps]
-    let note = if limits.is_empty() { html.Html.empty() } else { html"<p class='why'>Marks at ${std.text.join(limits, " and ")}.</p>" }
+    let named = [plain_text(panel, step.start) for step in panel.style.thresholds.steps]
+    let note = if named.is_empty() { html.Html.empty() } else { html"<p class='why'>Marks at ${std.text.join(named, " and ")}.</p>" }
     html"<ul class='tanks'>$rows</ul>$note"
 }

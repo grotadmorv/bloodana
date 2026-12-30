@@ -1,0 +1,38 @@
+namespace web
+
+priv fn root_disk(value: f64) -> (dashboard.Panel, frame.Table) {
+    let steps: Vec<display.Step> = [display.Step { start: 70.0, color: .Orange }, display.Step { start: 90.0, color: .Red }]
+    let thresholds = display.Thresholds { mode: .Absolute, base: .White, steps }
+    let style = display.Style { unit: "percent", decimals: .Some(1), low: .Some(0.0), high: .Some(100.0), thresholds }
+    let panel = dashboard.Panel { style, ..dashboard.Panel.new(1, "Root disk", .Stat, dashboard.Place { x: 0, y: 0, w: 4, h: 4 }) }
+    panel.options.insert("vital", "peak")
+    let times = frame.Field.new("Time", .Time, [.Time { ms: 0 }, .Time { ms: 60_000 }])
+    let values = frame.Field.new("Value", .Number, [.Number { value: 20.0 }, .Number { value }])
+    (panel, frame.Table.new("host", [times, values]))
+}
+
+priv fn vital_text(value: f64) -> str {
+    let (panel, table) = root_disk(value)
+    let view = dashboard.View { width: 200.0, height: 100.0, range: window.TimeRange { from_ms: 0, to_ms: 60_000 }, offset_minutes: 0, now_ms: 60_000 }
+    draw_vital(panel, [table], view).as_str().clone()
+}
+
+test "a vital sign shows its figure, its tank with the limits, and says when a limit is passed" {
+    let calm = vital_text(40.0)
+    assert calm.contains("40.0<small>%</small>")
+    assert calm.contains("highest 40.0%")
+    assert calm.contains("class='level'")
+    assert calm.contains("d='M0 30.0H6M0 10.0H6'")
+    let full = vital_text(93.3)
+    assert full.contains("class='fig over'")
+    assert full.contains("over 90%")
+    assert full.contains("level full")
+}
+
+test "a vital sign survives an infinite value and an empty table" {
+    let _ = vital_text(std.f64.INFINITY)
+    let _ = vital_text(std.f64.NAN)
+    let (panel, _) = root_disk(1.0)
+    let view = dashboard.View { width: 200.0, height: 100.0, range: window.TimeRange { from_ms: 0, to_ms: 0 }, offset_minutes: 0, now_ms: 0 }
+    assert draw_vital(panel, [], view).as_str().contains("No data")
+}

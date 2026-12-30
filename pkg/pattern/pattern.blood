@@ -1,0 +1,84 @@
+namespace pattern
+
+@derive(Eq, Show)
+pub struct Invalid { pub reason: str }
+
+pub struct Pattern { priv matcher: regex.Matcher }
+
+pub fn Pattern.compile(text: str) -> Pattern fails { Invalid } {
+    let matcher = regex.Matcher.compile(text, regex.CompileOptions {}) catch {
+        refused => fail Invalid { reason: refused.why.clone() }
+    }
+    Pattern { matcher }
+}
+
+pub fn Pattern.anchored(text: str) -> Pattern fails { Invalid } {
+    Pattern.compile(text)?
+    Pattern.compile("^(?:$text)$$")?
+}
+
+pub fn Pattern.is_match(pattern: Pattern, text: str) -> bool {
+    pattern.matcher.captures(text).is_some()
+}
+
+pub fn Pattern.groups(pattern: Pattern, text: str) -> Option<Vec<str>> {
+    let .Some(found) = pattern.matcher.captures(text) else { return .None }
+    .Some([found.text(text, i) ?? "" for i in 0..found.len()])
+}
+
+pub fn Pattern.named(pattern: Pattern, text: str, name: str) -> Option<str> {
+    let .Some(found) = pattern.matcher.captures(text) else { return .None }
+    let .Some((start, end)) = found.named(name) else { return .None }
+    .Some(text[start..end].clone())
+}
+
+pub fn Pattern.replace(pattern: Pattern, text: str, template: str) -> str {
+    let out = ""
+    let kept: u64 = 0
+    for found in pattern.matcher.captures_all(text) {
+        let .Some((start, end)) = found.group(0) else { continue }
+        out.push(text[kept..start])
+        let groups = [found.text(text, i) ?? "" for i in 0..found.len()]
+        out.push(fill(template, groups))
+        kept = end
+    }
+    out.push(text[kept..text.len()])
+    out
+}
+
+pub fn escape(text: str) -> str {
+    let out = ""
+    let kept: u64 = 0
+    for at in 0..text.len() {
+        if !is_special(text.byte(at)) { continue }
+        out.push(text[kept..at])
+        out.push("\\")
+        kept = at
+    }
+    out.push(text[kept..text.len()])
+    out
+}
+
+priv const SPECIAL: str = r#".*+?^${}()|[]\/"#
+
+priv fn is_special(byte: u8) -> bool { std.bytes.of_str(SPECIAL).contains(byte) }
+
+priv fn fill(template: str, groups: [str]) -> str {
+    let out = ""
+    let at: u64 = 0
+    let kept: u64 = 0
+    while at + 1 < template.len() {
+        let next = template.byte(at + 1)
+        if template.byte(at) == 36 && next >= 48 && next <= 57 {
+            out.push(template[kept..at])
+            let index = (next - 48).to_u64()
+            if index < groups.len() { out.push(groups[index]) }
+            at += 2
+            kept = at
+        } else {
+            at += 1
+        }
+    }
+    out.push(template[kept..template.len()])
+    out
+}

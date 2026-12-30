@@ -1,0 +1,36 @@
+namespace pattern
+
+test "search and anchored match" {
+    assert Pattern.compile("[0-9]+")?.is_match("id=12")
+    assert !Pattern.anchored("[0-9]+")?.is_match("id=12")
+    assert Pattern.anchored("a|b")?.is_match("b")
+    assert !Pattern.anchored("a|b")?.is_match("ab")
+    assert Pattern.anchored("")?.is_match("")
+}
+
+test "a broken pattern is refused" {
+    assert (try Pattern.compile("(")).is_err()
+    assert (try Pattern.anchored("a)(b")).is_err()
+}
+
+test "groups" {
+    let pattern = Pattern.compile(r#"(?P<app>\w+)-(\d+)"#)?
+    assert pattern.groups("web-12") == .Some(["web-12", "web", "12"])
+    assert pattern.groups("web") == .None
+    assert pattern.named("web-12", "app") == .Some("web")
+    assert pattern.named("web-12", "missing") == .None
+}
+
+test "replacement fills the groups" {
+    assert Pattern.compile(r#"(\w+)-(\d+)"#)?.replace("web-12 db-3", "$2:$1") == "12:web 3:db"
+    assert Pattern.compile("x")?.replace("été", "y") == "été"
+    assert Pattern.compile("é")?.replace("été", "e") == "ete"
+    assert Pattern.compile("a")?.replace("a", "$9") == ""
+}
+
+test "escaped text matches itself" {
+    for text in ["a.b", "(x)", "50$$", "[é]*", "a/b\\c", "{1}|^+?"] {
+        assert Pattern.anchored(escape(text))?.is_match(text)
+    }
+    assert !Pattern.anchored(escape("a.b"))?.is_match("axb")
+}

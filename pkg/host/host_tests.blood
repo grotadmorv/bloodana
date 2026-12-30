@@ -43,7 +43,7 @@ priv fn put_machine(stat: str, sectors: u64, received: u64, ticks: u64) needs { 
     put("/proc/diskstats", "8 0 sda 10 0 $sectors 0 0 0 0 0 1 0 0\n8 1 sda1 9 0 9 0 0 0 0 0 0 0 0\n7 0 loop0 1 0 1 0 0 0 0 0 0 0 0\n")?
     put("/sys/block/sda/size", "1")?
     put("/proc/net/dev", "Inter-| Receive\n face |bytes\n  eth0: $received 5 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n")?
-    put("/proc/self/smaps", "Size: 4 kB\nKernelPageSize:        4 kB\n")?
+    put("/proc/self/auxv", "\0\0\0\0\0\0\0\0abcdefgh\u{6}\0\0\0\0\0\0\0\0 \0\0\0\0\0\0")?
     put("/proc/42/stat", "42 (my (odd) app) S 1 1 1 0 -1 0 0 0 0 0 $ticks 0 0 0 20 0 7 0 100 5000 25 0 0\n")?
     put("/sys/class/hwmon/hwmon0/name", "coretemp\n")?
     put("/sys/class/hwmon/hwmon0/temp1_input", "45500\n")?
@@ -87,7 +87,7 @@ test "two samples give values and rates" {
         let table = Monitor.tables(source.Query.new("A", "host", "processes"), request)?[0].clone()
         assert table.fields[0].cells == [frame.Cell.Text { value: "my (odd) app" }]
         assert table.fields[3].cells == [frame.Cell.Number { value: 50.0 }]
-        assert table.fields[4].cells == [frame.Cell.Number { value: 102_400.0 }]
+        assert table.fields[4].cells == [frame.Cell.Number { value: 204_800.0 }]
         assert Monitor.values("label_values(filesystem_size_bytes, mount)")? == ["/", "/mnt/my disk"]
         assert Monitor.values("metrics(^load)")? == ["load_average"]
         assert Monitor.values("label_names(load_average)")? == ["window"]

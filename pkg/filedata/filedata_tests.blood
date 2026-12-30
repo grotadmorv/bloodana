@@ -76,6 +76,6 @@ test "a file answers queries, values and checks" {
         query.options.insert("in_range", "true")
         assert answer(config, query, request)?[0].rows() == 1
         assert values(config, "zone")? == ["eu", "us"]
-        assert check(config)? == "3 rows and 2 columns"
+        assert check(config)? == "The file is readable (rows: 3, columns: 2)"
     }
 }

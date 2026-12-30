@@ -30,7 +30,7 @@ pub fn values(config: source.Config, column: str) -> Vec<str> needs { Reader } f
 
 pub fn check(config: source.Config) -> str needs { Reader } fails { source.Failure } {
     let table = load(config, source.Query.new("A", config.uid, ""))?
-    "${table.rows()} rows and ${table.fields.len()} columns"
+    "The file is readable (rows: ${table.rows()}, columns: ${table.fields.len()})"
 }
 
 priv fn load(config: source.Config, query: source.Query) -> frame.Table needs { Reader } fails { source.Failure } {

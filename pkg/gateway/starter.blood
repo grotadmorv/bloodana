@@ -21,8 +21,8 @@ pub fn starter() -> dashboard.Dashboard {
             ("memory_used_bytes", "used"), ("memory_cached_bytes", "cached"), ("memory_free_bytes", "free")
         ], "bytes")
         plot(9, "Network", at(0, 14, 12, 8), [
-            ("network_received_bytes_per_second{interface!=\"lo\"}", "{{interface}} received")
-            ("network_sent_bytes_per_second{interface!=\"lo\"}", "{{interface}} sent")
+            ("network_received_bytes_per_second{interface!~\"lo|veth.*|br-.*|docker.*\"}", "{{interface}} received")
+            ("network_sent_bytes_per_second{interface!~\"lo|veth.*|br-.*|docker.*\"}", "{{interface}} sent")
         ], "binBps")
         plot(10, "Disks", at(12, 14, 12, 8), [
             ("disk_read_bytes_per_second", "{{device}} read"), ("disk_written_bytes_per_second", "{{device}} written")

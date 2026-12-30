@@ -2,6 +2,7 @@ namespace host
 
 priv const MOST_BYTES: u64 = 4_194_304
 priv const MOST_PROCESSES: u64 = 8_192
+priv const PAGE_SIZE_KEY: u64 = 6
 
 pub struct Snapshot {
     pub raws: Vec<Raw>
@@ -22,7 +23,7 @@ pub fn collect() -> Snapshot needs { std.sys.Fs } {
 }
 
 priv fn all_processes() -> Vec<Process> needs { std.sys.Fs } {
-    let page = page_size(read("/proc/self/smaps"))
+    let page = page_size(read_bytes("/proc/self/auxv").view_of())
     let all: Vec<Process> = []
     for name in names_in("/proc") {
         if all.len() == MOST_PROCESSES { break }
@@ -32,13 +33,19 @@ priv fn all_processes() -> Vec<Process> needs { std.sys.Fs } {
     all
 }
 
-pub fn page_size(text: str) -> f64 {
-    for line in text.lines_views() {
-        if !line.starts_with("KernelPageSize:") { continue }
-        let words = line.split_whitespace()
-        if words.len() >= 2 && number_in(words[1]) > 0.0 { return number_in(words[1]) * 1_024.0 }
+pub fn page_size(auxiliary: [u8]) -> f64 {
+    let at: u64 = 0
+    while at + 16 <= auxiliary.len() {
+        if word_at(auxiliary, at) == PAGE_SIZE_KEY { return word_at(auxiliary, at + 8).to_f64() }
+        at += 16
     }
     4_096.0
+}
+
+priv fn word_at(bytes: [u8], at: u64) -> u64 {
+    let word: u64 = 0
+    for i in 0u64..8 { word = word | (bytes[at + i].to_u64() << (i * 8)) }
+    word
 }
 
 priv fn temperatures() -> Vec<Raw> needs { std.sys.Fs } {
@@ -71,9 +78,10 @@ priv fn add_temperature(mut all: Vec<Raw>, chip: str, sensor: str, text: str) {
     }
 }
 
-priv fn read(path: str) -> str needs { std.sys.Fs } {
-    let bytes = std.sys.Fs.read_regular_bounded(path, MOST_BYTES) catch { std.sys.IoError { .. } => std.bytes.Bytes.new() }
-    std.text.from_utf8_lossy(bytes.view_of())
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.text.from_utf8_lossy(read_bytes(path).view_of()) }
+
+priv fn read_bytes(path: str) -> std.bytes.Bytes needs { std.sys.Fs } {
+    std.sys.Fs.read_regular_bounded(path, MOST_BYTES) catch { std.sys.IoError { .. } => std.bytes.Bytes.new() }
 }
 
 priv fn names_in(path: str) -> Vec<str> needs { std.sys.Fs } {

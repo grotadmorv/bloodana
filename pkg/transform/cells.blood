@@ -1,0 +1,95 @@
+namespace transform
+
+priv fn compile(text: str) -> pattern.Pattern fails { Invalid } {
+    pattern.Pattern.compile(text) catch { pattern.Invalid { reason } => fail Invalid { reason: "invalid pattern: $reason" } }
+}
+
+priv fn cell_text(cell: frame.Cell) -> str {
+    match cell {
+        .Null => ""
+        .Number { value } => number_text(value)
+        .Text { value } => value.clone()
+        .Truth { value } => if value { "true" } else { "false" }
+        .Time { ms } => "$ms"
+    }
+}
+
+priv fn number_text(value: f64) -> str {
+    if value == std.f64.floor(value) && std.f64.abs(value) < 1_000_000_000_000_000.0 { return "${value.to_i64()}" }
+    "$value"
+}
+
+priv fn compare(left: frame.Cell, right: frame.Cell) -> std.Ordering {
+    match (left, right) {
+        (.Null, .Null) => .Equal
+        (.Null, _) => .Less
+        (_, .Null) => .Greater
+        (.Text { value: a }, .Text { value: b }) => a.cmp(b)
+        _ => compare_numbers(left.as_number() ?? 0.0, right.as_number() ?? 0.0)
+    }
+}
+
+priv fn compare_numbers(a: f64, b: f64) -> std.Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+priv fn text_of(value: str) -> frame.Cell { .Text { value: value.clone() } }
+
+priv fn number_of(value: f64) -> frame.Cell { .Number { value } }
+
+priv fn kind_of(cells: [frame.Cell]) -> frame.Kind {
+    let kind: Option<frame.Kind> = .None
+    for cell in cells {
+        let own: frame.Kind = match cell {
+            .Null => continue
+            .Number { .. } => .Number
+            .Text { .. } => .Text
+            .Truth { .. } => .Truth
+            .Time { .. } => .Time
+        }
+        if kind is .Some(known) { if known != own { return .Text } }
+        kind = .Some(own)
+    }
+    kind ?? .Number
+}
+
+priv fn index_of(table: frame.Table, name: str) -> Option<u64> {
+    for i in 0..table.fields.len() {
+        if table.fields[i].name == name || table.fields[i].title() == name { return .Some(i) }
+    }
+    .None
+}
+
+priv fn key_of(table: frame.Table, columns: [u64], row: u64) -> str {
+    let parts = [cell_text(table.fields[column].cell(row)) for column in columns]
+    std.json.encode(parts)
+}
+
+priv fn with_fields(table: frame.Table, move fields: Vec<frame.Field>) -> frame.Table {
+    frame.Table { source: table.source.clone(), name: table.name.clone(), fields }
+}
+
+priv struct Groups {
+    keys: Map<str, u64>
+    rows: Vec<Vec<u64>>
+}
+
+priv fn group_rows(table: frame.Table, columns: [u64]) -> Vec<Vec<u64>> {
+    let groups = Groups { keys: Map.new(), rows: [] }
+    for row in 0..table.rows() {
+        let key = key_of(table, columns, row)
+        if groups.keys.lookup(key) is .Some(at) {
+            groups.rows[at].push(row)
+        } else {
+            groups.keys.insert(move key, groups.rows.len())
+            groups.rows.push([row])
+        }
+    }
+    groups.rows.clone()
+}
+
+priv fn columns_of(table: frame.Table, names: [str]) -> Vec<u64> {
+    let columns: Vec<u64> = []
+    for name in names { if index_of(table, name) is .Some(at) { columns.push(at) } }
+    columns
+}

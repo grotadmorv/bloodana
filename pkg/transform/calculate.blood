@@ -1,0 +1,179 @@
+namespace transform
+
+@derive(Copy, Eq, Show)
+pub enum BinaryOperation { Add, Subtract, Multiply, Divide, Remainder }
+
+@derive(Copy, Eq, Show)
+pub enum UnaryOperation { Abs, Exp, Ln, Floor, Ceil }
+
+@derive(Copy, Eq, Show)
+pub enum Alignment { Trailing, Centered }
+
+@derive(Eq, Show)
+pub enum Operand { Field { name: str }, Constant { value: f64 } }
+
+@derive(Eq, Show)
+pub enum CalculatedMode {
+    ReduceRow { fields: Vec<str>, calculation: frame.Calculation }
+    Binary { left: Operand, operation: BinaryOperation, right: Operand }
+    Unary { field: str, operation: UnaryOperation }
+    Cumulative { field: str, calculation: frame.Calculation }
+    Window { field: str, calculation: frame.Calculation, size: u64, alignment: Alignment }
+    RowIndex { percentile: bool }
+}
+
+@derive(Eq, Show)
+pub struct Calculated {
+    pub mode: CalculatedMode
+    pub alias: str
+    pub replace: bool
+}
+
+priv fn calculate(table: frame.Table, calculation: Calculated) -> frame.Table fails { Invalid } {
+    let (name, values) = compute(table, calculation.mode)?
+    let title = if calculation.alias.is_empty() { name } else { calculation.alias.clone() }
+    let added = frame.Field.new(title, .Number, [frame.Cell.of(value) for value in values])
+    let fields: Vec<frame.Field> = []
+    for field in table.fields {
+        if !calculation.replace || field.kind == .Time { fields.push(field.clone()) }
+    }
+    fields.push(added)
+    with_fields(table, fields)
+}
+
+priv fn compute(table: frame.Table, mode: CalculatedMode) -> (str, Vec<Option<f64>>) fails { Invalid } {
+    match mode {
+        .ReduceRow { fields, calculation } => (calculation.name(), reduce_rows(table, fields, calculation))
+        .Binary { left, operation, right } => {
+            let lefts = operand(table, left)?
+            let rights = operand(table, right)?
+            let values = [combine(lefts[row], operation, rights[row]) for row in 0..table.rows()]
+            ("${operand_name(left)} ${symbol(operation)} ${operand_name(right)}", values)
+        }
+        .Unary { field, operation } => {
+            let values = [change(value, operation) for value in numbers(table, field)?]
+            ("${unary_name(operation)} $field", values)
+        }
+        .Cumulative { field, calculation } => {
+            let values = numbers(table, field)?
+            ("cumulative ${calculation.name()} $field", cumulate(values, calculation))
+        }
+        .Window { field, calculation, size, alignment } => {
+            if size == 0 { fail Invalid { reason: "a window holds at least one row" } }
+            let values = numbers(table, field)?
+            let rows = values.len()
+            let moved = [calculation.apply(window_at(values, row, size, alignment)) for row in 0..rows]
+            ("window ${calculation.name()} $field", moved)
+        }
+        .RowIndex { percentile } => ("Row", row_indexes(table.rows(), percentile))
+    }
+}
+
+priv fn reduce_rows(table: frame.Table, names: [str], calculation: frame.Calculation) -> Vec<Option<f64>> {
+    let columns = columns_of(table, names)
+    if names.is_empty() {
+        columns = [i for i in 0..table.fields.len() if table.fields[i].kind == .Number]
+    }
+    let values: Vec<Option<f64>> = []
+    for row in 0..table.rows() {
+        values.push(calculation.apply([table.fields[column].cell(row).as_number() for column in columns]))
+    }
+    values
+}
+
+priv fn cumulate(values: [Option<f64>], calculation: frame.Calculation) -> Vec<Option<f64>> {
+    let results: Vec<Option<f64>> = []
+    let sum: f64 = 0.0
+    let count: f64 = 0.0
+    for value in values {
+        if value is .Some(x) {
+            sum = sum + x
+            count = count + 1.0
+        }
+        if calculation == .Mean {
+            results.push(if count == 0.0 { .None } else { .Some(sum / count) })
+        } else {
+            results.push(.Some(sum))
+        }
+    }
+    results
+}
+
+priv fn window_at(values: [Option<f64>], row: u64, size: u64, alignment: Alignment) -> Vec<Option<f64>> {
+    let after = if alignment == .Trailing { 0 } else { (size - 1) / 2 }
+    let before = size - 1 - after
+    let start = if row > before { row - before } else { 0 }
+    let end = std.num.min(row + after + 1, values.len())
+    values[start..end].to_vec()
+}
+
+priv fn row_indexes(rows: u64, percentile: bool) -> Vec<Option<f64>> {
+    let indexes: Vec<Option<f64>> = []
+    for row in 0..rows {
+        let index = row.to_f64()
+        indexes.push(.Some(if percentile { index / rows.to_f64() } else { index }))
+    }
+    indexes
+}
+
+priv fn numbers(table: frame.Table, name: str) -> Vec<Option<f64>> fails { Invalid } {
+    let .Some(field) = table.field(name) else { fail Invalid { reason: "there is no field named $name" } }
+    [field.cell(row).as_number() for row in 0..table.rows()]
+}
+
+priv fn operand(table: frame.Table, chosen: Operand) -> Vec<Option<f64>> fails { Invalid } {
+    match chosen {
+        .Field { name } => numbers(table, name)?
+        .Constant { value } => Vec.filled<Option<f64>>(table.rows(), .Some(value))
+    }
+}
+
+priv fn operand_name(chosen: Operand) -> str {
+    match chosen {
+        .Field { name } => name.clone()
+        .Constant { value } => number_text(value)
+    }
+}
+
+priv fn combine(left: Option<f64>, operation: BinaryOperation, right: Option<f64>) -> Option<f64> {
+    let .Some(a) = left else { return .None }
+    let .Some(b) = right else { return .None }
+    match operation {
+        .Add => .Some(a + b)
+        .Subtract => .Some(a - b)
+        .Multiply => .Some(a * b)
+        .Divide => if b == 0.0 { .None } else { .Some(a / b) }
+        .Remainder => if b == 0.0 { .None } else { .Some(std.f64.rem_euclid(a, b)) }
+    }
+}
+
+priv fn symbol(operation: BinaryOperation) -> str {
+    match operation {
+        .Add => "+"
+        .Subtract => "-"
+        .Multiply => "*"
+        .Divide => "/"
+        .Remainder => "%"
+    }
+}
+
+priv fn change(value: Option<f64>, operation: UnaryOperation) -> Option<f64> {
+    let .Some(x) = value else { return .None }
+    .Some(match operation {
+        .Abs => std.f64.abs(x)
+        .Exp => std.f64.exp(x)
+        .Ln => std.f64.ln(x)
+        .Floor => std.f64.floor(x)
+        .Ceil => std.f64.ceil(x)
+    })
+}
+
+priv fn unary_name(operation: UnaryOperation) -> str {
+    match operation {
+        .Abs => "abs"
+        .Exp => "exp"
+        .Ln => "ln"
+        .Floor => "floor"
+        .Ceil => "ceil"
+    }
+}

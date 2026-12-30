@@ -1,0 +1,74 @@
+namespace transform
+
+priv const HIGHEST_DEGREE: u64 = 5
+priv const MOST_POINTS: u64 = 10_000
+
+priv fn trendline(tables: [frame.Table], degree: u64, points: u64) -> Vec<frame.Table> fails { Invalid } {
+    if degree == 0 || degree > HIGHEST_DEGREE { fail Invalid { reason: "the degree goes from 1 to $HIGHEST_DEGREE" } }
+    if points < 2 || points > MOST_POINTS { fail Invalid { reason: "a trendline has 2 to $MOST_POINTS points" } }
+    let all = tables.to_vec()
+    for table in tables {
+        for series in table.to_series() {
+            if fit(series, degree, points) is .Some(fitted) { all.push(frame.Table.from_series(table.source, fitted)) }
+        }
+    }
+    all
+}
+
+priv fn fit(series: frame.Series, degree: u64, points: u64) -> Option<frame.Series> {
+    let known = [point for point in series.points if point.value.is_some()]
+    if known.len() <= degree { return .None }
+    let start = known[0].at_ms.to_f64()
+    let span = known[known.len() - 1].at_ms.to_f64() - start
+    if span <= 0.0 { return .None }
+    let xs = [(point.at_ms.to_f64() - start) / span for point in known]
+    let ys = [point.value ?? 0.0 for point in known]
+    let .Some(factors) = least_squares(xs, ys, degree) else { return .None }
+    let fitted: Vec<frame.Point> = []
+    for i in 0..points {
+        let x = i.to_f64() / (points - 1).to_f64()
+        fitted.push(frame.Point { at_ms: (start + x * span).to_i64(), value: .Some(polynomial(factors, x)) })
+    }
+    .Some(frame.Series.new("${series.title()} trend", frame.Labels.empty(), fitted))
+}
+
+priv fn polynomial(factors: [f64], x: f64) -> f64 {
+    let result = 0.0
+    for i in 0..factors.len() { result = result * x + factors[factors.len() - 1 - i] }
+    result
+}
+
+priv fn least_squares(xs: [f64], ys: [f64], degree: u64) -> Option<Vec<f64>> {
+    let size = degree + 1
+    let rows: Vec<Vec<f64>> = []
+    for i in 0..size {
+        let row = Vec.filled<f64>(size + 1, 0.0)
+        for n in 0..xs.len() {
+            for j in 0..size { row[j] = row[j] + std.f64.pow(xs[n], (i + j).to_f64()) }
+            row[size] = row[size] + ys[n] * std.f64.pow(xs[n], i.to_f64())
+        }
+        rows.push(row)
+    }
+    solve(rows)
+}
+
+priv fn solve(system: [Vec<f64>]) -> Option<Vec<f64>> {
+    let rows = system.to_vec()
+    let size = rows.len()
+    for column in 0..size {
+        let best = column
+        for row in column..size {
+            if std.f64.abs(rows[row][column]) > std.f64.abs(rows[best][column]) { best = row }
+        }
+        if std.f64.abs(rows[best][column]) < 0.000000000001 { return .None }
+        let pivot = rows[best].clone()
+        rows[best] = rows[column].clone()
+        rows[column] = pivot.clone()
+        for row in 0..size {
+            if row == column { continue }
+            let factor = rows[row][column] / pivot[column]
+            for i in column..size + 1 { rows[row][i] = rows[row][i] - factor * pivot[i] }
+        }
+    }
+    .Some([rows[i][size] / rows[i][i] for i in 0..size])
+}

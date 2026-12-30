@@ -1,0 +1,108 @@
+namespace transform
+
+priv fn group_by(table: frame.Table, keys: [str], aggregates: [Aggregate]) -> frame.Table {
+    let columns = columns_of(table, keys)
+    if columns.is_empty() { return table.clone() }
+    let groups = group_rows(table, columns)
+    let fields: Vec<frame.Field> = []
+    for column in columns {
+        let field = table.fields[column].clone()
+        field.cells = [field.cell(rows[0]) for rows in groups]
+        fields.push(field)
+    }
+    for aggregate in aggregates {
+        let .Some(at) = index_of(table, aggregate.field) else { continue }
+        for calculation in aggregate.calculations {
+            let cells: Vec<frame.Cell> = []
+            for rows in groups {
+                cells.push(summarize([table.fields[at].cell(row) for row in rows], calculation))
+            }
+            fields.push(frame.Field.new("${aggregate.field} (${calculation.name()})", kind_of(cells), cells))
+        }
+    }
+    with_fields(table, fields)
+}
+
+priv fn summarize(cells: [frame.Cell], calculation: frame.Calculation) -> frame.Cell {
+    let present = [cell.clone() for cell in cells if cell != .Null]
+    match calculation {
+        .First => return if cells.is_empty() { .Null } else { cells[0].clone() }
+        .Last => return if cells.is_empty() { .Null } else { cells[cells.len() - 1].clone() }
+        .FirstNotNull => return if present.is_empty() { .Null } else { present[0].clone() }
+        .LastNotNull => return if present.is_empty() { .Null } else { present[present.len() - 1].clone() }
+        .DistinctCount => {
+            let seen: Set<str> = Set.new()
+            for cell in present { let _ = seen.insert(cell_text(cell)) }
+            return number_of(seen.len().to_f64())
+        }
+        .Count => return number_of(cells.len().to_f64())
+        _ => frame.Cell.of(calculation.apply([cell.as_number() for cell in cells]))
+    }
+}
+
+priv fn to_matrix(table: frame.Table, column: str, row: str, cell: str) -> frame.Table {
+    let .Some(columns) = index_of(table, column) else { return table.clone() }
+    let .Some(rows) = index_of(table, row) else { return table.clone() }
+    let .Some(values) = index_of(table, cell) else { return table.clone() }
+    let row_groups = group_rows(table, [rows])
+    let place: Map<u64, u64> = Map.new()
+    for i in 0..row_groups.len() { for at in row_groups[i] { place.insert(at, i) } }
+    let heads = [table.fields[rows].cell(group[0]) for group in row_groups]
+    let fields: Vec<frame.Field> = [frame.Field.new("$row\\$column", table.fields[rows].kind, heads)]
+    for group in group_rows(table, [columns]) {
+        let cells = Vec.filled<frame.Cell>(row_groups.len(), .Null)
+        for at in group { cells[place.lookup(at) ?? 0] = table.fields[values].cell(at) }
+        fields.push(frame.Field.new(cell_text(table.fields[columns].cell(group[0])), table.fields[values].kind, cells))
+    }
+    with_fields(table, fields)
+}
+
+priv fn partition(tables: [frame.Table], keys: [str]) -> Vec<frame.Table> {
+    let parts: Vec<frame.Table> = []
+    for table in tables {
+        let columns = columns_of(table, keys)
+        if columns.is_empty() {
+            parts.push(table.clone())
+            continue
+        }
+        for rows in group_rows(table, columns) {
+            let part = table.pick_rows(rows)
+            part.name = std.text.join([cell_text(table.fields[column].cell(rows[0])) for column in columns], " ")
+            parts.push(part)
+        }
+    }
+    parts
+}
+
+priv fn reduce(tables: [frame.Table], calculations: [frame.Calculation], keep_shape: bool) -> Vec<frame.Table> {
+    if keep_shape {
+        let calculation = if calculations.is_empty() { frame.Calculation.LastNotNull } else { calculations[0] }
+        return [reduce_fields(table, calculation) for table in tables]
+    }
+    let names: Vec<frame.Cell> = []
+    let columns = Vec.filled<Vec<frame.Cell>>(calculations.len(), [])
+    for table in tables {
+        for field in table.fields {
+            if field.kind == .Time { continue }
+            names.push(text_of(field.title()))
+            for i in 0..calculations.len() { columns[i].push(summarize(field.cells, calculations[i])) }
+        }
+    }
+    let fields: Vec<frame.Field> = [frame.Field.new("Field", .Text, names)]
+    for i in 0..calculations.len() {
+        fields.push(frame.Field.new(calculations[i].title(), kind_of(columns[i]), columns[i]))
+    }
+    [frame.Table.new(if tables.is_empty() { "" } else { tables[0].source }, fields)]
+}
+
+priv fn reduce_fields(table: frame.Table, calculation: frame.Calculation) -> frame.Table {
+    let fields: Vec<frame.Field> = []
+    for field in table.fields {
+        if field.kind == .Time { continue }
+        let reduced = field.clone()
+        reduced.cells = [summarize(field.cells, calculation)]
+        reduced.kind = kind_of(reduced.cells)
+        fields.push(reduced)
+    }
+    with_fields(table, fields)
+}

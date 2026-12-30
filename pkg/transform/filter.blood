@@ -1,0 +1,86 @@
+namespace transform
+
+@derive(Eq, Show)
+pub enum Test {
+    IsNull
+    IsNotNull
+    Equal { value: str }
+    NotEqual { value: str }
+    Regex { pattern: str }
+    Contains { value: str }
+    NotContains { value: str }
+    Greater { value: f64 }
+    GreaterOrEqual { value: f64 }
+    Lower { value: f64 }
+    LowerOrEqual { value: f64 }
+    Between { low: f64, high: f64 }
+}
+
+@derive(Eq, Show)
+pub struct RowCondition {
+    pub field: str
+    pub test_is: Test
+}
+
+priv fn filter_by_source(tables: [frame.Table], text: str) -> Vec<frame.Table> fails { Invalid } {
+    let wanted = compile("^(?:$text)$$")?
+    [table.clone() for table in tables if wanted.is_match(table.source)]
+}
+
+priv fn filter_fields(tables: [frame.Table], text: str, names: Vec<str>) -> Vec<frame.Table> fails { Invalid } {
+    let wanted = compile(text)?
+    let kept: Vec<frame.Table> = []
+    for table in tables {
+        let fields: Vec<frame.Field> = []
+        for field in table.fields {
+            let matches = !text.is_empty() && wanted.is_match(field.title())
+            if matches || names.contains(field.name) || names.contains(field.title()) { fields.push(field.clone()) }
+        }
+        if !fields.is_empty() { kept.push(with_fields(table, fields)) }
+    }
+    kept
+}
+
+priv fn filter_by_value(table: frame.Table, conditions: [RowCondition], all: bool, exclude: bool) -> frame.Table
+    fails { Invalid } {
+    let known: Vec<RowCondition> = [c.clone() for c in conditions if index_of(table, c.field).is_some()]
+    if known.is_empty() { return table.clone() }
+    let rows: Vec<u64> = []
+    for row in 0..table.rows() {
+        let held: u64 = 0
+        for condition in known {
+            let at = index_of(table, condition.field) ?? 0
+            if holds(condition.test_is, table.fields[at].cell(row))? { held += 1 }
+        }
+        let matches = if all { held == known.len() } else { held > 0 }
+        if matches != exclude { rows.push(row) }
+    }
+    table.pick_rows(rows)
+}
+
+priv fn holds(chosen: Test, cell: frame.Cell) -> bool fails { Invalid } {
+    let number = cell.as_number() ?? std.f64.NAN
+    match chosen {
+        .IsNull => cell == .Null
+        .IsNotNull => cell != .Null
+        .Equal { value } => equals(cell, value)
+        .NotEqual { value } => !equals(cell, value)
+        .Regex { pattern } => compile(pattern)?.is_match(cell_text(cell))
+        .Contains { value } => contains(cell, value)
+        .NotContains { value } => !contains(cell, value)
+        .Greater { value } => number > value
+        .GreaterOrEqual { value } => number >= value
+        .Lower { value } => number < value
+        .LowerOrEqual { value } => number <= value
+        .Between { low, high } => number >= low && number <= high
+    }
+}
+
+priv fn equals(cell: frame.Cell, text: str) -> bool {
+    if cell is .Number { value } { return value == (std.num.parse_f64(text) ?? std.f64.NAN) }
+    cell != .Null && cell_text(cell) == text
+}
+
+priv fn contains(cell: frame.Cell, text: str) -> bool {
+    std.text.lower(cell_text(cell)).contains(std.text.lower(text))
+}

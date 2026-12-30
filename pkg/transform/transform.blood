@@ -1,0 +1,89 @@
+namespace transform
+
+@derive(Eq, Show)
+pub struct Invalid { pub reason: str }
+
+@derive(Eq, Show)
+pub struct SortKey {
+    pub field: str
+    pub descending: bool
+}
+
+@derive(Eq, Show)
+pub struct Rename {
+    pub field: str
+    pub to: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum JoinMode { Inner, Outer }
+
+@derive(Copy, Eq, Show)
+pub enum LabelsMode { Columns, Rows }
+
+@derive(Eq, Show)
+pub struct Aggregate {
+    pub field: str
+    pub calculations: Vec<frame.Calculation>
+}
+
+@derive(Eq, Show)
+pub enum Transform {
+    Calculate { calculation: Calculated }
+    Concatenate
+    Convert { field: str, kind: frame.Kind }
+    ExtractFields { field: str, keep: bool }
+    FilterBySource { pattern: str }
+    FilterByValue { conditions: Vec<RowCondition>, all: bool, exclude: bool }
+    FilterFields { pattern: str, names: Vec<str> }
+    GroupBy { keys: Vec<str>, aggregates: Vec<Aggregate> }
+    GroupToMatrix { column: str, row: str, cell: str }
+    Histogram { size: Option<f64>, offset: f64, combine: bool }
+    JoinByField { field: str, mode: JoinMode }
+    LabelsToFields { mode: LabelsMode, value_label: str }
+    Limit { rows: u64 }
+    Merge
+    Organize { order: Vec<str>, hidden: Vec<str>, renames: Vec<Rename> }
+    PartitionByValues { keys: Vec<str> }
+    Reduce { calculations: Vec<frame.Calculation>, keep_shape: bool }
+    RenameByRegex { pattern: str, template: str }
+    RowsToFields { name: str, value: str }
+    SeriesToRows
+    SortBy { key: SortKey }
+    Transpose
+    Trendline { degree: u64, points: u64 }
+}
+
+pub fn Transform.apply(chosen: Transform, tables: [frame.Table]) -> Vec<frame.Table> fails { Invalid } {
+    match chosen {
+        .Calculate { calculation } => [calculate(table, calculation)? for table in tables]
+        .Concatenate => concatenate(tables)
+        .Convert { field, kind } => [convert(table, field, kind) for table in tables]
+        .ExtractFields { field, keep } => [extract_fields(table, field, keep) for table in tables]
+        .FilterBySource { pattern } => filter_by_source(tables, pattern)?
+        .FilterByValue { conditions, all, exclude } => [filter_by_value(table, conditions, all, exclude)? for table in tables]
+        .FilterFields { pattern, names } => filter_fields(tables, pattern, names)?
+        .GroupBy { keys, aggregates } => [group_by(table, keys, aggregates) for table in tables]
+        .GroupToMatrix { column, row, cell } => [to_matrix(table, column, row, cell) for table in tables]
+        .Histogram { size, offset, combine } => histogram(tables, size, offset, combine)?
+        .JoinByField { field, mode } => join_by_field(tables, field, mode)
+        .LabelsToFields { mode, value_label } => labels_to_fields(tables, mode, value_label)
+        .Limit { rows } => [table.pick_rows([row for row in 0..std.num.min(rows, table.rows())]) for table in tables]
+        .Merge => merge(tables)
+        .Organize { order, hidden, renames } => [organize(table, order, hidden, renames) for table in tables]
+        .PartitionByValues { keys } => partition(tables, keys)
+        .Reduce { calculations, keep_shape } => reduce(tables, calculations, keep_shape)
+        .RenameByRegex { pattern, template } => rename_by_regex(tables, pattern, template)?
+        .RowsToFields { name, value } => [rows_to_fields(table, name, value) for table in tables]
+        .SeriesToRows => series_to_rows(tables)
+        .SortBy { key } => [sort_by(table, key) for table in tables]
+        .Transpose => [transpose(table) for table in tables]
+        .Trendline { degree, points } => trendline(tables, degree, points)?
+    }
+}
+
+pub fn apply_all(transforms: [Transform], tables: [frame.Table]) -> Vec<frame.Table> fails { Invalid } {
+    let current = tables.to_vec()
+    for chosen in transforms { current = chosen.apply(current)? }
+    current
+}

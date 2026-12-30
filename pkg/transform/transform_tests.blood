@@ -1,0 +1,206 @@
+namespace transform
+
+priv fn numbers_field(name: str, values: [f64]) -> frame.Field {
+    frame.Field.new(name, .Number, [number_of(value) for value in values])
+}
+
+priv fn texts_field(name: str, values: [str]) -> frame.Field {
+    frame.Field.new(name, .Text, [text_of(value) for value in values])
+}
+
+priv fn times_field(values: [i64]) -> frame.Field {
+    frame.Field.new(frame.TIME, .Time, [frame.Cell.Time { ms: value } for value in values])
+}
+
+priv fn table(move fields: Vec<frame.Field>) -> frame.Table { frame.Table.new("A", fields) }
+
+priv fn show(shown: frame.Table) -> str {
+    let lines: Vec<str> = [std.text.join([field.title() for field in shown.fields], "|")]
+    for row in 0..shown.rows() {
+        lines.push(std.text.join([cell_text(field.cell(row)) for field in shown.fields], "|"))
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn run_one(chosen: Transform, tables: [frame.Table]) -> str fails { Invalid } {
+    std.text.join([show(made) for made in chosen.apply(tables)?], "\n--\n")
+}
+
+priv fn servers() -> frame.Table {
+    table([
+        texts_field("Server", ["1", "3", "2", "3", "3", "2", "1", "2", "1"])
+        numbers_field("Temp", [80.0, 62.0, 90.0, 55.0, 62.0, 88.0, 80.0, 88.0, 86.0])
+        texts_field("Status", ["Shutdown", "OK", "Overload", "OK", "Rebooting", "OK", "OK", "OK", "OK"])
+    ])
+}
+
+test "group by keeps one row per key" {
+    let chosen = Transform.GroupBy {
+        keys: ["Server"]
+        aggregates: [
+            Aggregate { field: "Temp", calculations: [.Mean, .Count] }
+            Aggregate { field: "Status", calculations: [.Last] }
+        ]
+    }
+    let made = chosen.apply([servers()])?
+    assert made[0].rows() == 3
+    assert [cell_text(cell) for cell in made[0].fields[0].cells] == ["1", "3", "2"]
+    assert made[0].fields[1].cell(0) == number_of(82.0)
+    assert made[0].fields[2].cell(1) == number_of(3.0)
+    assert made[0].fields[3].cell(1) == text_of("Rebooting")
+}
+
+test "grouping to matrix leaves missing cells empty" {
+    let source = table([
+        texts_field("Server", ["1", "2", "3"])
+        numbers_field("Temp", [82.0, 88.6, 59.6])
+        texts_field("Status", ["OK", "OK", "Shutdown"])
+    ])
+    let chosen = Transform.GroupToMatrix { column: "Status", row: "Server", cell: "Temp" }
+    assert run_one(chosen, [source])? == "Server\\Status|OK|Shutdown\n1|82|\n2|88.6|\n3||59.6"
+}
+
+test "merge lines up the rows that agree" {
+    let first = table([times_field([20, 10]), texts_field("Job", ["node", "postgre"]), numbers_field("Uptime", [5.0, 6.0])])
+    let second = table([times_field([20, 10]), texts_field("Job", ["node", "postgre"]), numbers_field("Errors", [15.0, 5.0])])
+    assert run_one(.Merge, [first, second])? == "Time|Job|Uptime|Errors\n20|node|5|15\n10|postgre|6|5"
+}
+
+test "join by field" {
+    let first = table([times_field([10, 20, 30]), numbers_field("a", [1.0, 2.0, 3.0])])
+    let second = table([times_field([20, 30, 40]), numbers_field("b", [5.0, 6.0, 7.0])])
+    let inner = Transform.JoinByField { field: "", mode: .Inner }
+    let outer = Transform.JoinByField { field: "Time", mode: .Outer }
+    assert run_one(inner, [first.clone(), second.clone()])? == "Time|a|b\n20|2|5\n30|3|6"
+    assert run_one(outer, [first, second])? == "Time|a|b\n10|1|\n20|2|5\n30|3|6\n40||7"
+}
+
+priv fn labelled(server: str, value: f64) -> frame.Table {
+    let labels = frame.Labels.from_pairs([("Server", server.clone()), ("Datacenter", "EU")])
+    frame.Table.from_series("A", frame.Series.new("up", labels, [frame.Point { at_ms: 10, value: .Some(value) }]))
+}
+
+test "labels to fields" {
+    let tables = [labelled("a", 1.0), labelled("b", 2.0)]
+    let columns = Transform.LabelsToFields { mode: .Columns, value_label: "" }.apply(tables)?
+    assert columns.len() == 1 && columns[0].rows() == 2 && columns[0].fields.len() == 4
+    let named = Transform.LabelsToFields { mode: .Columns, value_label: "Server" }
+    assert run_one(named, tables)? == "Time|Datacenter|a|b\n10|EU|1|2"
+    let rows = Transform.LabelsToFields { mode: .Rows, value_label: "" }
+    assert run_one(rows, tables)? == "label|value\nDatacenter|EU\nServer|a\n--\nlabel|value\nDatacenter|EU\nServer|b"
+}
+
+test "series to rows puts the newest first" {
+    let first = table([times_field([10, 30]), numbers_field("Temperature", [19.0, 25.0])])
+    let second = table([times_field([20]), numbers_field("Humidity", [33.0])])
+    assert run_one(.SeriesToRows, [first, second])? == "Time|Metric|Value\n30|Temperature|25\n20|Humidity|33\n10|Temperature|19"
+}
+
+test "reduce to rows or in place" {
+    let source = table([times_field([10, 20]), numbers_field("Temp", [12.3, 15.4]), numbers_field("Uptime", [5.0, 9.0])])
+    let rows = Transform.Reduce { calculations: [.First, .Last], keep_shape: false }
+    assert run_one(rows, [source.clone()])? == "Field|First|Last\nTemp|12.3|15.4\nUptime|5|9"
+    let fields = Transform.Reduce { calculations: [.Last], keep_shape: true }
+    assert run_one(fields, [source])? == "Temp|Uptime\n15.4|9"
+}
+
+test "transpose and rows to fields" {
+    let source = table([texts_field("env", ["prod", "dev"]), numbers_field("January", [1.0, 3.0]), numbers_field("February", [2.0, 4.0])])
+    assert run_one(.Transpose, [source])? == "Field|prod|dev\nJanuary|1|3\nFebruary|2|4"
+    let people = table([texts_field("Name", ["A", "B"]), texts_field("DataCenter", ["US", "EU"]), numbers_field("Value", [100.0, 200.0])])
+    let made = Transform.RowsToFields { name: "", value: "" }.apply([people])?
+    assert made[0].fields.len() == 2 && made[0].fields[1].cell(0) == number_of(200.0)
+    assert made[0].fields[0].labels.get("DataCenter") == .Some("US")
+}
+
+test "partition by values" {
+    let source = table([texts_field("Region", ["US", "EU", "US"]), numbers_field("Value", [1.0, 2.0, 3.0])])
+    let made = Transform.PartitionByValues { keys: ["Region"] }.apply([source])?
+    assert made.len() == 2 && made[0].name == "US" && made[0].rows() == 2 && made[1].name == "EU"
+}
+
+priv fn kept(chosen: Transform) -> u64 fails { Invalid } { chosen.apply([servers()])?[0].rows() }
+
+test "filter by value" {
+    let low = RowCondition { field: "Temp", test_is: .Lower { value: 80.0 } }
+    let ok = RowCondition { field: "Status", test_is: .Contains { value: "ok" } }
+    assert kept(.FilterByValue { conditions: [low.clone()], all: true, exclude: false })? == 3
+    assert kept(.FilterByValue { conditions: [low.clone()], all: true, exclude: true })? == 6
+    assert kept(.FilterByValue { conditions: [low.clone(), ok.clone()], all: true, exclude: false })? == 2
+    assert kept(.FilterByValue { conditions: [low, ok], all: false, exclude: false })? == 7
+}
+
+test "each condition" {
+    assert holds(.IsNull, .Null)? && holds(.IsNotNull, text_of("a"))?
+    assert holds(.Equal { value: "5" }, number_of(5.0))? && holds(.NotEqual { value: "5" }, number_of(6.0))?
+    assert holds(.Between { low: 1.0, high: 3.0 }, number_of(3.0))? && !holds(.Greater { value: 1.0 }, .Null)?
+    assert holds(.Regex { pattern: "^a.c$$" }, text_of("abc"))?
+    assert (try holds(.Regex { pattern: "(" }, text_of("abc"))).is_err()
+}
+
+priv fn last(move mode: CalculatedMode) -> str {
+    let source = table([numbers_field("a", [1.0, 2.0, 3.0, 4.0]), numbers_field("b", [10.0, 0.0, 30.0, 40.0])])
+    let made = Transform.Calculate { calculation: Calculated { mode, alias: "x", replace: true } }
+    run_one(made, [source]) ?? "failed"
+}
+
+test "calculated fields" {
+    let a: Operand = .Field { name: "a" }
+    let b: Operand = .Field { name: "b" }
+    assert last(.Binary { left: a.clone(), operation: .Add, right: b.clone() }) == "x\n11\n2\n33\n44"
+    assert last(.Binary { left: a.clone(), operation: .Divide, right: b }) == "x\n0.1\n\n0.1\n0.1"
+    assert last(.Binary { left: a, operation: .Multiply, right: .Constant { value: 2.0 } }) == "x\n2\n4\n6\n8"
+    assert last(.ReduceRow { fields: [], calculation: .Max }) == "x\n10\n2\n30\n40"
+    assert last(.Cumulative { field: "a", calculation: .Total }) == "x\n1\n3\n6\n10"
+    assert last(.Cumulative { field: "a", calculation: .Mean }) == "x\n1\n1.5\n2\n2.5"
+    assert last(.Window { field: "a", calculation: .Mean, size: 2, alignment: .Trailing }) == "x\n1\n1.5\n2.5\n3.5"
+    assert last(.Window { field: "a", calculation: .Mean, size: 3, alignment: .Centered }) == "x\n1.5\n2\n3\n3.5"
+    assert last(.RowIndex { percentile: true }) == "x\n0\n0.25\n0.5\n0.75"
+    assert last(.Unary { field: "missing", operation: .Abs }) == "failed"
+}
+
+test "histogram counts every value once" {
+    let first = table([numbers_field("A", [1.0, 2.0, 3.0, 4.0, 5.0]), numbers_field("B", [3.0, 4.0, 5.0, 6.0, 7.0])])
+    let chosen = Transform.Histogram { size: .Some(1.0), offset: 0.0, combine: false }
+    assert run_one(chosen, [first.clone()])? == "xMin|xMax|A|B\n1|2|1|0\n2|3|1|0\n3|4|1|1\n4|5|1|1\n5|6|1|1\n6|7|0|1\n7|8|0|1"
+    let combined = Transform.Histogram { size: .Some(10.0), offset: 0.0, combine: true }
+    assert run_one(combined, [first.clone()])? == "xMin|xMax|Count\n0|10|10"
+    assert (try Transform.Histogram { size: .Some(0.0), offset: 0.0, combine: false }.apply([first.clone()])).is_err()
+    assert (try Transform.Histogram { size: .Some(0.000001), offset: 0.0, combine: false }.apply([first])).is_err()
+}
+
+test "sort, limit, organize, rename" {
+    let source = table([texts_field("n", ["b", "a", "c"]), numbers_field("v", [2.0, 3.0, 1.0])])
+    let sorted = Transform.SortBy { key: SortKey { field: "v", descending: true } }
+    assert run_one(sorted, [source.clone()])? == "n|v\na|3\nb|2\nc|1"
+    assert run_one(.Limit { rows: 1 }, [source.clone()])? == "n|v\nb|2"
+    assert run_one(.Limit { rows: 99 }, [source.clone()])? == "n|v\nb|2\na|3\nc|1"
+    let tidy = Transform.Organize { order: ["v"], hidden: [], renames: [Rename { field: "n", to: "name" }] }
+    assert run_one(tidy, [source.clone()])? == "v|name\n2|b\n3|a\n1|c"
+    let renamed = Transform.RenameByRegex { pattern: "^(.)$$", template: "field-$$1" }
+    assert run_one(renamed, [source])? == "field-n|field-v\nb|2\na|3\nc|1"
+}
+
+test "convert and extract" {
+    let source = table([texts_field("t", ["12", "x"]), texts_field("j", ["{\"a\":1,\"b\":\"z\"}", "a=5 c=\"d\""])])
+    let converted = Transform.Convert { field: "t", kind: .Number }.apply([source.clone()])?
+    assert converted[0].fields[0].cells == [number_of(12.0), .Null]
+    let extracted = Transform.ExtractFields { field: "j", keep: false }
+    assert run_one(extracted, [source])? == "a|b|c\n1|z|\n5||d"
+}
+
+test "a trendline finds the line" {
+    let source = table([times_field([0, 10, 20]), numbers_field("v", [1.0, 3.0, 5.0])])
+    let made = Transform.Trendline { degree: 1, points: 2 }.apply([source.clone()])?
+    let fitted = made[1].fields[1].numbers()
+    assert std.f64.abs((fitted[0] ?? 0.0) - 1.0) < 0.000001 && std.f64.abs((fitted[1] ?? 0.0) - 5.0) < 0.000001
+    assert (try Transform.Trendline { degree: 9, points: 2 }.apply([source])).is_err()
+}
+
+test "an empty input stays harmless" {
+    let empty = frame.Table.new("A", [])
+    for chosen in [Transform.Merge, .Concatenate, .SeriesToRows, .Transpose, .Limit { rows: 3 }] {
+        assert (try chosen.apply([])).is_ok()
+        assert (try chosen.apply([empty.clone()])).is_ok()
+    }
+}

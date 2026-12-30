@@ -1,0 +1,103 @@
+namespace contact
+
+priv const PAGERDUTY_URL: str = "https://events.pagerduty.com/v2/enqueue"
+priv const PUSHOVER_URL: str = "https://api.pushover.net/1/messages.json"
+
+priv fn to_pagerduty(letter: Letter) -> Outgoing needs { template.Zones } {
+    let alerts = letter.delivery.notification.alerts
+    let firing = [alert.clone() for alert in alerts if alert.firing]
+    let resolved = [alert.clone() for alert in alerts if !alert.firing]
+    let severity = std.text.lower(written(letter, "severity").trim())
+    let details = filled([
+        ("firing", shorten(alerts_text(letter, firing), 100_000)), ("resolved", shorten(alerts_text(letter, resolved), 100_000))
+        ("num_firing", "${firing.len()}"), ("num_resolved", "${resolved.len()}")
+    ])
+    let summary = shorten(written(letter, "summary"), 1_024)
+    let payload = object([
+        ("summary", text(if summary.trim().is_empty() { "Alert" } else { summary })), ("source", text(written(letter, "source")))
+        ("severity", text(if ["critical", "error", "warning", "info"].to_vec().contains(severity) { severity } else { "critical" }))
+        ("component", text(written(letter, "component"))), ("group", text(written(letter, "group"))), ("class", text(written(letter, "class")))
+        ("custom_details", details)
+    ])
+    let url = setting(letter, "url")
+    post_json(if url.is_empty() { PAGERDUTY_URL } else { url }, object([
+        ("routing_key", text(setting(letter, "integrationKey"))), ("dedup_key", text(incident_key(letter)))
+        ("event_action", text(if is_firing(letter) { "trigger" } else { "resolve" })), ("payload", payload)
+        ("client", text(written(letter, "client"))), ("client_url", text(written(letter, "client_url")))
+    ]))
+}
+
+priv fn to_opsgenie(letter: Letter) -> Option<Outgoing> needs { template.Zones } {
+    let url = setting(letter, "apiUrl")
+    let key = incident_key(letter)
+    let headers: Vec<(str, str)> = [("Content-Type", "application/json"), ("Authorization", "GenieKey ${setting(letter, "apiKey")}")]
+    if !is_firing(letter) {
+        if !is_on(letter, "autoClose") { return .None }
+        return .Some(Outgoing { headers, ..post_json("$url/$key/close?identifierType=alias", filled([("source", "Bloodana")])) })
+    }
+    let common = shared_labels([alert.labels.clone() for alert in letter.delivery.notification.alerts])
+    let sent = setting(letter, "sendTagsAs")
+    let title = shorten(written(letter, "message"), 130)
+    let entries: Vec<(str, std.json.Value)> = [
+        ("message", text(if title.trim().is_empty() { "Alert" } else { title })), ("alias", text(key)), ("source", text("Bloodana"))
+        ("description", text(shorten(written(letter, "description"), 15_000)))
+    ]
+    if sent != "details" { entries.push(("tags", list(tags_of(common)))) }
+    if sent != "tags" { entries.push(("details", labels_document(common))) }
+    if priority_of(letter) is .Some(priority) { entries.push(("priority", text(priority))) }
+    .Some(Outgoing { headers, ..post_json(url, object(entries)) })
+}
+
+priv fn tags_of(labels: frame.Labels) -> Vec<std.json.Value> {
+    let tags: Vec<std.json.Value> = []
+    for label in labels.all() { if tags.len() < 20 { tags.push(text(shorten("${label.name}:${label.value}", 50))) } }
+    tags
+}
+
+priv fn priority_of(letter: Letter) -> Option<str> {
+    if !is_on(letter, "overridePriority") { return .None }
+    let shared = shared_labels([alert.annotations.clone() for alert in letter.delivery.notification.alerts])
+    let priority = shared.get("og_priority") ?? ""
+    if ["P1", "P2", "P3", "P4", "P5"].to_vec().contains(priority) { .Some(priority) } else { .None }
+}
+
+priv fn to_pushover(letter: Letter) -> Outgoing needs { template.Zones } {
+    let firing = is_firing(letter)
+    let priority = setting(letter, if firing { "priority" } else { "okPriority" })
+    let title = shorten(written(letter, "title"), 250)
+    let message = shorten(written(letter, "message"), 1_024)
+    let entries: Vec<(str, str)> = [
+        ("token", setting(letter, "apiToken")), ("user", setting(letter, "userKey")), ("device", setting(letter, "device")), ("title", title)
+        ("message", if message.trim().is_empty() { "Alert" } else { message }), ("priority", priority.clone()), ("ttl", seconds_of(setting(letter, "ttl")))
+        ("sound", setting(letter, if firing { "sound" } else { "okSound" })), ("url", "${letter.delivery.external_url}/alerting/list")
+        ("url_title", "Show alert rules")
+    ]
+    if priority == "2" {
+        entries.push(("retry", seconds_of(setting(letter, "retry"))))
+        entries.push(("expire", seconds_of(setting(letter, "expire"))))
+    }
+    let form = ""
+    for entry in entries {
+        if entry.1.is_empty() { continue }
+        if !form.is_empty() { form.push("&") }
+        form.push("${entry.0}=")
+        std.url.encode_form(mut form, entry.1)
+    }
+    Outgoing {
+        method: .Post, url: PUSHOVER_URL, headers: [("Content-Type", "application/x-www-form-urlencoded")], body: form, reply: .AnySuccess
+    }
+}
+
+priv fn seconds_of(value: str) -> str {
+    if value.is_empty() || template.to_whole(value).is_some() { return value.clone() }
+    let ms = template.read_period(value) catch { template.Invalid { .. } => return "" }
+    "${ms / 1_000}"
+}
+
+priv fn incident_key(letter: Letter) -> str { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(letter.delivery.notification.key))) }
+
+priv fn alerts_text(letter: Letter, alerts: [alerting.Alert]) -> str needs { template.Zones } {
+    if alerts.is_empty() { return "" }
+    let dot = template.Value.List { items: [alert_value(letter.delivery, alert) for alert in alerts] }
+    draw(letter, r#"{{ template "__text_alert_list" . }}"#, dot) ?? ""
+}

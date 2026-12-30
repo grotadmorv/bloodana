@@ -1,0 +1,53 @@
+namespace contact
+
+priv fn slack(settings: [(str, str)]) -> Point { Point { name: "ops", integrations: [Integration.new("one", .Slack, settings)] } }
+
+test "a contact point is checked" {
+    assert (try slack([("url", "https://a.test")]).check([])).is_ok() && (try slack([]).check([])).is_err()
+    assert (try slack([("token", "x")]).check([])).is_err() && (try slack([("url", "https://a.test"), ("nope", "1")]).check([])).is_err()
+    assert (try slack([("url", "javascript:alert(1)")]).check([])).is_err() && (try slack([("url", "https://a.test\r\nX: y")]).check([])).is_err()
+    assert (try slack([("url", "https://a.test"), ("title", "{{ if }}")]).check([])).is_err()
+    assert (try slack([("url", "https://a.test"), ("title", "{{ template \"mine\" . }}")]).check(["{{ define \"mine\" }}x{{ end }}"])).is_ok()
+    let cases: Vec<(Kind, Vec<(str, str)>)> = [
+        (.Email, [("addresses", "a b@c")]), (.Email, [("addresses", "a@b>\r\nRCPT")]), (.Telegram, [("bottoken", "1/../x"), ("chatid", "1")])
+        (.Webhook, [("url", "https://a.test"), ("maxAlerts", "many")]), (.Webhook, [("url", "https://a.test"), ("maxAlerts", "-1")])
+        (.Webhook, [("url", "https://a.test"), ("username", "a"), ("authorization_credentials", "b")])
+        (.Discord, [("url", "https://a.test"), ("use_discord_username", "maybe")]), (.Slack, [("url", "https://a.test"), ("mentionChannel", "all")])
+    ]
+    for sample in cases { assert (try Integration.new("x", sample.0, sample.1).check([])).is_err() }
+    assert (try Point { name: "", integrations: [] }.check([])).is_err()
+}
+
+test "secrets are never shown and survive an edit" {
+    let known = slack([("token", "xoxb-secret"), ("recipient", "C1")])
+    let shown = known.redacted()
+    assert !std.json.encode(shown.to_wire()).contains("xoxb") && shown.integrations[0].setting("recipient") == "C1"
+    shown.integrations[0].settings.insert("recipient", "C2")
+    let saved = shown.with_secrets_of(known)?
+    assert saved.integrations[0].setting("token") == "xoxb-secret" && saved.integrations[0].setting("recipient") == "C2"
+    shown.integrations[0].settings.insert("endpointUrl", "https://evil.test")
+    assert (try shown.with_secrets_of(known)).is_err()
+    let other = Point { integrations: [Integration.new("two", .Slack, [("token", REDACTED)])], name: "ops" }
+    assert (try other.with_secrets_of(known)).is_err()
+}
+
+test "contact points survive a round trip" {
+    let text = r#"{"orgId":1,"name":"cp_1","receivers":[{"uid":"first_uid","type":"webhook","disableResolveMessage":true,"settings":{"url":"https://endpoint_url","httpMethod":"PUT","maxAlerts":10,"hmacConfig":{"secret":"k","header":"X-S"},"headers":{"X.Dotted":"v"},"payload":{"template":"{}","vars":{"zone":"eu"}}}},{"uid":"mail","type":"email","settings":{"addresses":"me@example.com;you@example.com","singleEmail":true}}]}"#
+    let contact = std.json.decode<Wire>(text)?.from_wire([])?
+    assert contact.integrations[0].setting("headers.X.Dotted") == "v" && contact.integrations[0].setting("maxAlerts") == "10"
+    assert contact.integrations[0].setting("payload.vars.zone") == "eu" && contact.integrations[0].disable_resolved
+    let again = std.json.encode(contact.to_wire())
+    assert std.json.decode<Wire>(again)?.from_wire([])? == contact && again.contains("\"singleEmail\":true")
+    for bad in [
+        r#"{"name":"a","receivers":[]}"#, r#"{"name":"a","receivers":[{"uid":"a","type":"carrier","settings":{}}]}"#
+        r#"{"name":"a","receivers":[{"uid":"a","type":"slack","settings":{"url":["x"]}}]}"#, r#"{"name":"a","receivers":[{"uid":"a","type":"slack","settings":5}]}"#
+        r#"{"name":"a","receivers":[{"uid":"a","type":"slack","settings":{"a":{"b":{"c":{"d":{"e":1}}}}}}]}"#
+    ] { assert (try std.json.decode<Wire>(bad)?.from_wire([])).is_err() }
+}
+
+test "every kind has a complete form" {
+    for kind in Kind.all() {
+        assert Kind.from_name(kind.name()) == .Some(kind) && !kind.fields().is_empty() && !kind.title().is_empty()
+        for field in kind.fields() { assert (try check_value(field, field.otherwise, [template.STANDARD])).is_ok() }
+    }
+}

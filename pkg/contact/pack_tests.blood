@@ -1,0 +1,145 @@
+namespace contact
+
+priv const NOW: i64 = 1_700_000_000_000
+
+priv fn alert(name: str, firing: bool) -> alerting.Alert {
+    let labels = frame.Labels.from_pairs([("alertname", name.clone()), ("team", "blue")])
+    alerting.Alert {
+        annotations: frame.Labels.from_pairs([("summary", "High $name"), (alerting.DASHBOARD_UID, "dash"), (alerting.PANEL_ID, "4"), ("og_priority", "P2")])
+        firing, started_ms: NOW - 60_000, ended_ms: if firing { .None } else { .Some(NOW) }, rule_uid: "r1"
+        measures: [alerting.Measure { ref_id: "B", labels: labels.clone(), value: 22.5 }, alerting.Measure { ref_id: "C", labels: labels.clone(), value: std.f64.NAN }]
+        labels
+    }
+}
+
+priv fn delivery(kind: Kind, settings: [(str, str)], alerts: [alerting.Alert]) -> Delivery {
+    let group = frame.Labels.from_pairs([("team", "blue")])
+    Delivery {
+        contact: "ops", integration: Integration.new("i1", kind, settings), definitions: [], external_url: "https://b.test", now_ms: NOW
+        notification: alerting.Notification { contact: "ops", key: "0:{}", group, alerts: alerts.to_vec() }
+    }
+}
+
+priv fn sent(kind: Kind, settings: [(str, str)], alerts: [alerting.Alert]) -> Outgoing {
+    let parcels = provide { template.Zones.Utc } { delivery(kind, settings, alerts).pack() }
+    if parcels.len() == 1 && parcels[0] is .Web { outgoing } { return outgoing.clone() }
+    Outgoing { method: .Get, url: "", headers: [], body: "null", reply: .AnySuccess }
+}
+
+priv fn read(outgoing: Outgoing, path: [str]) -> str {
+    let found = std.json.Value.parse(outgoing.body) ?? std.json.Value.Null
+    for name in path {
+        let next = if template.to_whole(name) is .Some(at) { found.at_view(at.to_u64()) } else { found.get_view(name) }
+        let .Some(value) = next else { return "missing $name" }
+        found = value.to_owned()
+    }
+    if found is .Str { value } { value.clone() } else { std.json.encode(found) }
+}
+
+test "the webhook sends the documented payload" {
+    let settings = [("url", "https://hook.test/a"), ("maxAlerts", "1"), ("username", "u"), ("password", "p")]
+    let one = sent(.Webhook, settings, [alert("cpu", true), alert("disk", false)])
+    assert one.url == "https://hook.test/a" && one.headers.contains(("Authorization", "Basic dTpw"))
+    for pair in [
+        ("receiver", "ops"), ("status", "firing"), ("orgId", "1"), ("version", "1"), ("truncatedAlerts", "1"), ("state", "alerting"), ("groupKey", "0:{}")
+        ("externalURL", "https://b.test"), ("title", "[FIRING:1, RESOLVED:1] blue ")
+    ] { std.test.assert_eq(pair.0, read(one, [pair.0.clone()]).trim(), pair.1.trim()) }
+    for pair in [
+        ("status", "firing"), ("startsAt", "2023-11-14T22:12:20Z"), ("endsAt", "0001-01-01T00:00:00Z"), ("generatorURL", "https://b.test/alerting/r1/edit")
+        ("values", "{\"B\":22.5,\"C\":null}"), ("labels", "{\"alertname\":\"cpu\",\"team\":\"blue\"}"), ("annotations", "{\"og_priority\":\"P2\",\"summary\":\"High cpu\"}")
+        ("silenceURL", "https://b.test/alerting/silence/new?alertmanager=grafana&matchers=alertname%3Dcpu%2Cteam%3Dblue")
+        ("panelURL", "https://b.test/d/dash?from=1699996340000&to=1700000000000&viewPanel=4")
+    ] { std.test.assert_eq(pair.0, read(one, ["alerts", "0", pair.0.clone()]), pair.1) }
+    assert read(one, ["alerts", "1"]) == "missing 1"
+    assert read(sent(.Webhook, settings, [alert("cpu", false)]), ["state"]) == "ok"
+}
+
+test "the webhook is signed" {
+    let plain = sent(.Webhook, [("url", "https://hook.test"), ("hmacConfig.secret", "key")], [alert("cpu", true)])
+    assert plain.headers.contains(("X-Grafana-Alerting-Signature", signature("key", plain.body)))
+    let settings = [("url", "https://hook.test"), ("hmacConfig.secret", "key"), ("hmacConfig.header", "X-Sign"), ("hmacConfig.timestampHeader", "X-Time")]
+    let timed = sent(.Webhook, settings, [alert("cpu", true)])
+    assert timed.headers.contains(("X-Time", "1700000000")) && timed.headers.contains(("X-Sign", signature("key", "1700000000:${timed.body}")))
+    assert signature("key", "The quick brown fox jumps over the lazy dog") == "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
+}
+
+test "the webhook takes a custom payload" {
+    let payload = r#"{{ define "simple" -}}
+  {{- $alerts := coll.Slice -}}
+  {{- range . -}}
+    {{ $alerts = coll.Append (coll.Dict
+    "status" .Status
+    "startsAt" .StartsAt
+    ) $alerts}}
+  {{- end -}}
+  {{- $alerts | data.ToJSON -}}
+{{- end }}{{ coll.Dict
+  "receiver" .Receiver
+  "alerts" (tmpl.Exec "simple" .Alerts | data.JSON)
+  "orgId"  (index .Alerts 0).OrgID
+  "state"  (tmpl.Inline "{{ if eq .Status \"resolved\" }}ok{{ else }}alerting{{ end }}" . )
+  "zone" .Vars.zone
+  "title" (tmpl.Exec "default.title" . )
+  | data.ToJSONPretty " "}}"#
+    let settings = [("url", "https://hook.test"), ("payload.template", payload), ("payload.vars.zone", "eu"), ("headers.Content-Type", "text/x")]
+    let custom = sent(.Webhook, settings, [alert("cpu", true)])
+    assert read(custom, ["zone"]) == "eu" && read(custom, ["state"]) == "alerting" && read(custom, ["alerts", "0", "status"]) == "firing"
+    assert read(custom, ["orgId"]) == "1" && custom.headers == [("Content-Type", "text/x")]
+}
+
+test "chat services receive their own format" {
+    let firing = [alert("cpu", true)]
+    let webhook = sent(.Slack, [("url", "https://hooks.slack.test/x"), ("mentionChannel", "here"), ("mentionUsers", "U1, U2"), ("mentionGroups", "G1")], firing)
+    assert webhook.url == "https://hooks.slack.test/x" && read(webhook, ["text"]) == "<!here> <!subteam^G1> <@U1> <@U2>"
+    assert read(webhook, ["attachments", "0", "color"]) == "#D63232" && read(webhook, ["attachments", "0", "title"]).starts_with("[FIRING:1] blue")
+    let token = sent(.Slack, [("token", "xoxb"), ("recipient", "C1"), ("icon_emoji", ":x:"), ("icon_url", "https://i.test")], [alert("cpu", false)])
+    assert token.url == SLACK_URL && token.reply == .SlackReply && token.headers.contains(("Authorization", "Bearer xoxb"))
+    assert read(token, ["channel"]) == "C1" && read(token, ["attachments", "0", "color"]) == "#36a64f" && read(token, ["icon_url"]) == "missing icon_url"
+    let discord = sent(.Discord, [("url", "https://d.test"), ("message", "${std.text.repeat("é", 3_000)}")], firing)
+    let content = read(discord, ["content"])
+    assert shorten(content, 2_000) == content && content.ends_with("…") && read(discord, ["username"]) == "Bloodana"
+    let telegram = sent(.Telegram, [("bottoken", "1:a"), ("chatid", "-42"), ("message", "{{ .Status }}"), ("parse_mode", "HTML")], firing)
+    assert telegram.url == "https://api.telegram.org/bot1:a/sendMessage" && read(telegram, ["text"]) == "firing" && read(telegram, ["parse_mode"]) == "HTML"
+    let teams = sent(.Teams, [("url", "https://t.test")], firing)
+    assert read(teams, ["attachments", "0", "content", "type"]) == "AdaptiveCard" && read(teams, ["attachments", "0", "content", "body", "0", "color"]) == "attention"
+    assert read(sent(.GoogleChat, [("url", "https://g.test")], firing), ["text"]).starts_with("*[FIRING:1]")
+}
+
+test "incident services open and close the same incident" {
+    let key = [("integrationKey", "abc"), ("severity", "{{ .CommonLabels.team }}")]
+    let open = sent(.PagerDuty, key, [alert("cpu", true)])
+    let closed = sent(.PagerDuty, key, [alert("cpu", false)])
+    assert open.url == PAGERDUTY_URL && read(open, ["event_action"]) == "trigger" && read(closed, ["event_action"]) == "resolve"
+    assert read(open, ["dedup_key"]) == read(closed, ["dedup_key"]) && read(open, ["payload", "severity"]) == "critical"
+    assert read(open, ["payload", "custom_details", "firing"]).contains("alertname = cpu")
+    let genie = [("apiKey", "k"), ("apiUrl", "https://o.test/v2/alerts"), ("sendTagsAs", "both")]
+    let created = sent(.Opsgenie, genie, [alert("cpu", true)])
+    assert created.headers.contains(("Authorization", "GenieKey k")) && read(created, ["priority"]) == "P2" && read(created, ["tags", "1"]) == "team:blue"
+    assert sent(.Opsgenie, genie, [alert("cpu", false)]).url == "https://o.test/v2/alerts/${read(created, ["alias"])}/close?identifierType=alias"
+    let kept = [("apiKey", "k"), ("apiUrl", "https://o.test"), ("autoClose", "false")]
+    assert provide { template.Zones.Utc } { delivery(.Opsgenie, kept, [alert("cpu", false)]).pack().is_empty() }
+    let push = sent(.Pushover, [("apiToken", "t"), ("userKey", "u"), ("priority", "2"), ("ttl", "5m30s"), ("title", "a&b"), ("message", "m")], [alert("cpu", true)])
+    assert push.body.contains("title=a%26b&message=m&priority=2&ttl=330") && push.body.contains("retry=30&expire=120")
+}
+
+test "a broken template falls back to the default" {
+    let broken = sent(.Discord, [("url", "https://d.test"), ("title", "{{ nope }}"), ("message", "{{ index .Alerts 9 }}")], [alert("cpu", true)])
+    assert read(broken, ["embeds", "0", "title"]).starts_with("[FIRING:1]") && read(broken, ["content"]).starts_with("**Firing**")
+}
+
+test "resolved messages can be disabled" {
+    let integration = Integration { disable_resolved: true, ..Integration.new("a", .Slack, []) }
+    let mixed = delivery(.Slack, [], [alert("cpu", true), alert("disk", false)]).notification
+    let .Some(kept) = integration.accepts(mixed) else { return assert false }
+    assert kept.alerts.len() == 1 && integration.accepts(delivery(.Slack, [], [alert("disk", false)]).notification).is_none()
+}
+
+test "the default message has the documented shape" {
+    let first = Integration.new("a", .Email, [("addresses", "me@b.test")])
+    let parcels = provide { template.Zones.Utc } { Delivery { integration: first, ..delivery(.Email, [], [alert("cpu", true), alert("disk", false)]) }.pack() }
+    let .Post { mail } = parcels[0] else { return assert false }
+    let silence = "https://b.test/alerting/silence/new?alertmanager=grafana&matchers=alertname%3Dcpu%2Cteam%3Dblue"
+    let expected = "**Firing**\n\nValue: B=22.5, C=NaN\nLabels:\n - alertname = cpu\n - team = blue\nAnnotations:\n - og_priority = P2\n - summary = High cpu\nSource: https://b.test/alerting/r1/edit\nSilence: $silence\n"
+    assert mail.text.starts_with(expected) && mail.text.contains("\n\n\n**Resolved**\n\nValue: B=22.5")
+    assert mail.to == ["me@b.test"] && mail.page.contains("High cpu")
+}

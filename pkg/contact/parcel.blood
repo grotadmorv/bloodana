@@ -1,0 +1,67 @@
+namespace contact
+
+@derive(Copy, Eq, Show)
+pub enum Reply { AnySuccess, SlackReply }
+
+@derive(Eq)
+pub struct Outgoing {
+    pub method: http.Method
+    pub url: str
+    pub headers: Vec<(str, str)>
+    pub body: str
+    pub reply: Reply
+}
+
+@derive(Eq, Show)
+pub struct Mail {
+    pub to: Vec<str>
+    pub subject: str
+    pub text: str
+    pub page: str
+}
+
+@derive(Eq)
+pub enum Parcel {
+    Web { outgoing: Outgoing }
+    Post { mail: Mail }
+}
+
+pub fn Delivery.pack(delivery: Delivery) -> Vec<Parcel> needs { template.Zones } {
+    let letter = to_letter(delivery)
+    let web: Option<Outgoing> = match delivery.integration.kind {
+        .Email => return mail_parcels(letter)
+        .Webhook => .Some(to_webhook(letter))
+        .Slack => .Some(to_slack(letter))
+        .Discord => .Some(to_discord(letter))
+        .Telegram => .Some(to_telegram(letter))
+        .Teams => .Some(to_teams(letter))
+        .PagerDuty => .Some(to_pagerduty(letter))
+        .Opsgenie => to_opsgenie(letter)
+        .Pushover => .Some(to_pushover(letter))
+        .GoogleChat => .Some(to_google_chat(letter))
+    }
+    if web is .Some(outgoing) { [Parcel.Web { outgoing }] } else { [] }
+}
+
+priv fn post_json(url: str, body: std.json.Value) -> Outgoing {
+    Outgoing {
+        method: .Post, url: url.clone(), headers: [("Content-Type", "application/json")], body: std.json.encode(body), reply: .AnySuccess
+    }
+}
+
+priv fn text(value: str) -> std.json.Value { .Str { value: value.clone() } }
+
+priv fn list(items: [std.json.Value]) -> std.json.Value {
+    let all = items.to_vec()
+    .List { items: move all.items }
+}
+
+priv fn object(entries: [(str, std.json.Value)]) -> std.json.Value {
+    let built = std.json.object()
+    for entry in entries { built.push(entry.0, entry.1) }
+    built.finish()
+}
+
+priv fn filled(entries: [(str, str)]) -> std.json.Value { object([(entry.0.clone(), text(entry.1)) for entry in entries if !entry.1.is_empty()]) }
+
+priv fn labels_document(labels: frame.Labels) -> std.json.Value { object([(label.name.clone(), text(label.value)) for label in labels.all()]) }

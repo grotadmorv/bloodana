@@ -1,0 +1,57 @@
+namespace contact
+
+priv const FIRING_COLOR: i64 = 14_037_554
+priv const RESOLVED_COLOR: i64 = 3_581_519
+
+priv fn to_discord(letter: Letter) -> Outgoing needs { template.Zones } {
+    let embed = object([
+        ("title", text(shorten(written(letter, "title"), 256)))
+        ("type", text("rich"))
+        ("url", text(letter.delivery.external_url))
+        ("color", std.json.Value.from_i64(if is_firing(letter) { FIRING_COLOR } else { RESOLVED_COLOR }))
+    ])
+    let entries: Vec<(str, std.json.Value)> = [
+        ("content", text(shorten(written(letter, "message"), 2_000)))
+        ("embeds", list([embed]))
+        ("allowed_mentions", object([("parse", list([text("users"), text("roles")]))]))
+    ]
+    if !is_on(letter, "use_discord_username") { entries.push(("username", text("Bloodana"))) }
+    let avatar = setting(letter, "avatar_url")
+    if !avatar.is_empty() { entries.push(("avatar_url", text(avatar))) }
+    post_json(setting(letter, "url"), object(entries))
+}
+
+priv fn to_teams(letter: Letter) -> Outgoing needs { template.Zones } {
+    let blocks: Vec<std.json.Value> = [object([
+        ("type", text("TextBlock")), ("text", text(shorten(written(letter, "title"), 1_000))), ("size", text("large")), ("weight", text("bolder"))
+        ("color", text(if is_firing(letter) { "attention" } else { "good" })), ("wrap", .Bool { value: true })
+    ])]
+    let section = written(letter, "sectiontitle")
+    if !section.is_empty() { blocks.push(object([("type", text("TextBlock")), ("text", text(section)), ("weight", text("bolder")), ("wrap", .Bool { value: true })])) }
+    blocks.push(object([("type", text("TextBlock")), ("text", text(shorten(written(letter, "message"), 8_000))), ("wrap", .Bool { value: true })]))
+    let open = object([("type", text("Action.OpenUrl")), ("title", text("View URL")), ("url", text("${letter.delivery.external_url}/alerting/list"))])
+    let card = object([
+        ("$$schema", text("http://adaptivecards.io/schemas/adaptive-card.json")), ("type", text("AdaptiveCard")), ("version", text("1.4"))
+        ("body", list(blocks)), ("actions", list([open])), ("msteams", filled([("width", "Full")]))
+    ])
+    let attachment = object([("contentType", text("application/vnd.microsoft.card.adaptive")), ("content", card)])
+    post_json(setting(letter, "url"), object([("type", text("message")), ("attachments", list([attachment]))]))
+}
+
+priv fn to_telegram(letter: Letter) -> Outgoing needs { template.Zones } {
+    let mode = setting(letter, "parse_mode")
+    let entries: Vec<(str, std.json.Value)> = [("chat_id", text(setting(letter, "chatid"))), ("text", text(shorten(written(letter, "message"), 4_096)))]
+    if mode != "None" { entries.push(("parse_mode", text(mode))) }
+    if is_on(letter, "disable_web_page_preview") { entries.push(("disable_web_page_preview", .Bool { value: true })) }
+    if is_on(letter, "protect_content") { entries.push(("protect_content", .Bool { value: true })) }
+    if is_on(letter, "disable_notifications") { entries.push(("disable_notification", .Bool { value: true })) }
+    if template.to_whole(setting(letter, "message_thread_id")) is .Some(thread) {
+        entries.push(("message_thread_id", std.json.Value.from_i64(thread)))
+    }
+    post_json("https://api.telegram.org/bot${setting(letter, "bottoken")}/sendMessage", object(entries))
+}
+
+priv fn to_google_chat(letter: Letter) -> Outgoing needs { template.Zones } {
+    let shown = "*${written(letter, "title")}*\n${written(letter, "message")}"
+    post_json(setting(letter, "url"), object([("text", text(shorten(shown, 4_000)))]))
+}

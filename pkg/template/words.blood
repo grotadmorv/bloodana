@@ -57,7 +57,7 @@ priv fn is_address(host: str) -> bool {
     true
 }
 
-priv fn escape_html(text: str) -> str {
+pub fn escape_html(text: str) -> str {
     text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&#34;").replace("'", "&#39;")
 }
 

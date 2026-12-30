@@ -1,0 +1,55 @@
+namespace contact
+
+pub shareable service Sender { fn send(delivery: Delivery) fails { Failure } }
+
+priv const TIMES: http.ClientTimeout = http.ClientTimeout { connect_ms: 10_000, headers_ms: 20_000, total_ms: 30_000, idle_ms: 20_000 }
+priv const LARGEST_REPLY: u64 = 65_536
+
+pub layer Sender.Live: Sender needs { http.Client, Mailer, template.Zones } {
+    fn send(delivery: Delivery) fails { Failure } {
+        for parcel in delivery.pack() {
+            match parcel {
+                .Web { outgoing } => call(outgoing)?
+                .Post { mail } => Mailer.post(mail)?
+            }
+        }
+    }
+}
+
+priv fn call(outgoing: Outgoing) needs { http.Client } fails { Failure } {
+    let request = to_request(outgoing) catch { _ => fail Failure { reason: "the request is not valid", retryable: false } }
+    let response = http.Client.execute(request) catch { error => fail to_failure(error) }
+    if !response.is_ok() { fail answered_with(response.status.to_u64()) }
+    if outgoing.reply == .SlackReply { check_slack(response.text() ?? "")? }
+}
+
+priv fn to_request(outgoing: Outgoing) -> http.ClientRequest fails { http.InvalidHeader } {
+    let request = http.ClientRequest.new(outgoing.method, outgoing.url).with_bytes_body(std.bytes.of_str(outgoing.body))
+    for header in outgoing.headers { request = request.with_header(header.0, header.1)? }
+    request.with_timeout(TIMES).with_max_response_bytes(LARGEST_REPLY)
+}
+
+priv fn to_failure(error: http.ClientError) -> Failure {
+    if error.status() is .Some(status) { return answered_with(status.to_u64()) }
+    Failure { reason: "the service cannot be reached", retryable: error.is_retryable() }
+}
+
+priv fn answered_with(status: u64) -> Failure {
+    Failure { reason: "the service answered with the status $status", retryable: status == 408 || status == 429 || status >= 500 }
+}
+
+priv fn check_slack(reply: str) fails { Failure } {
+    let document = std.json.decode<SlackReply>(reply) catch { _ => fail Failure { reason: "Slack sent an unreadable answer", retryable: true } }
+    if document.ok { return }
+    let code = document.error
+    for i in 0..code.len() {
+        if !std.text.is_ascii_lower(code.byte(i)) && code.byte(i) != 95 { code = "an unknown error" }
+    }
+    fail Failure { reason: "Slack answered: $code", retryable: code == "ratelimited" || code == "internal_error" || code == "service_unavailable" }
+}
+
+@derive(std.Json)
+priv struct SlackReply {
+    ok: bool = false
+    error: str = "an unknown error"
+}

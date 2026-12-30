@@ -1,4 +1,7 @@
 Workspace {
     members: ["apps/*", "pkg/*"]
     toolchain: "0.0.26"
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+    ]
 }

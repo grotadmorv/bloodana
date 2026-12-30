@@ -179,3 +179,8 @@ priv fn show_span(ms: i64) -> str {
     if minutes < 60 { return "$sign${minutes}m$seconds" }
     "$sign${minutes / 60}h${minutes % 60}m$seconds"
 }
+
+pub fn format_time(time: Value, layout: str) -> str needs { Zones } fails { Invalid } {
+    let .Time { ms, zone } = time else { fail Invalid { reason: "date needs a time" } }
+    format_moment(locate(ms, zone)?, layout)
+}

@@ -1,0 +1,62 @@
+namespace contact
+
+priv fn config(security: Security) -> SmtpConfig {
+    SmtpConfig { host: "mail.test", port: 587, user: "me", password: "pw", from: "a@b.test", sender: "Bloodana", hello: "b.test", security }
+}
+
+priv fn mail() -> Mail { Mail { to: ["x@y.test", "z@y.test"], subject: "Été\r\nBcc: evil@x.test", text: "hello\n.dot", page: "<p>hello</p>" } }
+
+priv fn play(security: Security, answers: [str]) -> Vec<str> fails { Failure } {
+    let talk = talk_about(config(security), mail(), ".first\r\n.second\r\n")
+    let said: Vec<str> = []
+    let received = std.bytes.Bytes.new()
+    for answer in answers {
+        received.push_str("$answer\r\n")
+        while next_act(mut talk, mut received)? is .Some(act) {
+            match act {
+                .Say { text } => said.push(text.clone())
+                .Secure => if say_hello(mut talk) is .Say { text } { said.push("<tls> $text") }
+                .Finished => said.push("<done>")
+            }
+        }
+    }
+    said
+}
+
+test "a mail is sent after STARTTLS and a sign in" {
+    let said = play(.StartTls, [
+        "220 hi", "250-mail.test\r\n250-STARTTLS\r\n250 AUTH PLAIN", "220 go", "250-mail.test\r\n250 AUTH LOGIN PLAIN", "235 ok", "250 ok"
+        "250 ok", "251 forwarded", "354 go", "250 queued"
+    ])?
+    assert said == [
+        "EHLO b.test", "STARTTLS", "<tls> EHLO b.test", "AUTH PLAIN AG1lAHB3", "MAIL FROM:<a@b.test>", "RCPT TO:<x@y.test>", "RCPT TO:<z@y.test>"
+        "DATA", "..first\r\n..second\r\n.", "<done>"
+    ]
+}
+
+test "the password never travels in clear" {
+    assert (try play(.Plain, ["220 hi", "250 AUTH PLAIN"])).is_err() && (try play(.StartTls, ["220 hi", "250 AUTH PLAIN"])).is_err()
+    assert (try play(.Opportunistic, ["220 hi", "250 AUTH PLAIN"])).is_err()
+}
+
+test "AUTH LOGIN is supported" {
+    let said = play(.Implicit, ["220 hi", "250 AUTH=LOGIN", "334 VXNlcm5hbWU6", "334 UGFzc3dvcmQ6", "235 ok"])?
+    assert said == ["EHLO b.test", "AUTH LOGIN", "bWU=", "cHc=", "MAIL FROM:<a@b.test>"]
+}
+
+test "refusals tell whether to retry" {
+    let busy = try play(.Implicit, ["421 busy"])
+    let denied = try play(.Implicit, ["220 hi", "250 AUTH PLAIN", "535 no"])
+    assert busy is .Err(Failure { retryable: true, .. }) && denied is .Err(Failure { retryable: false, .. })
+    for broken in ["hello there", "25", "2x0 a"] { assert (try play(.Implicit, [broken.clone()])).is_err() }
+    let endless = std.bytes.Bytes.new()
+    endless.push_str(std.text.repeat("a", 70_000))
+    assert (try take_answer(mut endless)).is_err()
+}
+
+test "a mail is written without header injection" {
+    let text = mail().to_text(Envelope { from: "a@b.test", sender: "Bloodana", at_ms: 1_700_000_000_000, id: "1@b.test" })
+    assert !text.contains("\r\nBcc:") && text.contains("Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n") && text.contains("To: x@y.test,\r\n z@y.test\r\n")
+    assert text.contains("Content-Transfer-Encoding: base64\r\n\r\naGVsbG8KLmRvdA==\r\n") && text.ends_with("--$BOUNDARY--\r\n")
+    for line in std.text.split(text, "\r\n") { assert line.len() <= 78 }
+}

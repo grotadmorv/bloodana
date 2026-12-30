@@ -63,8 +63,7 @@ priv fn text_call(name: str, args: [Value], toolbox: Toolbox) -> Option<str> nee
         "humanizeTimestamp" => show(seconds_to_time(one(name, args)?)?)?
         "date" => {
             let layout = to_text(first_of(name, args, 2)?)?
-            let .Time { ms, zone } = args[1] else { fail Invalid { reason: "date needs a time" } }
-            format_moment(locate(ms, zone)?, layout)
+            format_time(args[1], layout)?
         }
         "data.ToJSON" => write_document(one(name, args)?)?
         "data.ToJSONPretty" => write_pretty(args[check_count(name, args, 2)? - 1], to_text(args[0])?)?

@@ -47,7 +47,7 @@ priv fn draw_vital(panel: dashboard.Panel, tables: [frame.Table], view: dashboar
     let value = last_of(sign)
     let (number, unit) = split_figure(shown_in(panel, value))
     let tank = if has_tank(panel) { vial(panel, value) } else { html.Html.empty() }
-    html"<p class='fig ${tone_of(panel, value)}'>$number<small>$unit</small></p><p class='why'>${context_line(panel, sign, view)}</p>${spark(sign.points, view)}$tank"
+    html"<p class='fig ${tone_of(panel, value)}' ${live.figure()}>$number<small>$unit</small></p><p class='why'>${context_line(panel, sign, view)}</p>${spark(sign.points, view)}$tank"
 }
 
 priv fn shown_in(panel: dashboard.Panel, value: f64) -> str {
@@ -129,7 +129,7 @@ priv fn vial(panel: dashboard.Panel, value: f64) -> html.Html {
     let top = tenths(100.0 - fill)
     let limits = limits_of(panel)
     let marks = std.text.join(["M0 ${tenths(100.0 - limit)}H6" for limit in limits], "")
-    html"<svg class='vial' viewBox='0 0 20 100' preserveAspectRatio='none' aria-hidden='true'><rect class='${level_look(panel, value)}' x='6' y='$top' width='14' height='${tenths(fill)}'/><path class='surface' d='M6 ${top}H20'/><path class='wall' d='M6.5 0V100H19.5V0'/><path class='mark' d='$marks'/></svg>"
+    html"<svg class='vial' viewBox='0 0 20 100' preserveAspectRatio='none' aria-hidden='true'><rect class='${level_look(panel, value)}' ${live.level()} x='6' y='$top' width='14' height='${tenths(fill)}'/><path class='surface' d='M6 ${top}H20'/><path class='wall' d='M6.5 0V100H19.5V0'/><path class='mark' d='$marks'/></svg>"
 }
 
 priv fn tank_rows(panel: dashboard.Panel, signs: [Vital]) -> html.Html {
@@ -141,7 +141,7 @@ priv fn tank_rows(panel: dashboard.Panel, signs: [Vital]) -> html.Html {
         let across = tenths(fill_of(panel, value) * 10.0)
         rows.push(html"""
             <li><span class="tank-name" title="${sign.title}">${sign.title}</span>
-            <svg class="tank" viewBox="0 0 1000 22" preserveAspectRatio="none" aria-hidden="true"><rect class="${level_look(panel, value)}" y="5" width="$across" height="16"/><path class="surface" d="M$across 5V21"/><path class="wall" d="M0 5H1000V21H0Z"/><path class="mark" d="$marks"/></svg>
+            <svg class="tank" viewBox="0 0 1000 22" preserveAspectRatio="none" aria-hidden="true"><rect class="${level_look(panel, value)}" ${live.level()} y="5" width="$across" height="16"/><path class="surface" d="M$across 5V21"/><path class="wall" d="M0 5H1000V21H0Z"/><path class="mark" d="$marks"/></svg>
             <span class="tank-value ${tone_of(panel, value)}">${shown_in(panel, value)}</span></li>
             """)
     }

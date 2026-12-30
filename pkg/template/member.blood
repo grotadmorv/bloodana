@@ -1,0 +1,116 @@
+namespace template
+
+priv fn member(value: Value, name: str, args: [Value]) -> Value needs { Zones } fails { Invalid } {
+    let takes = arity(value, name)
+    if args.len() != takes { fail Invalid { reason: "$name takes $takes arguments" } }
+    match value {
+        .Missing => .Missing
+        .Record { entries } => {
+            for entry in entries { if entry.name == name { return entry.value.clone() } }
+            .Missing
+        }
+        .Labels { labels } => labels_member(labels, name, args)?
+        .Measure { value: number, labels } => match name {
+            "Value" => .Number { value: number }
+            "Labels" => .Labels { labels: labels.clone() }
+            _ => fail no_member(name)
+        }
+        .List { items } => list_member(items, name)?
+        .Time { ms, zone } => time_member(locate(ms, zone)?, zone, name, args)?
+        .Span { ms } => match name {
+            "Seconds" => .Number { value: ms.to_f64() / 1_000.0 }
+            "Minutes" => .Number { value: ms.to_f64() / 60_000.0 }
+            "Hours" => .Number { value: ms.to_f64() / 3_600_000.0 }
+            "Milliseconds" => .Whole { value: ms }
+            "String" => .Text { value: show_span(ms) }
+            _ => fail no_member(name)
+        }
+        _ => fail no_member(name)
+    }
+}
+
+priv fn no_member(name: str) -> Invalid { Invalid { reason: "this value has no $name" } }
+
+priv fn arity(value: Value, name: str) -> u64 {
+    match value {
+        .Labels { .. } => if name == "Remove" { 1 } else { 0 }
+        .Time { .. } => match name {
+            "Add" | "Sub" | "Format" | "Before" | "After" | "Equal" => 1
+            "AddDate" => 3
+            _ => 0
+        }
+        _ => 0
+    }
+}
+
+priv fn labels_member(labels: frame.Labels, name: str, args: [Value]) -> Value fails { Invalid } {
+    match name {
+        "SortedPairs" => .List { items: [
+            Value.record([("Name", Value.text(label.name)), ("Value", Value.text(label.value))]) for label in labels.all()
+        ] }
+        "Names" => .List { items: [Value.text(label.name) for label in labels.all()] }
+        "Values" => .List { items: [Value.text(label.value) for label in labels.all()] }
+        "Remove" => {
+            let kept = labels.clone()
+            for item in to_list(args[0])? { kept = kept.without(to_text(item)?) }
+            .Labels { labels: kept }
+        }
+        _ => .Text { value: labels.get(name) ?? "" }
+    }
+}
+
+priv fn list_member(items: [Value], name: str) -> Value fails { Invalid } {
+    match name {
+        "Firing" | "Resolved" => {
+            let status = Value.Text { value: std.text.lower(name) }
+            .List { items: [item.clone() for item in items if entry_of(item, "Status") == status] }
+        }
+        "Names" => .List { items: [entry_of(item, "Name") for item in items] }
+        "Values" => .List { items: [entry_of(item, "Value") for item in items] }
+        _ => fail no_member(name)
+    }
+}
+
+priv fn entry_of(value: Value, name: str) -> Value {
+    if value is .Record { entries } {
+        for entry in entries { if entry.name == name { return entry.value.clone() } }
+    }
+    .Missing
+}
+
+priv fn time_member(moment: Moment, zone: str, name: str, args: [Value]) -> Value fails { Invalid } {
+    match name {
+        "Unix" => return .Whole { value: floor_div(moment.ms, 1_000) }
+        "UnixMilli" => return .Whole { value: moment.ms }
+        "UTC" => return Value.utc(moment.ms)
+        "Local" => return .Time { ms: moment.ms, zone: zone.clone() }
+        "Year" => return .Whole { value: civil_date(moment).year.to_i64() }
+        "Month" => return Value.text(std.time.month_long(civil_date(moment).month))
+        "Day" => return .Whole { value: civil_date(moment).day.to_i64() }
+        "Hour" => return .Whole { value: hour_of(moment) }
+        "Minute" => return .Whole { value: clock_part(moment, 60_000, 60) }
+        "Second" => return .Whole { value: clock_part(moment, 1_000, 60) }
+        "YearDay" => return .Whole { value: year_day(moment) }
+        "Weekday" => return Value.text(std.time.weekday_long(std.time.weekday(civil_date(moment))))
+        "IsZero" => return .Truth { value: moment.ms == EARLIEST_MS }
+        "Format" => return .Text { value: format_moment(moment, to_text(args[0])?) }
+        "AddDate" => {
+            let local = add_date(local_ms(moment), to_whole_number(args[0])?, to_whole_number(args[1])?, to_whole_number(args[2])?)?
+            return .Time { ms: local - moment.offset.seconds * 1_000, zone: zone.clone() }
+        }
+        "Add" => {
+            let shift = if args[0] is .Span { ms } { ms } else { to_whole_number(args[0])? / 1_000_000 }
+            return .Time { ms: std.i64.saturating_add(moment.ms, shift), zone: zone.clone() }
+        }
+        _ => ()
+    }
+    if args.len() != 1 { fail no_member(name) }
+    let .Time { ms: other, .. } = args[0] else { fail Invalid { reason: "$name needs a time" } }
+    match name {
+        "Sub" => .Span { ms: std.i64.saturating_sub(moment.ms, other) }
+        "Before" => .Truth { value: moment.ms < other }
+        "After" => .Truth { value: moment.ms > other }
+        "Equal" => .Truth { value: moment.ms == other }
+        _ => fail no_member(name)
+    }
+}

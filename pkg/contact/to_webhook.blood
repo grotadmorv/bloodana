@@ -1,0 +1,102 @@
+namespace contact
+
+priv fn to_webhook(letter: Letter) -> Outgoing needs { template.Zones } {
+    let delivery = letter.delivery
+    let all = delivery.notification.alerts
+    let most = template.to_whole(setting(letter, "maxAlerts")) ?? 0
+    let size = if most > 0 { std.num.min(most.to_u64(), all.len()) } else { all.len() }
+    let body = webhook_body(letter, all[0..size], all.len() - size)
+    Outgoing {
+        method: if setting(letter, "httpMethod") == "PUT" { .Put } else { .Post }, url: setting(letter, "url")
+        headers: webhook_headers(letter, body), body, reply: .AnySuccess
+    }
+}
+
+priv fn webhook_body(letter: Letter, alerts: [alerting.Alert], truncated: u64) -> str needs { template.Zones } {
+    let delivery = letter.delivery
+    let payload = delivery.integration.setting("payload.template")
+    if !payload.is_empty() {
+        let variables: Vec<template.Entry> = []
+        for (name, value) in delivery.integration.settings.entries() {
+            if name.starts_with("payload.vars.") { variables.push(template.Entry { name: name[13..name.len()].clone(), value: template.Value.text(value) }) }
+        }
+        if (try draw(letter, payload, to_value(delivery, alerts, truncated, variables))) is .Ok(body) { return body }
+    }
+    std.json.encode(object([
+        ("receiver", text(delivery.contact))
+        ("status", text(status_of(alerts)))
+        ("orgId", std.json.Value.from_i64(1))
+        ("alerts", list([alert_document(delivery, alert) for alert in alerts]))
+        ("groupLabels", labels_document(delivery.notification.group))
+        ("commonLabels", labels_document(shared_labels([alert.labels.clone() for alert in alerts])))
+        ("commonAnnotations", labels_document(shared_labels([shown_annotations(alert) for alert in alerts])))
+        ("externalURL", text(delivery.external_url))
+        ("version", text("1"))
+        ("groupKey", text(delivery.notification.key))
+        ("truncatedAlerts", std.json.Value.from_i64(truncated.to_i64()))
+        ("title", text(written(letter, "title")))
+        ("state", text(if has_firing(alerts) { "alerting" } else { "ok" }))
+        ("message", text(written(letter, "message")))
+    ]))
+}
+
+priv fn alert_document(delivery: Delivery, alert: alerting.Alert) -> std.json.Value {
+    let links = links_of(alert, delivery.external_url, delivery.now_ms)
+    object([
+        ("status", text(status_of([alert.clone()])))
+        ("labels", labels_document(alert.labels))
+        ("annotations", labels_document(shown_annotations(alert)))
+        ("startsAt", text(template.stamp(alert.started_ms)))
+        ("endsAt", text(template.stamp(alert.ended_ms ?? NOT_ENDED_MS)))
+        ("generatorURL", text(links.rule))
+        ("fingerprint", text(alerting.fingerprint(alert.labels)))
+        ("silenceURL", text(links.silence))
+        ("dashboardURL", text(links.dashboard))
+        ("panelURL", text(links.panel))
+        ("values", object([(measure.ref_id.clone(), measure_document(measure.value)) for measure in alert.measures]))
+    ])
+}
+
+priv fn measure_document(value: f64) -> std.json.Value {
+    if std.f64.is_finite(value) { std.json.Value.from_f64(value) } else { .Null }
+}
+
+priv fn webhook_headers(letter: Letter, body: str) -> Vec<(str, str)> {
+    let headers: Vec<(str, str)> = []
+    let has_type = false
+    for (name, value) in letter.delivery.integration.settings.entries() {
+        if !name.starts_with("headers.") { continue }
+        let header = name[8..name.len()].clone()
+        if std.text.lower(header) == "content-type" { has_type = true }
+        headers.push((header, value.clone()))
+    }
+    if !has_type { headers.push(("Content-Type", "application/json")) }
+    if authorization(letter) is .Some(value) { headers.push(("Authorization", value)) }
+    let secret = setting(letter, "hmacConfig.secret")
+    if secret.is_empty() { return headers }
+    let signed = body.clone()
+    let clock_header = setting(letter, "hmacConfig.timestampHeader")
+    if !clock_header.is_empty() {
+        let seconds = "${std.i64.div_floor(letter.delivery.now_ms, 1_000)}"
+        signed = "$seconds:$body"
+        headers.push((clock_header, seconds))
+    }
+    headers.push((setting(letter, "hmacConfig.header"), signature(secret, signed)))
+    headers
+}
+
+priv fn authorization(letter: Letter) -> Option<str> {
+    let user = setting(letter, "username")
+    let password = setting(letter, "password")
+    if !user.is_empty() || !password.is_empty() {
+        return .Some("Basic ${base64("$user:$password")}")
+    }
+    let credentials = setting(letter, "authorization_credentials")
+    if credentials.is_empty() { .None } else { .Some("${setting(letter, "authorization_scheme")} $credentials") }
+}
+
+priv fn signature(secret: str, body: str) -> str {
+    let mac = std.crypto.HmacSha256.new(std.bytes.of_str(secret))
+    mac.update(std.bytes.of_str(body))
+    std.enc.hex_str(mac.finish())
+}

@@ -1,0 +1,119 @@
+namespace alerting
+
+@derive(Copy, Eq, Show)
+pub enum State { Normal, Pending, Alerting, Recovering, NoData, Error }
+
+pub fn State.all() -> Vec<State> { [.Normal, .Pending, .Alerting, .Recovering, .NoData, .Error] }
+
+pub fn State.name(state: State) -> str {
+    match state {
+        .Normal => "Normal"
+        .Pending => "Pending"
+        .Alerting => "Alerting"
+        .Recovering => "Recovering"
+        .NoData => "NoData"
+        .Error => "Error"
+    }
+}
+
+pub fn State.from_name(name: str) -> Option<State> {
+    for state in State.all() { if state.name() == name { return .Some(state) } }
+    .None
+}
+
+pub fn State.is_firing(state: State) -> bool { state != .Normal && state != .Pending }
+
+@derive(Copy, Eq, Show)
+pub enum Reason { NoData, Error, KeepLast, Paused, RuleDeleted, Updated, MissingSeries }
+
+pub fn Reason.all() -> Vec<Reason> { [.NoData, .Error, .KeepLast, .Paused, .RuleDeleted, .Updated, .MissingSeries] }
+
+pub fn Reason.name(reason: Reason) -> str {
+    match reason {
+        .NoData => "NoData"
+        .Error => "Error"
+        .KeepLast => "KeepLast"
+        .Paused => "Paused"
+        .RuleDeleted => "RuleDeleted"
+        .Updated => "Updated"
+        .MissingSeries => "MissingSeries"
+    }
+}
+
+pub fn Reason.from_name(name: str) -> Option<Reason> {
+    for reason in Reason.all() { if reason.name() == name { return .Some(reason) } }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Health { Ok, NoData, Error }
+
+@derive(Eq, Show)
+pub struct Measure {
+    pub ref_id: str
+    pub labels: frame.Labels
+    pub value: f64
+}
+
+pub const UNKNOWN_VALUE: f64 = -1.0
+
+@derive(Eq, Show)
+pub struct Reading {
+    pub labels: frame.Labels
+    pub value: Option<f64>
+    pub measures: Vec<Measure>
+}
+
+@derive(Eq, Show)
+pub enum Outcome {
+    Readings { readings: Vec<Reading> }
+    Failed { reason: str }
+}
+
+@derive(Eq, Show)
+pub struct Instance {
+    pub labels: frame.Labels
+    pub annotations: frame.Labels
+    pub series: frame.Labels
+    pub state: State
+    pub reason: Option<Reason>
+    pub measures: Vec<Measure>
+    pub since_ms: i64
+    pub started_ms: i64
+    pub evaluated_ms: i64
+    pub resolved: bool
+    pub evicted: bool
+    priv missing: u64
+}
+
+pub fn Rule.state(instances: [Instance]) -> State {
+    let state: State = .Normal
+    for instance in instances {
+        if instance.state.is_firing() { return .Alerting }
+        if instance.state == .Pending { state = .Pending }
+    }
+    state
+}
+
+pub fn Outcome.health(outcome: Outcome) -> Health {
+    match outcome {
+        .Failed { .. } => .Error
+        .Readings { readings } => if has_no_data(readings) { .NoData } else { .Ok }
+    }
+}
+
+pub fn fingerprint(labels: frame.Labels) -> str {
+    let bytes = std.bytes.Bytes.new()
+    for label in labels.all() {
+        for part in [label.name.clone(), label.value.clone()] {
+            bytes.push_u64_be(part.len())
+            bytes.push_str(part)
+        }
+    }
+    std.enc.hex_32(std.crypto.sha256(bytes.view_of()))[0..16].clone()
+}
+
+priv fn has_no_data(readings: [Reading]) -> bool {
+    for reading in readings { if reading.value.is_some() { return false } }
+    true
+}

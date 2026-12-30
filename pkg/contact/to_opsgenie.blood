@@ -1,0 +1,35 @@
+namespace contact
+
+priv fn to_opsgenie(letter: Letter) -> Option<Outgoing> needs { template.Zones } {
+    let url = setting(letter, "apiUrl")
+    let key = incident_key(letter)
+    let headers: Vec<(str, str)> = [("Content-Type", "application/json"), ("Authorization", "GenieKey ${setting(letter, "apiKey")}")]
+    if !is_firing(letter) {
+        if !is_on(letter, "autoClose") { return .None }
+        return .Some(Outgoing { headers, ..post_json("$url/$key/close?identifierType=alias", filled([("source", "Bloodana")])) })
+    }
+    let common = shared_labels([alert.labels.clone() for alert in letter.delivery.notification.alerts])
+    let sent = setting(letter, "sendTagsAs")
+    let title = shorten(written(letter, "message"), 130)
+    let entries: Vec<(str, std.json.Value)> = [
+        ("message", text(if title.trim().is_empty() { "Alert" } else { title })), ("alias", text(key)), ("source", text("Bloodana"))
+        ("description", text(shorten(written(letter, "description"), 15_000)))
+    ]
+    if sent != "details" { entries.push(("tags", list(tags_of(common)))) }
+    if sent != "tags" { entries.push(("details", labels_document(common))) }
+    if priority_of(letter) is .Some(priority) { entries.push(("priority", text(priority))) }
+    .Some(Outgoing { headers, ..post_json(url, object(entries)) })
+}
+
+priv fn tags_of(labels: frame.Labels) -> Vec<std.json.Value> {
+    let tags: Vec<std.json.Value> = []
+    for label in labels.all() { if tags.len() < 20 { tags.push(text(shorten("${label.name}:${label.value}", 50))) } }
+    tags
+}
+
+priv fn priority_of(letter: Letter) -> Option<str> {
+    if !is_on(letter, "overridePriority") { return .None }
+    let shared = shared_labels([alert.annotations.clone() for alert in letter.delivery.notification.alerts])
+    let priority = shared.get("og_priority") ?? ""
+    if ["P1", "P2", "P3", "P4", "P5"].to_vec().contains(priority) { .Some(priority) } else { .None }
+}

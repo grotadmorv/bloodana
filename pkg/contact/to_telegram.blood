@@ -1,0 +1,14 @@
+namespace contact
+
+priv fn to_telegram(letter: Letter) -> Outgoing needs { template.Zones } {
+    let mode = setting(letter, "parse_mode")
+    let entries: Vec<(str, std.json.Value)> = [("chat_id", text(setting(letter, "chatid"))), ("text", text(shorten(written(letter, "message"), 4_096)))]
+    if mode != "None" { entries.push(("parse_mode", text(mode))) }
+    if is_on(letter, "disable_web_page_preview") { entries.push(("disable_web_page_preview", .Bool { value: true })) }
+    if is_on(letter, "protect_content") { entries.push(("protect_content", .Bool { value: true })) }
+    if is_on(letter, "disable_notifications") { entries.push(("disable_notification", .Bool { value: true })) }
+    if template.to_whole(setting(letter, "message_thread_id")) is .Some(thread) {
+        entries.push(("message_thread_id", std.json.Value.from_i64(thread)))
+    }
+    post_json("https://api.telegram.org/bot${setting(letter, "bottoken")}/sendMessage", object(entries))
+}

@@ -1,0 +1,210 @@
+namespace alerting
+
+priv const EXPRESSION_UID: str = "__expr__"
+
+priv fn query_to_model(query: source.Query, recovery: Option<expression.Condition>) -> std.json.Value {
+    let model = std.json.object()
+    model.push("refId", .Str { value: query.ref_id.clone() })
+    if query.operation is .Some(operation) {
+        push_operation(mut model, operation, recovery)
+        return model.finish()
+    }
+    model.push("expr", .Str { value: query.text.clone() })
+    model.push("legendFormat", .Str { value: query.legend.clone() })
+    model.push("instant", .Bool { value: query.instant })
+    model.push("range", .Bool { value: !query.instant })
+    model.push("format", .Str { value: format_name(query.format) })
+    let options = std.json.object()
+    for (name, value) in query.options.entries() { options.push(name, .Str { value: value.clone() }) }
+    model.push("options", options.finish())
+    model.finish()
+}
+
+priv fn query_from_model(ref_id: str, source_uid: str, model: std.json.Value) -> source.Query fails { Invalid } {
+    let query = source.Query.new(ref_id, source_uid, "")
+    if source_uid == EXPRESSION_UID || source_uid == "-100" {
+        query.source_uid = ""
+        query.operation = .Some(read_operation(model)?)
+        return query
+    }
+    for name in ["expr", "query", "rawSql", "text"] {
+        if query.text.is_empty() { query.text = text_at(model, name) }
+    }
+    query.legend = text_at(model, "legendFormat")
+    query.instant = truth_at(model, "instant") && !truth_at(model, "range")
+    query.format = match text_at(model, "format") {
+        "table" => .Table
+        "logs" => .Logs
+        _ => .Series
+    }
+    if model.get_view("options") is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() { if values[i] is .Str { value } { query.options.insert(keys[i].clone(), value.clone()) } }
+    }
+    query
+}
+
+priv fn push_operation(mut model: std.json.ObjectBuilder, operation: expression.Operation, recovery: Option<expression.Condition>) {
+    match operation {
+        .Math { formula } => {
+            model.push("type", .Str { value: "math" })
+            model.push("expression", .Str { value: formula.clone() })
+        }
+        .Reduce { input, reducer, mode } => {
+            model.push("type", .Str { value: "reduce" })
+            model.push("expression", .Str { value: input.clone() })
+            model.push("reducer", .Str { value: reducer.name() })
+            let settings = std.json.object()
+            match mode {
+                .Strict => settings.push("mode", .Str { value: "" })
+                .DropNonNumeric => settings.push("mode", .Str { value: "dropNN" })
+                .ReplaceNonNumeric { value } => {
+                    settings.push("mode", .Str { value: "replaceNN" })
+                    settings.push("replaceWithValue", std.json.Value.from_f64(value))
+                }
+            }
+            model.push("settings", settings.finish())
+        }
+        .Resample { input, step_ms, down, up } => {
+            model.push("type", .Str { value: "resample" })
+            model.push("expression", .Str { value: input.clone() })
+            model.push("window", .Str { value: show_period(step_ms) })
+            model.push("downsampler", .Str { value: down.name() })
+            model.push("upsampler", .Str { value: upsample_name(up) })
+        }
+        .Threshold { input, condition } => {
+            model.push("type", .Str { value: "threshold" })
+            model.push("expression", .Str { value: input.clone() })
+            let entry = std.json.object()
+            entry.push("evaluator", condition_to_model(condition))
+            if recovery is .Some(back) { entry.push("unloadEvaluator", condition_to_model(back)) }
+            let entries: Vec<std.json.Value> = [entry.finish()]
+            model.push("conditions", .List { items: move entries.items })
+        }
+    }
+}
+
+priv fn read_operation(model: std.json.Value) -> expression.Operation fails { Invalid } {
+    let input = text_at(model, "expression")
+    match text_at(model, "type") {
+        "math" => .Math { formula: input }
+        "reduce" => .Reduce { input: bare(input), reducer: read_reducer(text_at(model, "reducer"))?, mode: read_mode(model)? }
+        "resample" => .Resample {
+            input: bare(input), step_ms: read_period(text_at(model, "window"))?
+            down: read_reducer(text_at(model, "downsampler"))?, up: read_upsample(text_at(model, "upsampler"))?
+        }
+        "threshold" => {
+            let .Some(condition) = condition_at(model, "evaluator")? else { fail Invalid { reason: "a threshold has no condition" } }
+            .Threshold { input: bare(input), condition }
+        }
+        _ => fail Invalid { reason: "unsupported expression type ${text_at(model, "type")}" }
+    }
+}
+
+priv fn recovery_from_model(model: std.json.Value) -> Option<expression.Condition> fails { Invalid } {
+    if text_at(model, "type") != "threshold" { return .None }
+    condition_at(model, "unloadEvaluator")?
+}
+
+priv fn condition_at(model: std.json.Value, name: str) -> Option<expression.Condition> fails { Invalid } {
+    let .Some(entries) = model.get_view("conditions") else { return .None }
+    let .Some(entry) = entries.at_view(0) else { return .None }
+    let .Some(evaluator) = entry.get_view(name) else { return .None }
+    if evaluator is .Null { return .None }
+    let limits: Vec<f64> = []
+    if evaluator.get_view("params") is .Some(.List { items }) {
+        for i in 0..std.num.min(items.len(), 2) { limits.push(items[i].as_f64() ?? std.f64.NAN) }
+    }
+    .Some(read_condition(text_at(evaluator, "type"), limits)?)
+}
+
+priv fn condition_to_model(condition: expression.Condition) -> std.json.Value {
+    let (name, limits) = condition_parts(condition)
+    let params: Vec<std.json.Value> = [std.json.Value.from_f64(limit) for limit in limits]
+    let model = std.json.object()
+    model.push("params", .List { items: move params.items })
+    model.push("type", .Str { value: name })
+    model.finish()
+}
+
+priv fn condition_parts(condition: expression.Condition) -> (str, Vec<f64>) {
+    match condition {
+        .Above { limit } => ("gt", [limit])
+        .Below { limit } => ("lt", [limit])
+        .AtLeast { limit } => ("gte", [limit])
+        .AtMost { limit } => ("lte", [limit])
+        .EqualTo { limit } => ("eq", [limit])
+        .DifferentFrom { limit } => ("ne", [limit])
+        .Within { low, high } => ("within_range", [low, high])
+        .Outside { low, high } => ("outside_range", [low, high])
+    }
+}
+
+priv fn read_condition(name: str, limits: [f64]) -> expression.Condition fails { Invalid } {
+    let is_range = name == "within_range" || name == "outside_range"
+    if limits.len() < (if is_range { 2 } else { 1 }) { fail Invalid { reason: "a threshold misses its value" } }
+    for limit in limits { if !std.f64.is_finite(limit) { fail Invalid { reason: "a threshold value is not a number" } } }
+    let limit = limits[0]
+    match name {
+        "gt" => .Above { limit }
+        "lt" => .Below { limit }
+        "gte" => .AtLeast { limit }
+        "lte" => .AtMost { limit }
+        "eq" => .EqualTo { limit }
+        "ne" => .DifferentFrom { limit }
+        "within_range" => .Within { low: limit, high: limits[1] }
+        "outside_range" => .Outside { low: limit, high: limits[1] }
+        _ => fail Invalid { reason: "unknown threshold $name" }
+    }
+}
+
+priv fn read_reducer(name: str) -> expression.Reducer fails { Invalid } {
+    let .Some(reducer) = expression.Reducer.from_name(name) else { fail Invalid { reason: "unknown reducer $name" } }
+    reducer
+}
+
+priv fn read_mode(model: std.json.Value) -> expression.ReduceMode fails { Invalid } {
+    let .Some(settings) = model.get_view("settings") else { return .Strict }
+    match text_at(settings, "mode") {
+        "" | "strict" => .Strict
+        "dropNN" => .DropNonNumeric
+        "replaceNN" => {
+            let value = 0.0
+            if settings.get_view("replaceWithValue") is .Some(given) { value = given.as_f64() ?? 0.0 }
+            .ReplaceNonNumeric { value }
+        }
+        _ => fail Invalid { reason: "unknown reduce mode" }
+    }
+}
+
+priv fn upsample_name(up: expression.Upsample) -> str {
+    match up {
+        .Pad => "pad"
+        .Backfill => "backfilling"
+        .FillNan => "fillna"
+    }
+}
+
+priv fn read_upsample(name: str) -> expression.Upsample fails { Invalid } {
+    match name {
+        "pad" => .Pad
+        "backfilling" => .Backfill
+        "fillna" => .FillNan
+        _ => fail Invalid { reason: "unknown upsampler $name" }
+    }
+}
+
+priv fn format_name(format: source.Format) -> str {
+    match format {
+        .Series => "time_series"
+        .Table => "table"
+        .Logs => "logs"
+    }
+}
+
+priv fn bare(input: str) -> str { if input.starts_with("$$") { input[1..input.len()].clone() } else { input.clone() } }
+
+priv fn text_at(model: std.json.Value, name: str) -> str {
+    if model.get_view(name) is .Some(.Str { value }) { value.clone() } else { "" }
+}
+
+priv fn truth_at(model: std.json.Value, name: str) -> bool { model.get_view(name) is .Some(.Bool { value: true }) }

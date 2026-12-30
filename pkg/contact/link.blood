@@ -1,0 +1,33 @@
+namespace contact
+
+pub struct Links {
+    pub rule: str
+    pub silence: str
+    pub dashboard: str
+    pub panel: str
+}
+
+priv const HOUR: i64 = 3_600_000
+
+pub fn links_of(alert: alerting.Alert, external_url: str, now_ms: i64) -> Links {
+    let base = if external_url.ends_with("/") { external_url[0..external_url.len() - 1].clone() } else { external_url.clone() }
+    let links = Links {
+        rule: "$base/alerting/${encoded(alert.rule_uid)}/edit"
+        silence: "$base/alerting/silence/new?alertmanager=grafana&matchers=${encoded(shown_labels(alert.labels))}", dashboard: "", panel: ""
+    }
+    let uid = alert.annotations.get(alerting.DASHBOARD_UID) ?? ""
+    if uid.is_empty() { return links }
+    links.dashboard = "$base/d/${encoded(uid)}?from=${alert.started_ms - HOUR}&to=${alert.ended_ms ?? now_ms}"
+    if alert.annotations.get(alerting.PANEL_ID) is .Some(panel) { links.panel = "${links.dashboard}&viewPanel=${encoded(panel)}" }
+    links
+}
+
+priv fn shown_labels(labels: frame.Labels) -> str {
+    std.text.join(["${label.name}=${label.value}" for label in labels.all()], ",")
+}
+
+priv fn encoded(text: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, text)
+    out
+}

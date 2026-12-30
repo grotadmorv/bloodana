@@ -1,0 +1,93 @@
+namespace alerting
+
+@derive(std.Json)
+pub struct PolicyWire {
+    @std.Json(rename: "orgId", omit_empty) priv organization: Option<i64> = .None
+    @std.Json(omit_empty) priv receiver: Option<str> = .None
+    @std.Json(omit_empty) priv group_by: Option<Vec<str>> = .None
+    @std.Json(omit_empty) priv matchers: Vec<str> = []
+    @std.Json(omit_empty) priv object_matchers: Vec<Vec<str>> = []
+    @std.Json(omit_empty) priv mute_time_intervals: Vec<str> = []
+    @std.Json(omit_empty) priv active_time_intervals: Vec<str> = []
+    @std.Json(omit_empty) priv group_wait: str = ""
+    @std.Json(omit_empty) priv group_interval: str = ""
+    @std.Json(omit_empty) priv repeat_interval: str = ""
+    @std.Json(rename: "continue") priv continues: bool = false
+    @std.Json(omit_empty) priv routes: Vec<PolicyWire> = []
+}
+
+pub fn Policy.to_wire(policy: Policy) -> PolicyWire {
+    PolicyWire {
+        organization: .None, receiver: policy.contact.clone(), group_by: policy.group_by.clone(), matchers: []
+        object_matchers: matchers_to_wire(policy.matchers), mute_time_intervals: policy.mute.clone()
+        active_time_intervals: policy.active.clone(), group_wait: show_optional(policy.wait_ms)
+        group_interval: show_optional(policy.interval_ms), repeat_interval: show_optional(policy.repeat_ms)
+        continues: policy.continues, routes: [child.to_wire() for child in policy.children]
+    }
+}
+
+pub fn PolicyWire.from_wire(wire: PolicyWire) -> Policy fails { Invalid } {
+    let root = read_policy(wire)?
+    root.check()?
+    root
+}
+
+priv fn read_policy(wire: PolicyWire) -> Policy fails { Invalid } {
+    let matchers = matchers_from_wire(wire.object_matchers)?
+    for text in wire.matchers { matchers.push(Matcher.parse(text)?) }
+    let children: Vec<Policy> = []
+    for route in wire.routes { children.push(read_policy(route)?) }
+    Policy {
+        matchers, contact: wire.receiver.clone(), group_by: wire.group_by.clone(), wait_ms: read_optional(wire.group_wait)?
+        interval_ms: read_optional(wire.group_interval)?, repeat_ms: read_optional(wire.repeat_interval)?
+        mute: wire.mute_time_intervals.clone(), active: wire.active_time_intervals.clone(), continues: wire.continues, children
+    }
+}
+
+pub fn Sign.text(sign: Sign) -> str {
+    match sign {
+        .Equal => "="
+        .Different => "!="
+        .Like => "=~"
+        .Unlike => "!~"
+    }
+}
+
+pub fn Sign.from_text(text: str) -> Sign fails { Invalid } {
+    match text {
+        "=" | "==" => .Equal
+        "!=" => .Different
+        "=~" => .Like
+        "!~" => .Unlike
+        _ => fail Invalid { reason: "unknown matcher operator $text" }
+    }
+}
+
+pub fn Matcher.parse(text: str) -> Matcher fails { Invalid } {
+    let at: u64 = 0
+    while at < text.len() && text.byte(at) != 61 && text.byte(at) != 33 { at += 1 }
+    let end = at + 1
+    if end < text.len() && (text.byte(end) == 61 || text.byte(end) == 126) { end += 1 }
+    if end > text.len() { fail Invalid { reason: "the matcher $text has no operator" } }
+    let label = std.text.trim(text[0..at])
+    let value = std.text.trim(text[end..text.len()])
+    if value.len() >= 2 && value.starts_with("\"") {
+        value = std.json.decode<str>(value) catch { _ => fail Invalid { reason: "the matcher $text has a broken value" } }
+    }
+    Matcher.new(label, Sign.from_text(text[at..end])?, value)?
+}
+
+priv fn matchers_to_wire(matchers: [Matcher]) -> Vec<Vec<str>> {
+    let all: Vec<Vec<str>> = []
+    for matcher in matchers { all.push([matcher.label.clone(), matcher.sign.text(), matcher.value.clone()]) }
+    all
+}
+
+priv fn matchers_from_wire(wires: [Vec<str>]) -> Vec<Matcher> fails { Invalid } {
+    let matchers: Vec<Matcher> = []
+    for wire in wires {
+        if wire.len() != 3 { fail Invalid { reason: "a matcher has a label, an operator and a value" } }
+        matchers.push(Matcher.new(wire[0], Sign.from_text(wire[1])?, wire[2])?)
+    }
+    matchers
+}

@@ -1,0 +1,47 @@
+namespace template
+
+priv const LARGEST_WHOLE: f64 = 9_007_199_254_740_992.0
+
+priv fn to_text(value: Value) -> str fails { Invalid } {
+    match value {
+        .Text { value: text } => text.clone()
+        .Missing => ""
+        .Whole { value: whole } => "$whole"
+        .Number { value: number } | .Measure { value: number, .. } => show_number(number)
+        .Truth { value: truth } => "$truth"
+        _ => fail Invalid { reason: "a text is expected" }
+    }
+}
+
+priv fn to_number(value: Value) -> f64 fails { Invalid } {
+    match value {
+        .Whole { value: whole } => whole.to_f64()
+        .Number { value: number } | .Measure { value: number, .. } => number
+        .Text { value: text } => std.num.parse_f64(text) catch { _ => fail Invalid { reason: "$text is not a number" } }
+        .Span { ms } => ms.to_f64() / 1_000.0
+        _ => fail Invalid { reason: "a number is expected" }
+    }
+}
+
+priv fn to_whole_number(value: Value) -> i64 fails { Invalid } {
+    if value is .Whole { value: whole } { return whole }
+    let number = to_number(value)?
+    if std.f64.abs(number) > LARGEST_WHOLE || std.f64.trunc(number) != number {
+        fail Invalid { reason: "a whole number is expected" }
+    }
+    number.to_i64()
+}
+
+priv fn to_list(value: Value) -> Vec<Value> fails { Invalid } {
+    match value {
+        .List { items } => items.clone()
+        .Missing => []
+        _ => fail Invalid { reason: "a list is expected" }
+    }
+}
+
+priv fn seconds_to_time(value: Value) -> Value fails { Invalid } {
+    let ms = to_number(value)? * 1_000.0
+    if !(ms >= EARLIEST_MS.to_f64() && ms <= LATEST_MS.to_f64()) { fail Invalid { reason: "a time is out of range" } }
+    Value.utc(ms.to_i64())
+}

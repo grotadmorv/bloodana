@@ -1,0 +1,95 @@
+namespace watch
+
+priv const WRITE_PATH: str = "/api/v1/write"
+priv const LONGEST_LITERAL: u64 = 65_536
+priv const PATIENCE: http.ClientTimeout = http.ClientTimeout { connect_ms: 5_000, headers_ms: 10_000, total_ms: 15_000, idle_ms: 10_000 }
+
+pub service Targets { fn configs() -> Vec<source.Config> }
+
+pub layer Recorder.RemoteWrite: Recorder needs { http.Client, Targets } {
+    fn write(samples: [alerting.Sample]) fails { contact.Failure } {
+        let targets: Vec<str> = []
+        for sample in samples { if !targets.contains(sample.target) { targets.push(sample.target.clone()) } }
+        for target in targets { write_to(target, [sample.clone() for sample in samples if sample.target == target])? }
+    }
+}
+
+priv fn write_to(target: str, samples: [alerting.Sample]) needs { http.Client, Targets } fails { contact.Failure } {
+    let configs = Targets.configs()
+    let .Some(at) = configs.find_index({ config => config.uid == target || (target.is_empty() && config.is_default) }) else {
+        fail contact.Failure { reason: "the target data source does not exist", retryable: false }
+    }
+    if configs[at].kind != .Prometheus { fail contact.Failure { reason: "the target data source is not Prometheus", retryable: false } }
+    let request = to_request(configs[at], packed(encoded(samples))) catch { _ => fail contact.Failure { reason: "the request is not valid", retryable: false } }
+    let response = http.Client.execute(request) catch { _ => fail contact.Failure { reason: "the database cannot be reached", retryable: true } }
+    if !response.is_ok() { fail contact.Failure { reason: "the database answered with the status ${response.status}", retryable: response.status >= 500 } }
+}
+
+priv fn to_request(config: source.Config, move body: std.bytes.Bytes) -> http.ClientRequest fails { http.InvalidHeader } {
+    let base = if config.url.ends_with("/") { config.url[0..config.url.len() - 1].clone() } else { config.url.clone() }
+    let request = http.ClientRequest.post("$base$WRITE_PATH").with_bytes_body(body.into_vec()).with_timeout(PATIENCE).with_max_response_bytes(65_536)
+        .with_header("Content-Type", "application/x-protobuf")?
+        .with_header("Content-Encoding", "snappy")?
+        .with_header("X-Prometheus-Remote-Write-Version", "0.1.0")?
+    if config.user.is_empty() {
+        if config.secret.is_empty() { return request }
+        return request.with_bearer(config.secret)?
+    }
+    let credentials = std.enc.base64_str(std.bytes.of_str("${config.user}:${config.secret}"), .Standard)
+    request.with_header("Authorization", "Basic $credentials")?
+}
+
+priv fn encoded(samples: [alerting.Sample]) -> std.bytes.Bytes {
+    let all = std.bytes.Bytes.new()
+    for sample in samples {
+        let labels = sample.labels.clone()
+        labels.set("__name__", sample.metric)
+        let series = std.bytes.Bytes.new()
+        for label in labels.all() {
+            let pair = std.bytes.Bytes.new()
+            push_part(mut pair, 1, std.bytes.of_str(label.name))
+            push_part(mut pair, 2, std.bytes.of_str(label.value))
+            push_part(mut series, 1, pair.view_of())
+        }
+        let point = std.bytes.Bytes.new()
+        point.push_byte(9)
+        point.push_u64_le(std.f64.to_bits(sample.value))
+        point.push_byte(16)
+        push_count(mut point, sample.at_ms.cast_unsigned())
+        push_part(mut series, 2, point.view_of())
+        push_part(mut all, 1, series.view_of())
+    }
+    all
+}
+
+priv fn push_part(mut out: std.bytes.Bytes, field: u8, part: [u8]) {
+    out.push_byte(field * 8 + 2)
+    push_count(mut out, part.len)
+    out.push_bytes(part)
+}
+
+priv fn push_count(mut out: std.bytes.Bytes, count: u64) {
+    let rest = count
+    while rest >= 128 {
+        out.push_byte((rest % 128 + 128).to_u8())
+        rest = rest / 128
+    }
+    out.push_byte(rest.to_u8())
+}
+
+priv fn packed(raw: std.bytes.Bytes) -> std.bytes.Bytes {
+    let bytes = raw.view_of()
+    let out = std.bytes.Bytes.new()
+    push_count(mut out, bytes.len)
+    let at: u64 = 0
+    while at < bytes.len {
+        let end = std.num.min(at + LONGEST_LITERAL, bytes.len)
+        let size = end - at - 1
+        out.push_byte(61 * 4)
+        out.push_byte((size % 256).to_u8())
+        out.push_byte((size / 256).to_u8())
+        out.push_bytes(bytes[at..end])
+        at = end
+    }
+    out
+}

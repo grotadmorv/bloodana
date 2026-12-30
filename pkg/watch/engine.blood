@@ -1,0 +1,98 @@
+namespace watch
+
+pub fn tick(external_url: str) needs { Board, source.Gateway, Recorder, contact.Sender, std.sys.Clock } {
+    evaluate(external_url)
+    deliver(external_url)
+}
+
+pub fn evaluate(external_url: str) needs { Board, source.Gateway, Recorder, std.sys.Clock } {
+    let now_ms = wall_ms()
+    let toolbox = template.Toolbox { now_ms, external_url: external_url.clone() }
+    for job in Board.start_round(now_ms) {
+        let findings: Vec<Finding> = []
+        for i in 0..job.rules.len() { findings.push(examine(job.rules[i], job.known[i], toolbox)) }
+        Board.end_round(job.key, findings, now_ms)
+    }
+}
+
+pub fn deliver(external_url: str) needs { Board, contact.Sender, std.sys.Clock } {
+    let setup = Board.read().setup
+    for dispatch in Board.start_deliveries(wall_ms()) {
+        let failure: Option<contact.Failure> = .None
+        if delivery_for(setup, dispatch, external_url, wall_ms()) is .Some(delivery) {
+            if (try contact.Sender.send(delivery)) is .Err(found) { failure = .Some(found) }
+        } else {
+            failure = .Some(contact.Failure { reason: "the contact point no longer exists", retryable: false })
+        }
+        Board.end_delivery(dispatch.id, failure, wall_ms())
+    }
+}
+
+pub fn preview_rule(rule: alerting.Rule) -> alerting.Outcome needs { source.Gateway, std.sys.Clock } { ask(rule, [], wall_ms()) }
+
+@derive(Eq, Show)
+pub struct Trial {
+    pub integration: str
+    pub failure: Option<contact.Failure>
+}
+
+pub fn test_contact(point: contact.Point, was: Option<str>, external_url: str) -> Vec<Trial>
+    needs { Board, contact.Sender, std.sys.Clock } fails { alerting.Invalid } {
+    let setup = Board.read().setup
+    let known = setup.contact(was ?? point.name.clone()) ?? contact.Point { name: point.name.clone(), integrations: [] }
+    let full = point.with_secrets_of(known)?
+    full.check(setup.definitions())?
+    let now_ms = wall_ms()
+    let trials: Vec<Trial> = []
+    for integration in full.integrations {
+        let sent = try contact.Sender.send(contact.Delivery {
+            contact: full.name.clone(), integration: integration.clone(), notification: contact.sample_notification(full.name, now_ms)
+            definitions: setup.definitions(), external_url: external_url.clone(), now_ms
+        })
+        trials.push(Trial { integration: integration.uid.clone(), failure: if sent is .Err(found) { .Some(found) } else { .None } })
+    }
+    trials
+}
+
+pub fn new_uid() -> str needs { std.sys.Random } fails { std.os.Errno } { std.enc.hex_str(std.sys.Random.bytes(8)?) }
+
+priv fn wall_ms() -> i64 needs { std.sys.Clock } { std.i64.div_floor(std.sys.Clock.wall().ns, 1_000_000) }
+
+priv fn examine(rule: alerting.Rule, known: [alerting.Instance], toolbox: template.Toolbox) -> Finding
+    needs { source.Gateway, Recorder, std.sys.Clock } {
+    let started = std.sys.Clock.now()
+    let outcome = ask(rule, known, toolbox.now_ms)
+    let finding = Finding {
+        rule: rule.clone(), instances: [], health: outcome.health(), failure: "", took_ms: 0
+    }
+    if outcome is .Failed { reason } { finding.failure = reason.clone() }
+    if rule.recording.is_some() {
+        let samples = rule.record(outcome, toolbox.now_ms)
+        if !samples.is_empty() {
+            Recorder.write(samples) catch { contact.Failure { reason, .. } => {
+                finding.health = .Error
+                finding.failure = reason.clone()
+            } }
+        }
+    } else {
+        finding.instances = rule.evaluate(known, outcome, toolbox)
+    }
+    let ended = std.sys.Clock.now()
+    finding.took_ms = if ended > started { ((ended - started) / 1_000_000).to_i64() } else { 0 }
+    finding
+}
+
+priv fn ask(rule: alerting.Rule, known: [alerting.Instance], now_ms: i64) -> alerting.Outcome needs { source.Gateway } {
+    let answers: Vec<source.Answer> = []
+    for ask in rule.asks(now_ms) { for answer in source.Gateway.run(ask.queries, ask.request) { answers.push(answer.clone()) } }
+    rule.read(answers, known, now_ms)
+}
+
+priv fn delivery_for(setup: Setup, dispatch: Dispatch, external_url: str, now_ms: i64) -> Option<contact.Delivery> {
+    let .Some(point) = setup.contact(dispatch.notification.contact) else { return .None }
+    let .Some(at) = point.integrations.find_index({ integration => integration.uid == dispatch.integration }) else { return .None }
+    .Some(contact.Delivery {
+        contact: point.name.clone(), integration: point.integrations[at].clone(), notification: dispatch.notification.clone()
+        definitions: setup.definitions(), external_url: external_url.clone(), now_ms
+    })
+}

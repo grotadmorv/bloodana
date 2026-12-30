@@ -1,0 +1,18 @@
+namespace contact
+
+priv fn to_teams(letter: Letter) -> Outgoing needs { template.Zones } {
+    let blocks: Vec<std.json.Value> = [object([
+        ("type", text("TextBlock")), ("text", text(shorten(written(letter, "title"), 1_000))), ("size", text("large")), ("weight", text("bolder"))
+        ("color", text(if is_firing(letter) { "attention" } else { "good" })), ("wrap", .Bool { value: true })
+    ])]
+    let section = written(letter, "sectiontitle")
+    if !section.is_empty() { blocks.push(object([("type", text("TextBlock")), ("text", text(section)), ("weight", text("bolder")), ("wrap", .Bool { value: true })])) }
+    blocks.push(object([("type", text("TextBlock")), ("text", text(shorten(written(letter, "message"), 8_000))), ("wrap", .Bool { value: true })]))
+    let open = object([("type", text("Action.OpenUrl")), ("title", text("View URL")), ("url", text("${letter.delivery.external_url}/alerting/list"))])
+    let card = object([
+        ("$$schema", text("http://adaptivecards.io/schemas/adaptive-card.json")), ("type", text("AdaptiveCard")), ("version", text("1.4"))
+        ("body", list(blocks)), ("actions", list([open])), ("msteams", filled([("width", "Full")]))
+    ])
+    let attachment = object([("contentType", text("application/vnd.microsoft.card.adaptive")), ("content", card)])
+    post_json(setting(letter, "url"), object([("type", text("message")), ("attachments", list([attachment]))]))
+}

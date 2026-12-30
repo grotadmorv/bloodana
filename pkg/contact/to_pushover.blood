@@ -1,0 +1,36 @@
+namespace contact
+
+priv const PUSHOVER_URL: str = "https://api.pushover.net/1/messages.json"
+
+priv fn to_pushover(letter: Letter) -> Outgoing needs { template.Zones } {
+    let firing = is_firing(letter)
+    let priority = setting(letter, if firing { "priority" } else { "okPriority" })
+    let title = shorten(written(letter, "title"), 250)
+    let message = shorten(written(letter, "message"), 1_024)
+    let entries: Vec<(str, str)> = [
+        ("token", setting(letter, "apiToken")), ("user", setting(letter, "userKey")), ("device", setting(letter, "device")), ("title", title)
+        ("message", if message.trim().is_empty() { "Alert" } else { message }), ("priority", priority.clone()), ("ttl", seconds_of(setting(letter, "ttl")))
+        ("sound", setting(letter, if firing { "sound" } else { "okSound" })), ("url", "${letter.delivery.external_url}/alerting/list")
+        ("url_title", "Show alert rules")
+    ]
+    if priority == "2" {
+        entries.push(("retry", seconds_of(setting(letter, "retry"))))
+        entries.push(("expire", seconds_of(setting(letter, "expire"))))
+    }
+    let form = ""
+    for entry in entries {
+        if entry.1.is_empty() { continue }
+        if !form.is_empty() { form.push("&") }
+        form.push("${entry.0}=")
+        std.url.encode_form(mut form, entry.1)
+    }
+    Outgoing {
+        method: .Post, url: PUSHOVER_URL, headers: [("Content-Type", "application/x-www-form-urlencoded")], body: form, reply: .AnySuccess
+    }
+}
+
+priv fn seconds_of(value: str) -> str {
+    if value.is_empty() || template.to_whole(value).is_some() { return value.clone() }
+    let ms = template.read_period(value) catch { template.Invalid { .. } => return "" }
+    "${ms / 1_000}"
+}

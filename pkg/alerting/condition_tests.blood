@@ -1,0 +1,63 @@
+namespace alerting
+
+priv fn usage(limit: f64, recovery: Option<expression.Condition>) -> Rule {
+    let reduce = source.Query { operation: .Some(.Reduce { input: "A", reducer: .Last, mode: .Strict }), ..source.Query.new("B", "", "") }
+    let threshold = source.Query { operation: .Some(.Threshold { input: "B", condition: .Above { limit } }), ..source.Query.new("C", "", "") }
+    Rule {
+        condition: "C", recovery
+        queries: [
+            RuleQuery { query: source.Query.new("A", "prom", "usage"), from_ms: 600_000, to_ms: 60_000 }
+            RuleQuery { query: reduce, from_ms: 0, to_ms: 0 }
+            RuleQuery { query: threshold, from_ms: 0, to_ms: 0 }
+        ]
+        ..Rule.new("usage", "Usage", "infra")
+    }
+}
+
+priv fn answer(host: str, values: [f64]) -> source.Answer {
+    let points = [frame.Point { at_ms: i.to_i64() * 1_000, value: .Some(values[i]) } for i in 0..values.len()]
+    let table = frame.Table.from_series("prom", frame.Series { name: "Value", labels: frame.Labels.from_pairs([("host", host.clone())]), points })
+    source.Answer { ref_id: "A", tables: [table], failure: .None }
+}
+
+test "queries and expressions give the condition" {
+    let rule = usage(80.0, .None)
+    let asks = rule.asks(1_000_000)
+    assert asks.len() == 1 && asks[0].queries.len() == 1 && asks[0].request.range == window.TimeRange { from_ms: 400_000, to_ms: 940_000 }
+    let outcome = rule.read([answer("a", [10.0, 91.0])], [], 1_000_000)
+    let .Readings { readings } = outcome else { return assert false }
+    assert readings.len() == 1 && readings[0].value == .Some(1.0) && readings[0].labels.get("host") == .Some("a")
+    assert readings[0].measures.len() == 2 && readings[0].measures[0].ref_id == "B" && readings[0].measures[0].value == 91.0
+}
+
+test "failures are readable" {
+    let rule = usage(80.0, .None)
+    let broken = source.Answer { ref_id: "A", tables: [], failure: .Some(source.Failure { reason: "timeout" }) }
+    assert rule.read([broken], [], 0) == .Failed { reason: "A: timeout" }
+    assert rule.read([], [], 0) == .Failed { reason: "A has no answer" }
+    let series = Rule { condition: "A", ..rule.clone() }
+    assert series.read([answer("a", [1.0])], [], 0).health() == .Error
+    assert rule.read([source.Answer { ref_id: "A", tables: [], failure: .None }], [], 0).health() == .NoData
+}
+
+priv fn state_after(rule: Rule, known: [Instance], value: f64) -> Vec<Instance> {
+    rule.evaluate(known, rule.read([answer("a", [value])], known, 0), template.Toolbox { now_ms: 0, external_url: "" })
+}
+
+test "a recovery threshold holds the alert" {
+    let rule = usage(80.0, .Some(.Below { limit: 70.0 }))
+    let firing = state_after(rule, [], 85.0)
+    let held = state_after(rule, firing, 75.0)
+    assert state_after(rule, [], 75.0)[0].state == .Normal && firing[0].state == .Alerting && held[0].state == .Alerting
+    assert state_after(rule, held, 65.0)[0].state == .Normal
+}
+
+test "a recording rule gives samples" {
+    let rule = Rule {
+        recording: .Some(Recording { metric: "usage:last", target: "prom" }), condition: "B"
+        labels: frame.Labels.from_pairs([("team", "ops")]), ..usage(80.0, .None)
+    }
+    let samples = rule.record(rule.read([answer("a", [42.0])], [], 5), 5)
+    assert samples.len() == 1 && samples[0].metric == "usage:last" && samples[0].value == 42.0 && samples[0].at_ms == 5
+    assert samples[0].labels == frame.Labels.from_pairs([("host", "a"), ("team", "ops")])
+}

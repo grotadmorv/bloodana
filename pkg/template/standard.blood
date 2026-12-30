@@ -1,0 +1,46 @@
+namespace template
+
+pub const TITLE: str = "{{ template \"default.title\" . }}"
+pub const MESSAGE: str = "{{ template \"default.message\" . }}"
+
+pub const STANDARD: str = r#"
+{{- define "default.title" -}}
+[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ if gt (.Alerts.Resolved | len) 0 }}, RESOLVED:{{ .Alerts.Resolved | len }}{{ end }}{{ end }}] {{ .GroupLabels.SortedPairs.Values | join " " }} {{ if gt (len .CommonLabels) (len .GroupLabels) }}({{ with .CommonLabels.Remove .GroupLabels.Names }}{{ .Values | join " " }}{{ end }}){{ end }}
+{{- end -}}
+
+{{- define "__subject" }}{{ template "default.title" . }}{{ end -}}
+
+{{- define "__text_values_list" -}}
+{{ if .Values }}{{ $first := true }}{{ range $name, $value := .Values }}{{ if $first }}{{ $first = false }}{{ else }}, {{ end }}{{ $name }}={{ $value }}{{ end }}{{ else }}[no value]{{ end }}
+{{- end -}}
+
+{{- define "__text_alert_list" }}{{ range . }}
+Value: {{ template "__text_values_list" . }}
+Labels:
+{{ range .Labels.SortedPairs }} - {{ .Name }} = {{ .Value }}
+{{ end }}Annotations:
+{{ range .Annotations.SortedPairs }} - {{ .Name }} = {{ .Value }}
+{{ end }}{{ if .GeneratorURL }}Source: {{ .GeneratorURL }}
+{{ end }}{{ if .SilenceURL }}Silence: {{ .SilenceURL }}
+{{ end }}{{ if .DashboardURL }}Dashboard: {{ .DashboardURL }}
+{{ end }}{{ if .PanelURL }}Panel: {{ .PanelURL }}
+{{ end }}{{ end }}{{ end -}}
+
+{{- define "default.message" }}{{ if .Alerts.Firing }}**Firing**
+{{ template "__text_alert_list" .Alerts.Firing }}{{ if .Alerts.Resolved }}
+
+{{ end }}{{ end }}{{ if .Alerts.Resolved }}**Resolved**
+{{ template "__text_alert_list" .Alerts.Resolved }}{{ end }}{{ end -}}
+
+{{- define "slack.default.title" }}{{ template "default.title" . }}{{ end -}}
+{{- define "slack.default.text" }}{{ template "default.message" . }}{{ end -}}
+{{- define "discord.default.title" }}{{ template "default.title" . }}{{ end -}}
+{{- define "discord.default.message" }}{{ template "default.message" . }}{{ end -}}
+{{- define "pagerduty.default.description" }}{{ template "default.title" . }}{{ end -}}
+{{- define "telegram.default.message" }}{{ template "default.message" . }}{{ end -}}
+{{- define "opsgenie.default.message" }}{{ template "default.title" . }}{{ end -}}
+{{- define "pushover.default.title" }}{{ template "default.title" . }}{{ end -}}
+{{- define "pushover.default.message" }}{{ template "default.message" . }}{{ end -}}
+{{- define "webhook.default.message" }}{{ template "default.message" . }}{{ end -}}
+{{- define "teams.default.message" }}{{ template "default.message" . }}{{ end -}}
+"#

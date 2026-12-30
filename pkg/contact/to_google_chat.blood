@@ -1,0 +1,6 @@
+namespace contact
+
+priv fn to_google_chat(letter: Letter) -> Outgoing needs { template.Zones } {
+    let shown = "*${written(letter, "title")}*\n${written(letter, "message")}"
+    post_json(setting(letter, "url"), object([("text", text(shorten(shown, 4_000)))]))
+}

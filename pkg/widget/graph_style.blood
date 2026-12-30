@@ -1,0 +1,46 @@
+namespace widget
+
+priv const GRAPH_STYLE: str = r#"
+.wd-graph{position:relative}
+.wd-bar-line{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding-bottom:6px;font-size:.75rem}
+.wd-picture{display:block;stroke:none;fill:var(--text);font-size:12px;text-anchor:middle}
+.wd-picture a{text-decoration:none;outline:none}
+.wd-scroll:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
+.wd-disc{fill:var(--surface);stroke:color-mix(in srgb,var(--muted) 45%,var(--line));stroke-width:3}
+.wd-ring{stroke:var(--c,currentColor);stroke-width:4}
+.wd-node a:hover .wd-disc,.wd-node a:focus-visible .wd-disc,.wd-node.wd-on .wd-disc{fill:var(--raised)}
+.wd-node a:focus-visible .wd-disc,.wd-node.wd-on .wd-disc:not(.wd-ring){stroke:var(--text)}
+.wd-node text{fill:var(--text)}
+.wd-arc{fill:none;stroke:var(--c,currentColor);stroke-width:4}
+.wd-node.wd-lit .wd-disc{stroke:var(--accent);stroke-width:7}
+.wd-main{font-size:13px;font-weight:600}
+.wd-node .wd-second{fill:var(--muted);font-size:11px}
+.wd-name{font-size:12.5px;font-weight:550}
+.wd-name,.wd-name+.wd-second{paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
+.wd-icon{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.wd-node .wd-icon{stroke:var(--text)}
+.wd-edge{color:var(--muted)}
+.wd-wire{fill:none;stroke:var(--c,currentColor);opacity:.75}
+.wd-reach{fill:none;stroke:transparent;stroke-width:16}
+.wd-tip-end{fill:var(--c,currentColor)}
+.wd-edge.wd-lit{color:var(--accent)}
+.wd-edge a:is(:hover,:focus-visible) .wd-wire{opacity:1;stroke:var(--text)}
+.wd-edge-stat{visibility:hidden}
+.wd-edge a:is(:hover,:focus-visible) .wd-edge-stat{visibility:visible}
+.wd-edge-stat rect{fill:var(--raised);stroke:var(--line)}
+.wd-edge-stat text{fill:var(--text)}
+.wd-hidden circle{fill:var(--raised);stroke:var(--muted);stroke-dasharray:3 2}
+.wd-hidden text{font-size:10px}
+.wd-hidden:hover circle{stroke:var(--accent)}
+.wd-legend{display:flex;flex-wrap:wrap;gap:4px 16px;padding-top:8px;font-size:.75rem}
+.wd-legend>span{display:inline-flex;align-items:center;gap:6px}
+.wd-legend-name{color:var(--muted);text-decoration:none}
+a.wd-legend-name:hover{color:var(--text)}
+.wd-swatch{flex:none;stroke:none;fill:var(--muted)}
+.wd-swatch g{fill:var(--c,currentColor)}
+.wd-card{position:absolute;top:34px;right:0;z-index:6;width:min(300px,80%);max-height:calc(100% - 42px);overflow:auto;padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--raised);box-shadow:0 12px 32px #0009}
+.wd-card header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;font-size:.875rem;overflow-wrap:anywhere}
+.wd-card .wd-facts{padding:8px 0;font-size:.8125rem}
+.wd-card p{margin:8px 0 0}
+.wd-links{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:4px}
+"#

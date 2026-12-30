@@ -1,0 +1,220 @@
+namespace widget
+
+@derive(Copy)
+priv struct Spot2 { x: f64, y: f64 }
+
+priv struct Plan { spots: Vec<Spot2>, routes: Vec<Vec<Spot2>> }
+
+@derive(Copy)
+priv struct Link2 { from: u64, to: u64 }
+
+priv const MOST_BENDS: u64 = 3_000
+priv const SWEEPS: u64 = 8
+
+priv fn neighbours(count: u64, links: [Link2], forward: bool) -> Vec<Vec<u64>> {
+    let near: Vec<Vec<u64>> = [[] for _ in 0..count]
+    for link in links { if forward { near[link.from].push(link.to) } else { near[link.to].push(link.from) } }
+    near
+}
+
+priv fn without_cycles(count: u64, links: [Link2]) -> Vec<Link2> {
+    let after_node = neighbours(count, links, true)
+    let place = Vec.filled(count, count)
+    let state_of = Vec.filled(count, 0u64)
+    let incoming = Vec.filled(count, 0u64)
+    for link in links { if link.from != link.to { incoming[link.to] += 1 } }
+    let starts = [node for node in 0..count if incoming[node] == 0]
+    for node in 0..count { starts.push(node) }
+    let next = count
+    for start in starts {
+        if state_of[start] != 0 { continue }
+        let stack: Vec<(u64, u64)> = [(start, 0)]
+        state_of[start] = 1
+        while !stack.is_empty() {
+            let top = stack.len() - 1
+            let node = stack[top].0
+            let step = stack[top].1
+            if step < after_node[node].len() {
+                stack[top].1 = step + 1
+                let to = after_node[node][step]
+                if state_of[to] == 0 {
+                    state_of[to] = 1
+                    stack.push((to, 0))
+                }
+            } else {
+                next -= 1
+                place[node] = next
+                stack.truncate(top)
+            }
+        }
+    }
+    [if place[link.from] < place[link.to] { link } else { Link2 { from: link.to, to: link.from } } for link in links if link.from != link.to]
+}
+
+priv fn layers_of(count: u64, links: [Link2]) -> Vec<u64> {
+    let layers = Vec.filled(count, 0u64)
+    let waiting = Vec.filled(count, 0u64)
+    for link in links { waiting[link.to] += 1 }
+    let after_node = neighbours(count, links, true)
+    let ready = [node for node in 0..count if waiting[node] == 0]
+    let at: u64 = 0
+    while at < ready.len() {
+        let node = ready[at]
+        at += 1
+        for to in after_node[node] {
+            layers[to] = std.num.max(layers[to], layers[node] + 1)
+            waiting[to] -= 1
+            if waiting[to] == 0 { ready.push(to) }
+        }
+    }
+    layers
+}
+
+priv fn layered_plan(count: u64, links: [Link2], gap_x: f64, gap_y: f64) -> Plan {
+    let layers = layers_of(count, without_cycles(count, links))
+    let slots = layers.clone()
+    let short: Vec<Link2> = []
+    let bends: Vec<Vec<u64>> = []
+    for link in links {
+        let bend: Vec<u64> = []
+        let low = std.num.min(layers[link.from], layers[link.to])
+        let high = std.num.max(layers[link.from], layers[link.to])
+        let turned = layers[link.from] > layers[link.to]
+        if high > low + 1 && slots.len() + (high - low) < count + MOST_BENDS {
+            for layer in low + 1..high {
+                bend.push(slots.len())
+                slots.push(layer)
+            }
+        }
+        let previous = if turned { link.to } else { link.from }
+        for slot in bend {
+            short.push(Link2 { from: previous, to: slot })
+            previous = slot
+        }
+        if high > low { short.push(Link2 { from: previous, to: if turned { link.from } else { link.to } }) }
+        if turned { bend = [bend[bend.len() - 1 - i] for i in 0..bend.len()] }
+        bends.push(bend)
+    }
+    let heights = slot_heights(count, slots, short)
+    let spots = [Spot2 { x: slots[i].to_f64() * gap_x, y: heights[i] * gap_y } for i in 0..slots.len()]
+    let routes = [[spots[slot] for slot in bend] for bend in bends]
+    let own = [spots[i] for i in 0..count]
+    set_aside(mut own, links, gap_x * 0.7, gap_y)
+    Plan { spots: own, routes }
+}
+
+priv fn slot_heights(real_count: u64, slots: [u64], links: [Link2]) -> Vec<f64> {
+    let depth: u64 = 0
+    for layer in slots { depth = std.num.max(depth, layer + 1) }
+    let rows: Vec<Vec<u64>> = [[] for _ in 0..depth]
+    for slot in 0..slots.len() { rows[slots[slot]].push(slot) }
+    let before = neighbours(slots.len(), links, false)
+    let following = neighbours(slots.len(), links, true)
+    let heights = Vec.filled(slots.len(), 0.0)
+    for row in rows { for i in 0..row.len() { heights[row[i]] = i.to_f64() - (row.len() - 1).to_f64() / 2.0 } }
+    for sweep in 0..SWEEPS * 2 {
+        let down = sweep % 2 == 0
+        for step in 0..depth {
+            let layer = if down { step } else { depth - 1 - step }
+            let row = rows[layer].clone()
+            let wanted = [mean_height(if down { before[slot] } else { following[slot] }, heights, heights[slot]) for slot in row]
+            let order = [i for i in 0..row.len()]
+            if sweep < SWEEPS { order.sort_by({ (a: u64, b: u64) -> std.Ordering => if wanted[a] == wanted[b] { in_order(a < b, a > b, false) } else { in_order(wanted[a] < wanted[b], true, false) } }) }
+            rows[layer] = [row[i] for i in order]
+            settle(mut heights, [row[i] for i in order], [wanted[i] for i in order], real_count)
+        }
+    }
+    heights
+}
+
+priv fn mean_height(near: [u64], heights: [f64], own: f64) -> f64 {
+    if near.is_empty() { return own }
+    let sum = 0.0
+    for slot in near { sum += heights[slot] }
+    sum / near.len().to_f64()
+}
+
+priv fn settle(mut heights: Vec<f64>, row: [u64], wanted: [f64], real_count: u64) {
+    if row.is_empty() { return }
+    let shift = 0.0
+    for i in 0..row.len() {
+        let least = if i == 0 { wanted[0] } else { heights[row[i - 1]] + slot_gap(row[i - 1] < real_count, row[i] < real_count) }
+        heights[row[i]] = std.f64.max(wanted[i], least)
+        shift += wanted[i] - heights[row[i]]
+    }
+    for slot in row { heights[slot] += shift / row.len().to_f64() }
+}
+
+priv fn slot_gap(first_real: bool, second_real: bool) -> f64 {
+    if first_real && second_real { 1.0 } else if first_real || second_real { 0.7 } else { 0.35 }
+}
+
+priv fn set_aside(mut spots: Vec<Spot2>, links: [Link2], gap_x: f64, gap_y: f64) {
+    let linked = Vec.filled(spots.len(), false)
+    for link in links {
+        linked[link.from] = true
+        linked[link.to] = true
+    }
+    let left = 0.0
+    let right = 0.0
+    let bottom = -std.f64.INFINITY
+    for i in 0..spots.len() {
+        if !linked[i] { continue }
+        left = std.f64.min(left, spots[i].x)
+        right = std.f64.max(right, spots[i].x)
+        bottom = std.f64.max(bottom, spots[i].y)
+    }
+    if !std.f64.is_finite(bottom) { bottom = -gap_y }
+    let alone = [i for i in 0..spots.len() if !linked[i]]
+    let across = std.num.max(((right - left) / gap_x).to_u64() + 1, std.f64.ceil(std.f64.sqrt(alone.len().to_f64())).to_u64())
+    for i in 0..alone.len() {
+        spots[alone[i]] = Spot2 { x: left + (i % across).to_f64() * gap_x, y: bottom + (i / across + 1).to_f64() * gap_y }
+    }
+}
+
+priv fn force_plan(count: u64, links: [Link2], gap: f64) -> Plan {
+    let spots: Vec<Spot2> = []
+    for i in 0..count {
+        let turn = i.to_f64() * 2.399_963
+        let reach = gap * 0.6 * std.f64.sqrt(i.to_f64() + 0.5)
+        spots.push(Spot2 { x: reach * std.f64.cos(turn), y: reach * std.f64.sin(turn) })
+    }
+    let rounds = std.num.clamp(40_000_000 / std.num.max(count * count, 1), 20, 300)
+    for round in 0..rounds {
+        let heat = gap * (1.0 - round.to_f64() / rounds.to_f64()) * 0.5 + 1.0
+        let moves = Vec.filled(count, Spot2 { x: 0.0, y: 0.0 })
+        for a in 0..count {
+            for b in a + 1..count {
+                let dx = spots[a].x - spots[b].x
+                let dy = spots[a].y - spots[b].y
+                let push_by = gap * gap / std.f64.max(dx * dx + dy * dy, 1.0)
+                moves[a].x += dx * push_by
+                moves[a].y += dy * push_by
+                moves[b].x -= dx * push_by
+                moves[b].y -= dy * push_by
+            }
+        }
+        for link in links {
+            let dx = spots[link.from].x - spots[link.to].x
+            let dy = spots[link.from].y - spots[link.to].y
+            let pull = std.f64.sqrt(dx * dx + dy * dy) / gap
+            moves[link.from].x -= dx * pull
+            moves[link.from].y -= dy * pull
+            moves[link.to].x += dx * pull
+            moves[link.to].y += dy * pull
+        }
+        for i in 0..count {
+            let x = moves[i].x - spots[i].x * 0.08
+            let y = moves[i].y - spots[i].y * 0.08
+            let length = std.f64.max(std.f64.sqrt(x * x + y * y), 0.001)
+            let step = std.f64.min(length, heat) / length
+            spots[i].x += x * step
+            spots[i].y += y * step
+        }
+    }
+    Plan { spots, routes: [[] for _ in links] }
+}
+
+priv fn grid_spots(count: u64, across: u64, gap_x: f64, gap_y: f64) -> Vec<Spot2> {
+    [Spot2 { x: (i % across).to_f64() * gap_x, y: (i / across).to_f64() * gap_y } for i in 0..count]
+}

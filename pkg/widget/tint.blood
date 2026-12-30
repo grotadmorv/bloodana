@@ -1,0 +1,72 @@
+namespace widget
+
+priv struct Tint { class: str, color: str }
+
+priv fn tint_of(name: str) -> Tint {
+    let bare = std.text.ascii_lower_str(name.trim())
+    if is_color(bare) { return Tint { class: color_class(bare), color: "" } }
+    Tint { class: "", color: if is_web_color(bare) { bare } else { "" } }
+}
+
+priv fn is_plain(tint: Tint) -> bool { tint.class.is_empty() && tint.color.is_empty() }
+
+priv fn is_web_color(text: str) -> bool {
+    if text.is_empty() || text.len() > 40 { return false }
+    if text.starts_with("#") {
+        let size = text.len()
+        return (size == 4 || size == 5 || size == 7 || size == 9) && every_byte(text[1..text.len()], { byte => std.text.is_ascii_digit(byte) || (byte >= 'a' && byte <= 'f') })
+    }
+    if text.starts_with("rgb") || text.starts_with("hsl") {
+        return text.ends_with(")") && every_byte(text, { byte => std.text.is_ascii_alnum(byte) || "(),.% /".contains(std.text.from_utf8([byte]) ?? "?") })
+    }
+    every_byte(text, { byte => std.text.is_ascii_alpha(byte) })
+}
+
+priv fn every_byte(text: str, holds: u8 -> bool) -> bool {
+    for i in 0..text.len() { if !holds(text.byte(i)) { return false } }
+    true
+}
+
+priv fn open_painted(mut out: str, class: str, tint: Tint) {
+    open(mut out, "g", [("class", "$class ${tint.class}".trim()), ("color", tint.color.clone())])
+}
+
+priv fn put_at(mut out: str, class: str, x: f64, y: f64, text: str) {
+    open(mut out, "text", [("class", class.clone()), ("x", num(x)), ("y", num(y))])
+    say(mut out, text)
+    close(mut out, "text")
+}
+
+priv fn stat_text(column: Column, table: frame.Table, at: u64, row: u64, view: dashboard.View) -> str {
+    let cell = table.fields[at].cell(row)
+    if cell == .Null { "" } else { shown_in(column, cell, view).text }
+}
+
+priv fn put_facts(mut out: str, facts: [(str, str)]) {
+    if facts.is_empty() { return }
+    out.push("<dl class=\"wd-facts\">")
+    for fact in facts {
+        put(mut out, "dt", "", fact.0)
+        put(mut out, "dd", "", fact.1)
+    }
+    out.push("</dl>")
+}
+
+priv fn links_at(columns: [Column], table: frame.Table, row: u64, view: dashboard.View) -> Vec<DataLink> {
+    let links: Vec<DataLink> = []
+    for at in 0..columns.len() {
+        for link in data_links(columns[at].settings) {
+            let filled = fill_link(link, table, Spot { row, field: .Some(at) }, stat_text(columns[at], table, at, row, view), view)
+            let twin = links.find_index { known => known.title == filled.title && known.url == filled.url }
+            if links.len() < MOST_LINKS && twin.is_none() { links.push(filled) }
+        }
+    }
+    links
+}
+
+priv fn put_links(mut out: str, links: [DataLink]) {
+    if links.is_empty() { return }
+    out.push("<nav class=\"wd-links\" aria-label=\"Links\">")
+    for link in links { put_link(mut out, "wd-link", link.url, link.new_tab, link.title) }
+    out.push("</nav>")
+}

@@ -1,0 +1,39 @@
+namespace window
+
+priv fn shown(text: str, format: str) -> str fails { std.Malformed } { show_moment(at(text)?, format, Zone.utc()) }
+
+test "a moment is shown with each token" {
+    let time = "2021-02-14T15:25:50.125Z"
+    assert shown(time, "YYYY-MM-DD HH:mm:ss.SSS")? == "2021-02-14 15:25:50.125"
+    assert shown(time, "dddd, MMMM Do YYYY, h:mm:ss a")? == "Sunday, February 14th 2021, 3:25:50 pm"
+    assert shown(time, "[escaped] YYYY [é]")? == "escaped 2021 é"
+    assert shown(time, "YY Q DDD DDDD E e W w GGGG S SS é")? == "21 1 45 045 7 0 6 8 2021 1 12 é"
+    assert shown(time, "L | LT | LL")? == "02/14/2021 | 3:25 PM | February 14, 2021"
+    assert shown("1970-01-01T00:00:00Z", "k hh A X x Z z")? == "24 12 AM 0 0 +00:00 UTC"
+    assert shown("2021-01-01T00:00:00Z", "GGGG-WW gggg-ww")? == "2020-53 2021-01"
+    assert show_moment(0, "YYYY-MM-DD HH:mm Z z", paris()?) == "1970-01-01 01:00 +01:00 CET"
+}
+
+priv fn parsed(text: str, format: str) -> str fails { std.Malformed } {
+    show_moment(parse_moment(text, format, Zone.utc())?, "YYYY-MM-DD HH:mm:ss.SSS", Zone.utc())
+}
+
+test "a moment is read back from text" {
+    assert parsed("2017-07-01", "YYYY")? == "2017-01-01 00:00:00.000"
+    assert parsed("24 12 2025 07:08:09", "DD MM YYYY hh:mm:ss")? == "2025-12-24 07:08:09.000"
+    assert parsed("20250102", "YYYYMMDD")? == "2025-01-02 00:00:00.000"
+    assert parsed("Mar 3rd 2024 12:05 AM", "MMM Do YYYY h:mm A")? == "2024-03-03 00:05:00.000"
+    assert parsed("2024-05-06T07:08:09.250+02:00", "YYYY-MM-DDTHH:mm:ss.SSSZ")? == "2024-05-06 05:08:09.250"
+    assert parsed("1636678740", "X")? == "2021-11-12 00:59:00.000"
+    assert parsed("1636678740123", "x")? == "2021-11-12 00:59:00.123"
+    assert parsed("2024 366", "YYYY DDDD")? == "2024-12-31 00:00:00.000"
+    assert parse_moment("2026-07-14 12:00", "YYYY-MM-DD HH:mm", paris()?)? == at("2026-07-14T10:00:00Z")?
+}
+
+test "a broken moment is refused" {
+    for pair in [("", "YYYY"), ("2025-13-01", "YYYY-MM-DD"), ("2025-02-30", "YYYY-MM-DD"), ("25:00", "HH:mm")
+        ("13:00 PM", "h:mm A"), ("x", "X"), ("Foo", "MMM"), ("99999999999999999999", "X"), ("é", "YYYY")] {
+        assert (try parse_moment(pair.0, pair.1, Zone.utc())).is_err()
+    }
+    assert show_moment(std.i64.MIN, "YYYY", Zone.fixed(-600)).len() >= 4
+}

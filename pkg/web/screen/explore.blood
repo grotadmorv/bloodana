@@ -72,7 +72,7 @@ priv fn side_answer(visit: Visit, side: Side, scene: dashboard.Scene, is_split: 
     let drawn = run_tile(visit, scene, lone_tile(panel))
     let site = Spot { path: "/explore", lens: Lens.read(visit, scene), can_edit: false, live: false }
     let mark = if side.prefix.is_empty() { "left" } else { "right" }
-    let picture = html"<div class='preview'>${panel_card(visit, drawn, scene, site, "", mark, draw(drawn, [], if is_split { 600.0 } else { 1_200.0 }, 300.0, visit.now_ms))}</div>"
+    let picture = html"<div class='preview'>${panel_card(visit, drawn, scene, site, "", mark, draw(visit, drawn, [], Placing { path: "/explore", serial: if side.prefix.is_empty() { 0 } else { 1 }, width: if is_split { 600.0 } else { 1_200.0 }, height: 300.0 }))}</div>"
     let tables = [html"<section class='section'><h3>${table_name(drawn.tables[at])}</h3>${table_of(drawn.tables[at], drawn.panel.style, 100)}</section>" for at in 0..std.num.min(drawn.tables.len(), 20)]
     let detail = if side.format == .Series && !tables.is_empty() { html"<details class='fold'><summary>Table</summary>$tables</details>" } else { html.Html.empty() }
     html"<section class='section'>$picture$detail${explore_keep(visit, side)}</section>"

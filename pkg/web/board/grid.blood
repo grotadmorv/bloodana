@@ -6,6 +6,7 @@ priv const PIXELS_PER_LINE: i64 = 38
 priv fn grid(visit: Visit, scene: dashboard.Scene, site: Spot, notes: [dashboard.Annotation]) -> html.Html needs { Reach } {
     let rules = ""
     let cards: Vec<html.Html> = []
+    let seen: Vec<u64> = []
     for tile in scene.tiles {
         if cards.len() >= MOST_SHOWN { break }
         let mark = "p${cards.len()}"
@@ -14,7 +15,7 @@ priv fn grid(visit: Visit, scene: dashboard.Scene, site: Spot, notes: [dashboard
             cards.push(row_heading(visit, tile.panel, site, mark))
         } else {
             let drawn = run_tile(visit, scene, tile)
-            let picture = draw(drawn, dashboard.annotations_on(notes, tile.panel.id), width_of(tile.panel), height_of(tile.panel), visit.now_ms)
+            let picture = draw(visit, drawn, dashboard.annotations_on(notes, tile.panel.id), placing_of(tile.panel, visit.path, serial_of(mut seen, tile.panel.id)))
             cards.push(panel_card(visit, drawn, scene, site, tile.key, mark, picture))
         }
     }
@@ -22,9 +23,18 @@ priv fn grid(visit: Visit, scene: dashboard.Scene, site: Spot, notes: [dashboard
     html"<style nonce='${visit.nonce}'>$css</style><div class='grid'>$cards</div>"
 }
 
-priv fn width_of(panel: dashboard.Panel) -> f64 { std.num.max(panel.place.w * PIXELS / 24 - 32, 60).to_f64() }
+priv fn placing_of(panel: dashboard.Panel, path: str, serial: u64) -> Placing {
+    let used = if panel.links.is_empty() { 60 } else { 92 }
+    let height = std.num.max(panel.place.h * PIXELS_PER_LINE - used, 40).to_f64()
+    Placing { path: path.clone(), serial, width: std.num.max(panel.place.w * PIXELS / 24 - 32, 60).to_f64(), height }
+}
 
-priv fn height_of(panel: dashboard.Panel) -> f64 { std.num.max(panel.place.h * PIXELS_PER_LINE - 60, 40).to_f64() }
+priv fn serial_of(mut seen: Vec<u64>, id: u64) -> u64 {
+    let serial: u64 = 0
+    for known in seen { if known == id { serial += 1 } }
+    seen.push(id)
+    serial
+}
 
 priv fn grid_rule(mark: str, place: dashboard.Place) -> str {
     "#$mark{grid-area:${place.y + 1}/${place.x + 1}/span ${place.h}/span ${place.w}}"

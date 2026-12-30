@@ -1,6 +1,6 @@
 namespace web
 
-priv fn share_page(visit: Visit) -> http.Response needs { access.Store, dashboard.Store, source.Gateway } fails { Problem } {
+priv fn share_page(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway } fails { Problem } {
     let board = open_board(visit, .View)?
     let lens = Lens.read(visit, open_scene(visit, board))
     let path = "/d/${board.uid}"
@@ -84,6 +84,7 @@ priv fn view_snapshot(visit: Visit) -> http.Response needs { dashboard.Store, so
     let site = Spot { path: "", lens: lens.clone(), can_edit: false, live: false }
     let rules = ""
     let cards: Vec<html.Html> = []
+    let seen: Vec<u64> = []
     for panel in snapshot.dashboard.panels {
         if cards.len() >= MOST_SHOWN { break }
         let mark = "p${cards.len()}"
@@ -95,7 +96,7 @@ priv fn view_snapshot(visit: Visit) -> http.Response needs { dashboard.Store, so
         let tables: Vec<frame.Table> = []
         for answer in snapshot.answers { if answer.panel_id == panel.id { tables = answer.tables.clone() } }
         let drawn = Drawn { panel: panel.clone(), sent: [], raw: [], tables, troubles: [], note: "", range: scene.range, offset_minutes: scene.offset_minutes }
-        cards.push(panel_card(visit, drawn, scene, site, "", mark, draw(drawn, [], width_of(panel), height_of(panel), visit.now_ms)))
+        cards.push(panel_card(visit, drawn, scene, site, "", mark, draw(visit, drawn, [], placing_of(panel, visit.path, serial_of(mut seen, panel.id)))))
     }
     let css = html.Css.raw_trusted("@media (min-width:761px){$rules}")
     let frame = Frame { trail: [("Dashboards", "/dashboards")], ..Frame.of(.Dashboards, snapshot.dashboard.title) }

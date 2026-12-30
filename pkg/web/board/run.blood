@@ -72,8 +72,3 @@ priv fn ask(visit: Visit, queries: [source.Query], request: source.Request, pane
 priv fn request_for(range: window.TimeRange, points: u64) -> source.Request {
     source.Request { range, interval_ms: std.num.max(range.interval_ms(points, window.SECOND), 1), max_points: points }
 }
-
-priv fn draw(drawn: Drawn, notes: [dashboard.Annotation], width: f64, height: f64, now_ms: i64) -> html.Html {
-    let view = dashboard.View { width, height, range: drawn.range, offset_minutes: drawn.offset_minutes, now_ms }
-    draw_visual(drawn.panel, drawn.tables, notes, view)
-}

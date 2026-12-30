@@ -59,7 +59,8 @@ priv fn group_fields(keys: [str], aggregates: [transform.Aggregate], name: str) 
     html"${input("Group by", "$name.names", commas(keys))}${area("Calculations", "$name.lines", aggregate_lines(aggregates), 3, help: "One field per line, for example Value: mean, max")}"
 }
 
-priv fn convert_fields(field: str, to: str, format: str, zone: str, names: [str], name: str) -> html.Html {
+priv fn convert_fields(field: str, to: str, shape: (str, str), names: [str], name: str) -> html.Html {
+    let (format, zone) = shape.clone()
     html"""
         <div class="row">${input("Field", "$name.field", field)}${select("Becomes", "$name.to", pairs_to_choices(TARGETS), to)}</div>
         <div class="row">${input("Date format", "$name.format", format, help: "Only for a date written as text")}${input("Time zone", "$name.zone", zone, help: "For example Europe/Paris, empty: yours")}</div>
@@ -125,9 +126,9 @@ priv fn step_fields(chosen: transform.Transform, name: str) -> html.Html {
                 ${area("Mappings", "$name.lines", mapping_lines(mappings), 4, help: MAPPING_HELP)}
                 """
         }
-        .Convert { field, kind, format, zone } => convert_fields(field, kind_name(kind), format, zone, [], name)
-        .ConvertToEnum { field, names } => convert_fields(field, "enum", "", "", names, name)
-        .ConvertToJson { field } => convert_fields(field, "json", "", "", [], name)
+        .Convert { field, kind, format, zone } => convert_fields(field, kind_name(kind), (format.clone(), zone.clone()), [], name)
+        .ConvertToEnum { field, names } => convert_fields(field, "enum", ("", ""), names, name)
+        .ConvertToJson { field } => convert_fields(field, "json", ("", ""), [], name)
         .CreateHeatmap { x, y } => heatmap_fields(x, y, name)
         .ExtractFields { field, keep, format, paths, keep_time } => {
             let (kind, value) = extract_parts(format)

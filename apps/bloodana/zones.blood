@@ -1,0 +1,15 @@
+namespace bloodana
+
+priv const LARGEST_ZONE: u64 = 65_536
+
+pub layer ZoneFiles(dir: str): web.Zones needs { std.sys.Fs } {
+    fn find(name: str) -> Option<window.Zone> { read_zone(dir, name) }
+}
+
+priv fn read_zone(dir: str, name: str) -> Option<window.Zone> needs { std.sys.Fs } {
+    if !window.is_zone_name(name) { return .None }
+    let bytes: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded(std.path.join(dir, name), LARGEST_ZONE)
+    let .Some(found) = bytes else { return .None }
+    let zone: Option<window.Zone> = try window.Zone.parse(name, found.view_of())
+    zone
+}

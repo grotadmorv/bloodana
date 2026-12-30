@@ -40,7 +40,7 @@ priv fn option_fields(panel: dashboard.Panel) -> html.Html {
         } else if knob.choices.is_empty() {
             fields.push(input(knob.label, name, value))
         } else {
-            let choices = [choice(item, item.replace("_", " ")) for item in knob.choices]
+            let choices = [choice(item, knob_word(item)) for item in knob.choices]
             if !has_choice(choices, value) { choices.push(choice(value, value)) }
             fields.push(select(knob.label, name, choices, value))
         }
@@ -48,11 +48,20 @@ priv fn option_fields(panel: dashboard.Panel) -> html.Html {
     html"$fields"
 }
 
+priv fn knob_word(item: str) -> str {
+    match item {
+        "true" => "Yes"
+        "false" => "No"
+        _ => sentence(item.replace("_", " "))
+    }
+}
+
 priv fn read_options(form: [(str, str)], kept: Map<str, str>) -> Map<str, str> {
     let options = kept.clone()
     for pair in form {
         if !pair.0.starts_with("opt.") || options.len() > 200 { continue }
-        options.insert(pair.0[4..pair.0.len()].clone(), pair.1.clone())
+        let name = pair.0[4..pair.0.len()].clone()
+        if pair.1.is_empty() { let _ = options.remove(name) } else { options.insert(name, pair.1.clone()) }
     }
     options
 }

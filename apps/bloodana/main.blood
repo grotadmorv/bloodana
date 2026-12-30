@@ -1,0 +1,70 @@
+namespace bloodana
+
+priv const KEPT_VERSIONS: u64 = 100
+priv const SAMPLE_MS: u64 = 5_000
+priv const PRIVATE_DIR: u32 = 0o700
+priv const ZONE_DIR: str = "/usr/share/zoneinfo"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { cli.run<Options>({ options => report(try start(options)) }) }
+}
+
+priv fn report(result: Result<(), Failure>) -> u8 needs { std.sys.Stdio } {
+    let .Err(failure) = result else { return 0 }
+    std.sys.Stdio.eprintln("bloodana: ${failure.reason}")
+    1
+}
+
+priv fn start(options: Options) needs { std.sys.Host } fails { Failure } {
+    let address = std.sys.Ipv4Addr.parse(options.address) catch { _ => fail Failure { reason: "${options.address} is not an IPv4 address" } }
+    let places = places(options)?
+    prepare(places)?
+    try {
+        provide {
+            accessfile.Disk(places.data.clone()), filestore.Store.Files(places.data, places.provisioning, KEPT_VERSIONS), SourcesOnDisk(places.data)
+            http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
+            host.Disks.Df, host.Monitor.Live(host.KEPT_SAMPLES), RegistryOfConnections, gateway.Files(places.files), gateway.Router
+            ZoneFiles(ZONE_DIR), web.WatchingInMemory(web.Watched.nothing()), web.Site(settings_of(options))
+        } {
+            welcome()?
+            host.Monitor.sample()
+            serve(address, options.port)?
+        }
+    } catch {
+        Failure { reason } => fail Failure { reason }
+        std.sys.IoError { kind, path } => fail Failure { reason: "$path ${kind.message()}" }
+        access.Refusal.Broken { reason } => fail Failure { reason }
+        dashboard.StoreFailure.Broken { reason } => fail Failure { reason }
+        _ => fail Failure { reason: "the data in ${places.data} could not be prepared" }
+    }
+}
+
+priv fn prepare(places: Places) needs { std.sys.Fs } fails { Failure } {
+    try {
+        for dir in [places.data.clone(), places.files.clone()] {
+            if std.sys.Fs.exists(dir)? { continue }
+            std.sys.Fs.make_dir_all(std.path.parent(dir) ?? ".")?
+            std.sys.Fs.create_dir_mode(dir, PRIVATE_DIR)?
+        }
+    } catch { std.sys.IoError { kind, path } => fail Failure { reason: "$path: ${kind.message()}" } }
+}
+
+priv fn welcome() needs { access.Store, dashboard.Store, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { access.Refusal, dashboard.StoreFailure, std.sys.IoError } {
+    let .Some(password) = access.first_start()? else { return }
+    if dashboard.Store.dashboards()?.is_empty() { let _ = dashboard.Store.save(gateway.starter(), 0)? }
+    std.sys.Stdio.write_out("First start. Sign in as admin with this password, shown only once:\n\n    $password\n\n")?
+}
+
+priv fn serve(address: std.sys.Ipv4Addr, port: u16) needs { http.App, host.Monitor, std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
+    let listener = http.listen_on(address.bits(), port)?
+    defer std.sys.Net.close_quiet(move listener)
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    std.sys.Stdio.write_out("Bloodana listens on http://$address:$port\n")?
+    let options = http.ServeOptions { config: web.LIMITS, tick_ms: .Some(SAMPLE_MS) }
+    http.serve_on_signals(listener, signals, options, { _ =>
+        host.Monitor.sample()
+        http.TickAction.Continue
+    })?
+}

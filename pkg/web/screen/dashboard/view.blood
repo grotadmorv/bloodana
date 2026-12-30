@@ -72,7 +72,7 @@ priv fn view_panel(visit: Visit) -> http.Response needs { Reach } fails { Proble
     let drawn = run_tile(visit, scene, tile)
     let site = Spot { path: "/d/${board.uid}", lens: lens.clone(), can_edit: false, live: false }
     let notes = dashboard.annotations_on(notes_of(visit, board, scene), tile.panel.id)
-    let card = panel_card(visit, drawn, scene, site, tile.key, "panel", draw(drawn, notes, 1_200.0, 560.0, visit.now_ms))
+    let card = panel_card(visit, drawn, scene, site, tile.key, "panel", draw(visit, drawn, notes, Placing { path: visit.path.clone(), serial: 0, width: 1_200.0, height: 560.0 }))
     let actions = html"${link_button("Inspect data", lens.address("$path/inspect", []))}${link_button("Back to dashboard", lens.address("/d/${board.uid}", []))}"
     let frame = Frame { actions, head: refresh_head(lens, path), bare: lens.kiosk, ..board_frame(board, drawn.panel.title) }
     page(visit, frame, html"${control_bar(lens, path, scene.variables, [])}<div class='stage'>$card</div>")

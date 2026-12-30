@@ -129,7 +129,7 @@ priv fn test_source(visit: Visit) -> http.Response needs { Connections, source.G
     source_page(visit, 200, config, "It works. $good", "")
 }
 
-priv fn delete_source(visit: Visit) -> http.Response needs { access.Store, Connections, source.Gateway, std.sys.Clock } fails { Problem } {
+priv fn delete_source(visit: Visit) -> http.Response needs { access.Store, Connections, std.sys.Clock } fails { Problem } {
     let config = find_source(visit.slot(0))?
     Connections.delete(config.uid) catch { Unsaved { reason } => fail .Invalid { reason } }
     administer(visit, .Forget { target: .Source { uid: config.uid.clone() } })?

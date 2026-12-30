@@ -28,7 +28,7 @@ priv fn answer_to(settings: Settings, req: http.Request, nonce: str) -> http.Res
 
 priv fn begin_visit(req: http.Request, name: str, nonce: str) -> Visit needs { Reach } {
     let session = cookie_of(req, SESSION_COOKIE)
-    let who = access.visit(session, req.header("authorization") ?? "") catch { _ => nobody() }
+    let who = access.visit(session, req.header("authorization") ?? "") ?? nobody()
     let token = if who.csrf.is_empty() { access.csrf_token(name) } else { who.csrf.clone() }
     Visit {
         page: .Home, path: std.text.from_utf8_slice(req.path()) ?? "/", slots: [], query: [], form: []

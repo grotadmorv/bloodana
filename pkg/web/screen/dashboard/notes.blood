@@ -8,7 +8,7 @@ priv fn notes_of(visit: Visit, board: dashboard.Dashboard, scene: dashboard.Scen
     let notes = filter.run(dashboard.Store.annotations(scene.range) ?? [], scene.range)
     for asked in board.annotations {
         if !asked.enabled { continue }
-        let filled = scene.queries_of(asking_tile(asked.query), source.Gateway.sources(), request_for(scene.range, 200), Map.new())
+        let filled = scene.queries_of(asking_tile(asked.query), source.Gateway.sources(), request_for(scene.range, 200))
         for answer in ask(visit, filled, request_for(scene.range, 200), Map.new()) {
             for table in answer.tables { add_found(mut notes, asked.name, table) }
         }

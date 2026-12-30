@@ -1,5 +1,7 @@
 namespace web
 
+pub const HOME_BOARD: str = "this-machine"
+
 priv fn home(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
     let boards = visible_boards(visit)?
     boards.sort_by({ (a: dashboard.Dashboard, b: dashboard.Dashboard) -> std.Ordering => b.updated_ms.cmp(a.updated_ms) })
@@ -14,12 +16,23 @@ priv fn home(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
     } else { html"<ul class='list'>$firing</ul>" }
     let boards_body = if recent.is_empty() { first_steps(visit) } else { html"<ul class='list'>$recent</ul>" }
     let action = if visit.in_folder(.Create, "") { link_button("New dashboard", "/dashboards/new", "main") } else { html.Html.empty() }
-    page(visit, Frame { actions: action, ..Frame.of(.Home, "Home") }, html"""
+    let picture = if boards.find({ board => board.uid == HOME_BOARD }) is .Some(board) { home_board(visit, board) } else { html.Html.empty() }
+    let head = if picture.is_empty() { html.Html.empty() } else { html"<meta http-equiv='refresh' content='$HOME_REFRESH_SECONDS'>" }
+    page(visit, Frame { actions: action, head, ..Frame.of(.Home, "Home") }, html"""
+        $picture
         <div class="columns">
         <section class="section"><div class="block-head"><h2>Dashboards</h2><a class="quiet" href="/dashboards">See all</a></div>$boards_body</section>
         <section class="section"><div class="block-head"><h2>Alerts</h2><a class="quiet" href="/alerts">See all</a></div>$alerts</section>
         </div>
         """)
+}
+
+priv const HOME_REFRESH_SECONDS: u64 = 30
+
+priv fn home_board(visit: Visit, board: dashboard.Dashboard) -> html.Html needs { Reach } {
+    let scene = open_scene(visit, board)
+    let site = Spot { path: "/d/${board.uid}", lens: Lens.read(visit, scene), can_edit: false, live: true }
+    html"<section class='section'><div class='block-head'><h2>${board.title}</h2><a class='quiet' href='/d/${board.uid}'>Open</a></div>${grid(visit, scene, site, [])}</section>"
 }
 
 priv fn first_steps(visit: Visit) -> html.Html {

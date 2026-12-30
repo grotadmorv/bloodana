@@ -84,7 +84,7 @@ priv fn put_dashboard(mut out: str, panel: dashboard.Panel, table: frame.Table, 
 }
 
 priv fn kept_address(panel: dashboard.Panel, url: str, view: dashboard.View) -> str {
-    if !html.is_safe_url(url) { return "" }
+    if !dashboard.is_safe_url(url) { return "" }
     let parsed = html.Url.parse(url) ?? html.Url.invalid()
     let query: Vec<(str, str)> = []
     if flag(panel.options, "keep_time", false) {

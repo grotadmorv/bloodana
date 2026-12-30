@@ -67,8 +67,9 @@ test "footers calculate each column" {
 }
 
 test "an override changes one column" {
+    let ten = dashboard.encode([display.Mapping { when: .Range { low: .Some(9.0), high: .Some(11.0) }, text: .Some("ten"), color: .None }].to_vec())
     let panel = with_rule(test_panel(.Table, [("cell", "color_text")]), "CPU", [
-        ("unit", "percent"), ("display_name", "Load"), ("threshold_steps", "green,20:red"), ("mapping.1.from", "9"), ("mapping.1.to", "11"), ("mapping.1.text", "ten")
+        ("unit", "percent"), ("display_name", "Load"), ("threshold_steps", "green,20:red"), ("mappings", ten)
     ])
     let markup = drawn(panel, [hosts()])
     assert markup.contains(">Load<") && markup.contains("<span class=\"c-red\">30%</span>") && markup.contains(">ten<")

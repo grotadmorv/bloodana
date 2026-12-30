@@ -27,7 +27,7 @@ priv fn fill_link(link: DataLink, table: frame.Table, spot: Spot, shown: str, vi
 }
 
 priv fn open_link(mut out: str, class: str, url: str, new_tab: bool) -> bool {
-    if url.trim().is_empty() || !html.is_safe_url(url) { return false }
+    if url.trim().is_empty() || !dashboard.is_safe_url(url) { return false }
     let target = if new_tab { "_blank" } else { "" }
     let relation = if new_tab { "noopener noreferrer" } else { "" }
     open(mut out, "a", [("class", class.clone()), ("href", html.escape_url(url)), ("target", target), ("rel", relation)])

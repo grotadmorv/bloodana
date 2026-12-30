@@ -75,7 +75,7 @@ priv fn keep_tag(mut out: str, mut stack: Vec<str>, tag: Tag) {
         } else if name == "style" {
             kept.push((name, safe_style(style_pairs(attribute.1))))
         } else if name == "href" && tag.name == "a" {
-            if html.is_safe_url(attribute.1) { kept.push((name, html.escape_url(attribute.1))) }
+            if dashboard.is_safe_url(attribute.1) { kept.push((name, html.escape_url(attribute.1))) }
         } else if name == "src" && tag.name == "img" {
             kept.push((name, image_source(attribute.1)))
         }
@@ -205,7 +205,7 @@ priv fn image_source(text: str) -> str {
         let rest = std.text.skip_bytes(url, prefix.len(), { byte => is_base64_byte(byte) })
         return if rest == url.len() { url.clone() } else { "" }
     }
-    if html.is_safe_url(url) && !url.is_empty() { html.escape_url(url) } else { "" }
+    if dashboard.is_safe_url(url) && !url.is_empty() { html.escape_url(url) } else { "" }
 }
 
 priv fn is_base64_byte(byte: u8) -> bool { std.text.is_ascii_alnum(byte) || byte == '+' || byte == '/' || byte == '=' }

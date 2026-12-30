@@ -6,7 +6,7 @@ priv fn open(mut out: str, tag: str, attrs: [(str, str)]) {
     out.push("<")
     out.push(tag)
     for attr in attrs {
-        if attr.1.is_empty() || (is_link(attr.0) && !html.is_safe_url(attr.1)) { continue }
+        if attr.1.is_empty() || (is_link(attr.0) && !dashboard.is_safe_url(attr.1)) { continue }
         out.push(" ")
         out.push(attr.0)
         out.push("=\"")

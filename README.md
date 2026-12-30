@@ -12,17 +12,13 @@ The goal: query, visualize and alert on your metrics, wherever they are stored. 
 **Written and tested**
 
 - **Panels:** 26 kinds, from time series, gauges and heatmaps to logs, traces, maps and canvases, all drawn on the server as HTML and SVG.
+- **Live charts:** curves scroll with time, one crosshair crosses every chart, dragging zooms, and panels update without reloading the page. One script of 17 KB does it; without JavaScript the page still works and reloads itself.
 - **Data sources:** this machine, Prometheus, Loki, CSV, JSON and test data. Prometheus was checked against a real server, Loki only against a stand-in.
 - **Transformations:** 34, such as joins, group by, pivot, calculated fields and trendlines. Expressions combine and reduce queries.
 - **Dashboards:** variables, folders, versions, library panels, playlists, snapshots, annotations and provisioning.
 - **Alerting:** rules, policies, silences, timings, templates and 10 kinds of contact points, tested without calling the real services.
 - **Access:** users, teams, roles, permissions, service accounts and public links.
 - **Grafana import and export:** each setting that Bloodana cannot keep is named.
-
-**Next**
-
-- Charts that scroll by themselves, shared crosshair and zoom by dragging.
-- A new look, then a benchmark against Grafana.
 
 [docs/parity.md](docs/parity.md) compares Bloodana with Grafana, line by line.
 
@@ -36,7 +32,7 @@ blood build apps/bloodana --release -o ./bloodana.bin
 ./bloodana.bin --port 3300
 ```
 
-The first start prints the password of `admin` once. Open http://127.0.0.1:3300 and sign in: a dashboard of your own machine is already there. The data stays in `~/.local/share/bloodana`.
+The first start prints the password of `admin` once. Open http://127.0.0.1:3300 and sign in: a dashboard of your own machine is already there. The data stays in `~/.local/share/bloodana`. Lost the password? `./bloodana.bin --reset-password admin`.
 
 `blood check` and `blood test` verify the code.
 

@@ -1,0 +1,115 @@
+namespace alerting
+
+@derive(std.Json)
+pub struct TimingWire {
+    @std.Json(rename: "orgId") priv organization: i64 = 1
+    priv name: str
+    priv time_intervals: Vec<IntervalWire>
+}
+
+@derive(std.Json)
+priv struct IntervalWire {
+    @std.Json(omit_empty) times: Vec<HoursWire> = []
+    @std.Json(omit_empty) weekdays: Vec<str> = []
+    @std.Json(omit_empty) days_of_month: Vec<str> = []
+    @std.Json(omit_empty) months: Vec<str> = []
+    @std.Json(omit_empty) years: Vec<str> = []
+    @std.Json(omit_empty) location: str = ""
+}
+
+@derive(std.Json)
+priv struct HoursWire {
+    start_time: str
+    end_time: str
+}
+
+priv const WEEKDAYS: [str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+priv const MONTHS: [str; 12] = [
+    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"
+]
+
+pub fn Timing.to_wire(timing: Timing) -> TimingWire {
+    TimingWire { organization: 1, name: timing.name.clone(), time_intervals: [interval_to_wire(interval) for interval in timing.intervals] }
+}
+
+pub fn TimingWire.from_wire(wire: TimingWire) -> Timing fails { Invalid } {
+    check_name(wire.name, "timing")?
+    let intervals: Vec<Interval> = []
+    for interval in wire.time_intervals { intervals.push(interval_from_wire(interval)?) }
+    Timing { name: wire.name.clone(), intervals }
+}
+
+priv fn interval_to_wire(interval: Interval) -> IntervalWire {
+    IntervalWire {
+        times: [HoursWire { start_time: show_minute(span.from), end_time: show_minute(span.to) } for span in interval.minutes]
+        weekdays: [show_span(span, WEEKDAYS) for span in interval.weekdays], days_of_month: [show_span(span, []) for span in interval.days]
+        months: [show_span(span, MONTHS) for span in interval.months], years: [show_span(span, []) for span in interval.years]
+        location: show_offset(interval.offset_minutes)
+    }
+}
+
+priv fn interval_from_wire(wire: IntervalWire) -> Interval fails { Invalid } {
+    let interval = Interval { offset_minutes: read_offset(wire.location)?, ..Interval.always() }
+    for hours in wire.times { interval.minutes.push(Span { from: read_minute(hours.start_time)?, to: read_minute(hours.end_time)? }) }
+    for text in wire.weekdays { interval.weekdays.push(read_span(text, WEEKDAYS)?) }
+    for text in wire.days_of_month { interval.days.push(read_span(text, [])?) }
+    for text in wire.months { interval.months.push(read_span(text, MONTHS)?) }
+    for text in wire.years { interval.years.push(read_span(text, [])?) }
+    interval.check()?
+    interval
+}
+
+priv fn show_minute(minute: i64) -> str { "${two(minute / 60)}:${two(minute % 60)}" }
+
+priv fn two(value: i64) -> str { if value < 10 { "0$value" } else { "$value" } }
+
+priv fn read_minute(text: str) -> i64 fails { Invalid } {
+    if text.len() != 5 || text.byte(2) != 58 { fail Invalid { reason: "$text is not a time of day" } }
+    let hour = read_number(text[0..2])?
+    let minute = read_number(text[3..5])?
+    if hour < 0 || minute < 0 || minute > 59 || hour * 60 + minute > LAST_MINUTE { fail Invalid { reason: "$text is not a time of day" } }
+    hour * 60 + minute
+}
+
+priv fn show_offset(minutes: i64) -> str {
+    if minutes == 0 { return "UTC" }
+    "UTC${if minutes < 0 { "-" } else { "+" }}${show_minute(std.i64.abs(minutes))}"
+}
+
+priv fn read_offset(location: str) -> i64 fails { Invalid } {
+    if location.is_empty() || location == "UTC" { return 0 }
+    if location.len() != 9 || !(location.starts_with("UTC+") || location.starts_with("UTC-")) {
+        fail Invalid { reason: "the location $location is not supported: use UTC or UTC+HH:MM" }
+    }
+    let minutes = read_minute(location[4..9])?
+    if location.starts_with("UTC-") { -minutes } else { minutes }
+}
+
+priv fn show_span(span: Span, names: [str]) -> str {
+    let from = show_place(span.from, names)
+    if span.from == span.to { from } else { "$from:${show_place(span.to, names)}" }
+}
+
+priv fn show_place(value: i64, names: [str]) -> str {
+    if value >= 1 && value <= names.len().to_i64() { names[value.to_u64() - 1].clone() } else { "$value" }
+}
+
+priv fn read_span(text: str, names: [str]) -> Span fails { Invalid } {
+    let end = text.find(":") catch { std.NotFound {} => {
+        let single = read_place(text, names)?
+        return Span { from: single, to: single }
+    } }
+    Span { from: read_place(text[0..end], names)?, to: read_place(text[end + 1..text.len()], names)? }
+}
+
+priv fn read_place(text: str, names: [str]) -> i64 fails { Invalid } {
+    let wanted = std.text.lower(std.text.trim(text))
+    for i in 0..names.len() { if names[i] == wanted { return i.to_i64() + 1 } }
+    read_number(wanted)?
+}
+
+priv fn read_number(text: str) -> i64 fails { Invalid } {
+    let .Some(number) = template.to_whole(text) else { fail Invalid { reason: "$text is not a number" } }
+    if number < -9_999 || number > 9_999 { fail Invalid { reason: "$text is out of range" } }
+    number
+}

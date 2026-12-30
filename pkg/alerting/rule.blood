@@ -1,75 +1,157 @@
 namespace alerting
 
 @derive(Copy, Eq, Show)
-pub enum State { Normal, Pending, Alerting, NoData, Error }
-
-pub fn State.is_firing(state: State) -> bool { state == .Alerting || state == .NoData || state == .Error }
-
-@derive(Copy, Eq, Show)
-pub enum Reason { NoData, Error, KeepLast, Paused, RuleDeleted, Updated, MissingSeries }
-
-@derive(Copy, Eq, Show)
 pub enum Handling { Raise, Alerting, Normal, KeepLast }
 
-@derive(Copy, Eq, Show)
-pub enum Health { Ok, NoData, Error }
+@derive(Eq, Show)
+pub struct RuleQuery {
+    pub query: source.Query
+    pub from_ms: i64
+    pub to_ms: i64
+}
+
+@derive(Eq, Show)
+pub struct Recording {
+    pub metric: str
+    pub target: str
+}
 
 @derive(Eq, Show)
 pub struct Rule {
+    pub uid: str
     pub name: str
     pub folder: str
-    pub datasource: str
     pub labels: frame.Labels
+    pub annotations: frame.Labels
+    pub queries: Vec<RuleQuery>
+    pub condition: str
+    pub recovery: Option<expression.Condition>
     pub pending_ms: i64
+    pub keep_firing_ms: i64
     pub on_no_data: Handling
     pub on_error: Handling
     pub missing_evaluations: u64
+    pub paused: bool
+    pub direct: Option<Policy>
+    pub recording: Option<Recording>
 }
 
 pub const MISSING_EVALUATIONS: u64 = 2
-pub const UNKNOWN_VALUE: f64 = -1.0
+pub const SUMMARY: str = "summary"
+pub const DESCRIPTION: str = "description"
+pub const RUNBOOK_URL: str = "runbook_url"
+pub const DASHBOARD_UID: str = "__dashboardUid__"
+pub const PANEL_ID: str = "__panelId__"
+pub const STATE_REASON: str = "grafana_state_reason"
 
-@derive(Eq, Show)
-pub struct Reading {
-    pub labels: frame.Labels
-    pub value: Option<f64>
-}
+priv const LONGEST_NAME: u64 = 190
+priv const LONGEST_UID: u64 = 40
+priv const MOST_QUERIES: u64 = 50
+priv const MOST_LABELS: u64 = 64
+priv const LONGEST_MS: i64 = 366 * window.DAY
 
-@derive(Eq, Show)
-pub enum Outcome {
-    Readings { readings: Vec<Reading> }
-    Failed { reason: str }
-}
-
-@derive(Eq, Show)
-pub struct Instance {
-    pub labels: frame.Labels
-    pub state: State
-    pub reason: Option<Reason>
-    pub value: Option<f64>
-    pub since_ms: i64
-    pub resolved: bool
-    pub evicted: bool
-    priv missing: u64
-}
-
-pub fn Rule.state(instances: [Instance]) -> State {
-    let state: State = .Normal
-    for instance in instances {
-        if instance.state.is_firing() { return .Alerting }
-        if instance.state == .Pending { state = .Pending }
-    }
-    state
-}
-
-pub fn Outcome.health(outcome: Outcome) -> Health {
-    match outcome {
-        .Failed { .. } => .Error
-        .Readings { readings } => if has_no_data(readings) { .NoData } else { .Ok }
+pub fn Rule.new(uid: str, name: str, folder: str) -> Rule {
+    Rule {
+        uid: uid.clone(), name: name.clone(), folder: folder.clone(), labels: frame.Labels.empty()
+        annotations: frame.Labels.empty(), queries: [], condition: "", recovery: .None, pending_ms: 0, keep_firing_ms: 0
+        on_no_data: .Raise, on_error: .Raise, missing_evaluations: MISSING_EVALUATIONS, paused: false, direct: .None
+        recording: .None
     }
 }
 
-priv fn has_no_data(readings: [Reading]) -> bool {
-    for reading in readings { if reading.value.is_some() { return false } }
-    true
+pub fn Rule.datasource(rule: Rule) -> str {
+    for item in rule.queries { if item.query.operation.is_none() { return item.query.source_uid.clone() } }
+    ""
+}
+
+pub fn Rule.check(rule: Rule) fails { Invalid } {
+    if !is_uid(rule.uid) { fail Invalid { reason: "a rule identifier has 1 to 40 letters, digits, hyphens or underscores" } }
+    check_name(rule.name, "rule")?
+    check_name(rule.folder, "folder")?
+    check_period(rule.pending_ms, "pending period")?
+    check_period(rule.keep_firing_ms, "keep firing period")?
+    if rule.missing_evaluations == 0 { fail Invalid { reason: "a missing series needs at least one evaluation to resolve" } }
+    if rule.labels.len() > MOST_LABELS || rule.annotations.len() > MOST_LABELS {
+        fail Invalid { reason: "a rule has at most $MOST_LABELS labels and $MOST_LABELS annotations" }
+    }
+    check_queries(rule)?
+    if rule.direct is .Some(direct) { direct.check_direct()? }
+    if rule.recording is .Some(recording) { recording.check()? }
+}
+
+pub fn Rule.resets(rule: Rule, next: Rule) -> bool {
+    let same = Rule {
+        annotations: next.annotations.clone(), pending_ms: next.pending_ms, keep_firing_ms: next.keep_firing_ms
+        missing_evaluations: next.missing_evaluations, recovery: next.recovery, paused: next.paused, ..rule.clone()
+    }
+    for i in 0..std.num.min(same.queries.len(), next.queries.len()) {
+        if same.queries[i].query.ref_id != rule.condition { continue }
+        let .Some(.Threshold { input, .. }) = same.queries[i].query.operation else { continue }
+        let .Some(.Threshold { input: next_input, condition }) = next.queries[i].query.operation else { continue }
+        if input == next_input { same.queries[i].query.operation = .Some(.Threshold { input: input.clone(), condition }) }
+    }
+    same != next
+}
+
+priv fn Recording.check(recording: Recording) fails { Invalid } {
+    let metric = recording.metric
+    let is_valid = !metric.is_empty() && metric.len() <= LONGEST_NAME && !std.text.is_ascii_digit(metric.byte(0))
+    for i in 0..metric.len() {
+        let byte = metric.byte(i)
+        if !(is_valid && (std.text.is_ascii_alnum(byte) || byte == 95 || byte == 58)) {
+            fail Invalid { reason: "$metric is not a metric name" }
+        }
+    }
+    if !is_valid { fail Invalid { reason: "a recording rule needs a metric name" } }
+}
+
+priv fn check_queries(rule: Rule) fails { Invalid } {
+    if rule.queries.is_empty() || rule.queries.len() > MOST_QUERIES {
+        fail Invalid { reason: "a rule has 1 to $MOST_QUERIES queries" }
+    }
+    let ids: Set<str> = Set.new()
+    for item in rule.queries {
+        if item.query.ref_id.is_empty() || !ids.insert(item.query.ref_id.clone()) {
+            fail Invalid { reason: "every query needs its own reference" }
+        }
+        if item.to_ms < 0 || item.from_ms < item.to_ms || item.from_ms > LONGEST_MS {
+            fail Invalid { reason: "the time range of ${item.query.ref_id} is out of range" }
+        }
+    }
+    for item in rule.queries {
+        let .Some(operation) = item.query.operation else { continue }
+        let inputs = operation.inputs() catch {
+            expression.Invalid { reason } => fail Invalid { reason: "${item.query.ref_id}: $reason" }
+        }
+        for input in inputs { if !ids.contains(input) { fail Invalid { reason: "$input does not exist" } } }
+    }
+    if !ids.contains(rule.condition) { fail Invalid { reason: "the condition must be one of the queries" } }
+    if rule.recovery.is_some() && threshold_input(rule).is_none() {
+        fail Invalid { reason: "a recovery threshold needs a threshold as condition" }
+    }
+}
+
+priv fn threshold_input(rule: Rule) -> Option<str> {
+    for item in rule.queries {
+        if item.query.ref_id == rule.condition && item.query.operation is .Some(.Threshold { input, .. }) {
+            return .Some(input.clone())
+        }
+    }
+    .None
+}
+
+priv fn check_name(name: str, what: str) fails { Invalid } {
+    if name.trim().is_empty() || name.len() > LONGEST_NAME { fail Invalid { reason: "a $what name has 1 to $LONGEST_NAME bytes" } }
+}
+
+priv fn check_period(ms: i64, what: str) fails { Invalid } {
+    if ms < 0 || ms > LONGEST_MS { fail Invalid { reason: "the $what is out of range" } }
+}
+
+priv fn is_uid(uid: str) -> bool {
+    for i in 0..uid.len() {
+        let byte = uid.byte(i)
+        if !std.text.is_ascii_alnum(byte) && byte != 45 && byte != 95 { return false }
+    }
+    !uid.is_empty() && uid.len() <= LONGEST_UID
 }

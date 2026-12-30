@@ -7,7 +7,9 @@ priv fn labels(pairs: [(str, str)]) -> frame.Labels { frame.Labels.from_pairs(pa
 priv fn is_equal(label: str, value: str) -> Matcher { Matcher { label: label.clone(), sign: .Equal, value: value.clone() } }
 
 priv fn firing(pairs: [(str, str)]) -> Alert {
-    Alert { labels: labels(pairs), firing: true, since_ms: 0, value: .Some(1.0) }
+    Alert {
+        labels: labels(pairs), annotations: labels([]), firing: true, started_ms: 0, ended_ms: .None, measures: [], rule_uid: "cpu"
+    }
 }
 
 test "matchers" {
@@ -63,13 +65,13 @@ test "groups follow the wait, interval and repeat timers" {
     let notifier = Notifier.new()
     let tree = team_tree()
     let none = Suppression.none()
-    notifier.receive(tree, [firing([("alertname", "f1"), ("team", "frontend")])], 0)
-    notifier.receive(tree, [firing([("alertname", "f2"), ("team", "frontend")])], 10 * SECOND)
-    notifier.receive(tree, [firing([("alertname", "b1"), ("team", "backend")])], 20 * SECOND)
+    notifier.receive(tree, .None, [firing([("alertname", "f1"), ("team", "frontend")])], 0)
+    notifier.receive(tree, .None, [firing([("alertname", "f2"), ("team", "frontend")])], 10 * SECOND)
+    notifier.receive(tree, .None, [firing([("alertname", "b1"), ("team", "backend")])], 20 * SECOND)
     assert notifier.flush(none, 29 * SECOND).is_empty()
     assert sizes(notifier.flush(none, 30 * SECOND)) == [2]
     assert sizes(notifier.flush(none, 50 * SECOND)) == [1]
-    notifier.receive(tree, [firing([("alertname", "f3"), ("team", "frontend")])], 90 * SECOND)
+    notifier.receive(tree, .None, [firing([("alertname", "f3"), ("team", "frontend")])], 90 * SECOND)
     assert notifier.flush(none, 329 * SECOND).is_empty()
     assert sizes(notifier.flush(none, 330 * SECOND)) == [3]
     assert notifier.flush(none, 350 * SECOND).is_empty()
@@ -86,28 +88,28 @@ test "a resolved alert is announced once and leaves" {
     let notifier = Notifier.new()
     let tree = team_tree()
     let alert = firing([("alertname", "a"), ("team", "x")])
-    notifier.receive(tree, [alert.clone()], 0)
+    notifier.receive(tree, .None, [alert.clone()], 0)
     assert notifier.flush(Suppression.none(), 30 * SECOND).len() == 1
-    notifier.receive(tree, [Alert { firing: false, ..alert.clone() }], 60 * SECOND)
+    notifier.receive(tree, .None, [Alert { firing: false, ..alert.clone() }], 60 * SECOND)
     let sent = notifier.flush(Suppression.none(), 330 * SECOND)
     assert sent.len() == 1 && !sent[0].alerts[0].firing
     assert notifier == Notifier.new()
-    notifier.receive(tree, [Alert { firing: false, ..alert }], 400 * SECOND)
+    notifier.receive(tree, .None, [Alert { firing: false, ..alert }], 400 * SECOND)
     assert notifier == Notifier.new()
 }
 
 test "an alert that resolves before its first notification stays quiet" {
     let notifier = Notifier.new()
     let alert = firing([("alertname", "a")])
-    notifier.receive(team_tree(), [alert.clone()], 0)
-    notifier.receive(team_tree(), [Alert { firing: false, ..alert }], 10 * SECOND)
+    notifier.receive(team_tree(), .None, [alert.clone()], 0)
+    notifier.receive(team_tree(), .None, [Alert { firing: false, ..alert }], 10 * SECOND)
     assert notifier.flush(Suppression.none(), 30 * SECOND).is_empty()
     assert notifier == Notifier.new()
 }
 
 test "a silenced alert speaks when the silence ends" {
     let notifier = Notifier.new()
-    notifier.receive(team_tree(), [firing([("alertname", "a")])], 0)
+    notifier.receive(team_tree(), .None, [firing([("alertname", "a")])], 0)
     let silence = Silence.new([is_equal("alertname", "a")], 0, 100 * SECOND, "deploy", "me")?
     let quiet = Suppression { silences: [silence], ..Suppression.none() }
     assert notifier.flush(quiet, 30 * SECOND).is_empty()

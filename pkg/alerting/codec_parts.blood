@@ -1,0 +1,27 @@
+namespace alerting
+
+priv fn show_period(ms: i64) -> str { if ms == 0 { "0s" } else { window.show_duration(ms) } }
+
+priv fn read_period(text: str) -> i64 fails { Invalid } {
+    if text == "0" { return 0 }
+    template.read_period(text) catch { template.Invalid { reason } => fail Invalid { reason: reason.clone() } }
+}
+
+priv fn show_optional(ms: Option<i64>) -> str { if ms is .Some(known) { show_period(known) } else { "" } }
+
+priv fn read_optional(text: str) -> Option<i64> fails { Invalid } {
+    if text.is_empty() { return .None }
+    .Some(read_period(text)?)
+}
+
+pub fn labels_to_map(labels: frame.Labels) -> Map<str, str> {
+    let map: Map<str, str> = Map.new()
+    for label in labels.all() { map.insert(label.name.clone(), label.value.clone()) }
+    map
+}
+
+pub fn map_to_labels(map: Map<str, str>) -> frame.Labels {
+    let labels = frame.Labels.empty()
+    for (name, value) in map.entries() { labels.set(name, value) }
+    labels
+}

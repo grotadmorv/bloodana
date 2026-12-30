@@ -3,7 +3,11 @@ Package {
     version: "0.1.0"
     caps: []
     deps: [
+        Dep { name: "expression" }
         Dep { name: "frame" }
         Dep { name: "pattern" }
+        Dep { name: "source" }
+        Dep { name: "template" }
+        Dep { name: "window" }
     ]
 }

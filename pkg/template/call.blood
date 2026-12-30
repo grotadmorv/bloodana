@@ -15,7 +15,7 @@ priv fn call(name: str, args: [Value], toolbox: Toolbox) -> Value needs { Zones 
         "ge" => .Truth { value: is_ordered(first_of(name, args, 2)?, args[1])? != .Less }
         "match" => .Truth { value: compile(to_text(first_of(name, args, 2)?)?)?.is_match(to_text(args[1])?) }
         "toTime" => seconds_to_time(one(name, args)?)?
-        "parseDuration" => .Number { value: read_seconds(to_text(one(name, args)?)?)? }
+        "parseDuration" => .Number { value: read_period(to_text(one(name, args)?)?)?.to_f64() / 1_000.0 }
         "stringSlice" | "coll.Slice" => .List { items: args.to_vec() }
         "coll.Append" => {
             let items = to_list(args[check_count(name, args, 2)? - 1])?
@@ -155,21 +155,6 @@ priv fn print_all(args: [Value], spaced: bool) -> str needs { Zones } fails { In
         out.push(show(args[i])?)
     }
     out
-}
-
-priv fn read_seconds(text: str) -> f64 fails { Invalid } {
-    let total: i64 = 0
-    let at: u64 = 0
-    if text.is_empty() || text.len() > 64 { fail Invalid { reason: "invalid duration" } }
-    while at < text.len() {
-        let unit = std.text.skip_bytes(text, at, { byte => std.text.is_ascii_digit(byte) })
-        let end = std.text.skip_bytes(text, unit, { byte => std.text.is_ascii_alpha(byte) })
-        if end == at { fail Invalid { reason: "invalid duration $text" } }
-        let part = window.parse_duration(text[at..end]) catch { _ => fail Invalid { reason: "invalid duration $text" } }
-        total = std.i64.saturating_add(total, part)
-        at = end
-    }
-    total.to_f64() / 1_000.0
 }
 
 priv fn path_of(url: str) -> str {

@@ -3,22 +3,29 @@ namespace alerting
 @derive(Eq, Show)
 pub struct Alert {
     pub labels: frame.Labels
+    pub annotations: frame.Labels
     pub firing: bool
-    pub since_ms: i64
-    pub value: Option<f64>
+    pub started_ms: i64
+    pub ended_ms: Option<i64>
+    pub measures: Vec<Measure>
+    pub rule_uid: str
 }
 
-pub fn Alert.from_instance(instance: Instance) -> Option<Alert> {
+pub fn Alert.from_instance(instance: Instance, rule: Rule) -> Option<Alert> {
     if !instance.state.is_firing() && !instance.resolved { return .None }
+    let annotations = instance.annotations.clone()
+    if instance.reason is .Some(reason) { annotations.set(STATE_REASON, reason.name()) }
     .Some(Alert {
-        labels: instance.labels.clone(), firing: instance.state.is_firing()
-        since_ms: instance.since_ms, value: instance.value
+        labels: instance.labels.clone(), annotations, firing: instance.state.is_firing(), started_ms: instance.started_ms
+        ended_ms: if instance.resolved { .Some(instance.since_ms) } else { .None }
+        measures: instance.measures.clone(), rule_uid: rule.uid.clone()
     })
 }
 
 @derive(Eq, Show)
 pub struct Notification {
     pub contact: str
+    pub key: str
     pub group: frame.Labels
     pub alerts: Vec<Alert>
 }
@@ -38,15 +45,18 @@ pub struct Notifier { priv groups: Vec<Group> }
 
 pub fn Notifier.new() -> Notifier { Notifier { groups: [] } }
 
-pub fn Notifier.receive(mut notifier: Notifier, root: Policy, alerts: [Alert], now_ms: i64) {
+pub fn Notifier.receive(mut notifier: Notifier, root: Policy, direct: Option<Policy>, alerts: [Alert], now_ms: i64) {
+    let places = places_of_groups(notifier.groups)
     for alert in alerts {
-        for route in root.route(alert.labels) {
+        let routes = if direct is .Some(settings) { [settings.direct_route()].to_vec() } else { root.route(alert.labels) }
+        for route in routes {
             let labels = route.group_labels(alert.labels)
-            let at = notifier.groups.find_index({ group => group.route.path == route.path && group.labels == labels })
-            if at is .Some(i) {
-                place(mut notifier.groups[i], alert)
-                notifier.groups[i].route = route.clone()
+            let key = group_key(route, labels)
+            if places.lookup(key) is .Some(at) {
+                place(mut notifier.groups[at], alert)
+                notifier.groups[at].route = route.clone()
             } else if alert.firing {
+                places.insert(key, notifier.groups.len())
                 notifier.groups.push(Group {
                     route: route.clone(), labels, alerts: [alert.clone()], announced: Set.new()
                     next_ms: now_ms + route.wait_ms, sent_ms: .None
@@ -54,6 +64,41 @@ pub fn Notifier.receive(mut notifier: Notifier, root: Policy, alerts: [Alert], n
             }
         }
     }
+}
+
+pub fn Notifier.reroute(mut notifier: Notifier, root: Policy) {
+    for i in 0..notifier.groups.len() {
+        let path = notifier.groups[i].route.path.clone()
+        if path.starts_with("direct|") { continue }
+        let key = group_key(notifier.groups[i].route, notifier.groups[i].labels)
+        let kept: Vec<Alert> = []
+        for alert in notifier.groups[i].alerts {
+            for route in root.route(alert.labels) {
+                if group_key(route, route.group_labels(alert.labels)) != key { continue }
+                kept.push(alert.clone())
+                notifier.groups[i].route = route.clone()
+            }
+        }
+        notifier.groups[i].alerts = move kept
+    }
+    notifier.groups.retain({ group => !group.alerts.is_empty() })
+}
+
+pub fn Notifier.groups(notifier: Notifier) -> Vec<Notification> { [to_notification(group, group.alerts) for group in notifier.groups] }
+
+priv fn to_notification(group: Group, alerts: [Alert]) -> Notification {
+    Notification {
+        contact: group.route.contact.clone(), key: group_key(group.route, group.labels), group: group.labels.clone()
+        alerts: alerts.to_vec()
+    }
+}
+
+priv fn group_key(route: Route, labels: frame.Labels) -> str { "${route.path}:${labels.text()}" }
+
+priv fn places_of_groups(groups: [Group]) -> Map<str, u64> {
+    let places: Map<str, u64> = Map.new()
+    for i in 0..groups.len() { places.insert(group_key(groups[i].route, groups[i].labels), i) }
+    places
 }
 
 pub fn Notifier.flush(mut notifier: Notifier, suppression: Suppression, now_ms: i64) -> Vec<Notification> {
@@ -113,7 +158,7 @@ priv fn flush_group(mut group: Group, suppression: Suppression, firing: [frame.L
     if !changed && !due { return .None }
     group.sent_ms = .Some(now_ms)
     for alert in shown { if alert.firing { group.announced.insert(alert.labels.text()) } }
-    .Some(Notification { contact: group.route.contact.clone(), group: group.labels.clone(), alerts: shown })
+    .Some(to_notification(group, shown))
 }
 
 priv fn group_announced(announced: Set<str>, alert: Alert) -> bool { announced.contains(alert.labels.text()) }

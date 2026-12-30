@@ -1,0 +1,47 @@
+namespace alerting
+
+pub const SHORTEST_INTERVAL_MS: i64 = 10_000
+priv const MOST_RULES: u64 = 2_000
+
+@derive(Eq, Show)
+pub struct RuleGroup {
+    pub folder: str
+    pub name: str
+    pub interval_ms: i64
+    pub rules: Vec<Rule>
+}
+
+pub fn RuleGroup.key(group: RuleGroup) -> str { "${group.folder}/${group.name}" }
+
+pub fn RuleGroup.check(group: RuleGroup) fails { Invalid } {
+    check_name(group.name, "group")?
+    check_name(group.folder, "folder")?
+    check_period(group.interval_ms, "evaluation interval")?
+    if group.interval_ms < SHORTEST_INTERVAL_MS || group.interval_ms % SHORTEST_INTERVAL_MS != 0 {
+        fail Invalid { reason: "the evaluation interval is a multiple of 10 seconds" }
+    }
+    if group.rules.len() > MOST_RULES { fail Invalid { reason: "a group has at most $MOST_RULES rules" } }
+    for rule in group.rules {
+        if rule.folder != group.folder { fail Invalid { reason: "${rule.name} belongs to another folder" } }
+        rule.check()?
+    }
+}
+
+pub fn RuleGroup.is_due(group: RuleGroup, last_ms: Option<i64>, now_ms: i64) -> bool {
+    let .Some(last) = last_ms else { return true }
+    now_ms / group.interval_ms != last / group.interval_ms
+}
+
+pub fn check_groups(groups: [RuleGroup]) fails { Invalid } {
+    let keys: Set<str> = Set.new()
+    let uids: Set<str> = Set.new()
+    let titles: Set<str> = Set.new()
+    for group in groups {
+        group.check()?
+        if !keys.insert(group.key()) { fail Invalid { reason: "the group ${group.key()} exists twice" } }
+        for rule in group.rules {
+            if !uids.insert(rule.uid.clone()) { fail Invalid { reason: "two rules share the identifier ${rule.uid}" } }
+            if !titles.insert("${rule.folder}/${rule.name}") { fail Invalid { reason: "two rules are named ${rule.name} in ${rule.folder}" } }
+        }
+    }
+}

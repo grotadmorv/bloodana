@@ -9,7 +9,7 @@ priv struct Digits {
     exponent: i64
 }
 
-priv fn show_number(x: f64) -> str {
+pub fn show_number(x: f64) -> str {
     if !std.f64.is_finite(x) { return show_special(x) }
     arrange(read_digits("$x"), if x == 0.0 { 1 } else { GO_DIGITS })
 }
@@ -20,7 +20,7 @@ priv fn show_significant(x: f64, digits: i64) -> str {
     arrange(read_digits(std.text.fmt_f64_sci(x, (kept - 1).to_u64())), kept)
 }
 
-priv fn to_whole(text: str) -> Option<i64> {
+pub fn to_whole(text: str) -> Option<i64> {
     let digits = text.replace("+", "")
     .Some(std.num.parse_i64(digits) catch { std.Malformed { .. } | std.Overflow { .. } => return .None })
 }

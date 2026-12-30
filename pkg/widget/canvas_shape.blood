@@ -1,0 +1,138 @@
+namespace widget
+
+priv const CLOUD: [(f64, f64); 18] = [
+    (0.2f64, 0.92f64), (0.0, 0.92), (-0.05, 0.55), (0.14, 0.5), (0.08, 0.2), (0.32, 0.1), (0.42, 0.25), (0.5, -0.03), (0.82, 0.02)
+    (0.82, 0.38), (1.02, 0.38), (1.06, 0.92), (0.82, 0.92), (0.82, 0.92), (0.2, 0.92), (0.2, 0.92), (0.2, 0.92), (0.2, 0.92)
+]
+
+priv fn shape_markup(kind: str, width: f64, height: f64, radius: f64) -> str {
+    let points: Vec<(f64, f64)> = match kind {
+        "triangle" => [(0.5, 0.0), (1.0, 1.0), (0.0, 1.0)]
+        "parallelogram" => [(0.25, 0.0), (1.0, 0.0), (0.75, 1.0), (0.0, 1.0)]
+        _ => []
+    }
+    if !points.is_empty() { return "<polygon points=\"${std.text.join(["${num(point.0 * width)},${num(point.1 * height)}" for point in points], " ")}\"/>" }
+    if kind == "ellipse" { return "<ellipse cx=\"${num(width / 2.0)}\" cy=\"${num(height / 2.0)}\" rx=\"${num(width / 2.0)}\" ry=\"${num(height / 2.0)}\"/>" }
+    if kind == "cloud" {
+        let parts = ["${num(point.0 * width)} ${num(point.1 * height)}" for point in CLOUD]
+        return "<path d=\"M${parts[0]}C${parts[1]} ${parts[2]} ${parts[3]}C${parts[4]} ${parts[5]} ${parts[6]}C${parts[7]} ${parts[8]} ${parts[9]}C${parts[10]} ${parts[11]} ${parts[12]}Z\"/>"
+    }
+    "<rect width=\"${num(width)}\" height=\"${num(height)}\" rx=\"${num(std.f64.min(radius, std.f64.min(width, height) / 2.0))}\"/>"
+}
+
+priv fn put_picture(mut out: str, name: str, source: str, shape: str, width: f64, height: f64, fit: str) {
+    if source.is_empty() { return }
+    let href = html.escape_attr(source)
+    out.push("<defs><clipPath id=\"$name\">$shape</clipPath>")
+    if fit == "tile" { out.push("<pattern id=\"$name-t\" width=\"128\" height=\"128\" patternUnits=\"userSpaceOnUse\"><image href=\"$href\" width=\"128\" height=\"128\"/></pattern>") }
+    out.push("</defs>")
+    if fit == "tile" {
+        out.push("<g clip-path=\"url(#$name)\" fill=\"url(#$name-t)\"><rect width=\"${num(width)}\" height=\"${num(height)}\"/></g>")
+        return
+    }
+    let size = if fit == "original" { "" } else { " width=\"${num(width)}\" height=\"${num(height)}\"" }
+    let ratio = match fit {
+        "fill" => "none"
+        "contain" => "xMidYMid meet"
+        _ => "xMidYMid slice"
+    }
+    out.push("<image clip-path=\"url(#$name)\" href=\"$href\"$size preserveAspectRatio=\"$ratio\"/>")
+}
+
+priv fn put_wording(mut out: str, text: str, width: f64, height: f64, size: f64, align: str, vertical: str) {
+    let lines = text.split("\n")
+    let shown = lines[0..std.num.min(lines.len(), 60)].to_vec()
+    let longest: u64 = 1
+    for line in shown { longest = std.num.max(longest, std.num.min(line.len(), LONGEST_TEXT)) }
+    let count = shown.len().to_f64()
+    let fitted_size = std.f64.clamp(std.f64.min(height * 0.6 / count, width * 0.75 / (longest.to_f64() * 0.58)), 6.0, 160.0)
+    let font = if size > 0.0 { size } else { fitted_size }
+    let (x, anchor) = match align {
+        "left" => (font * 0.35, "start")
+        "right" => (width - font * 0.35, "end")
+        _ => (width / 2.0, "middle")
+    }
+    let tall = font * 1.2 * count
+    let top = match vertical {
+        "top" => font * 0.2
+        "bottom" => height - tall - font * 0.2
+        _ => (height - tall) / 2.0
+    }
+    for i in 0..shown.len() {
+        open(mut out, "text", [("x", num(x)), ("y", num(top + font * (0.95 + 1.2 * i.to_f64()))), ("font-size", num(font)), ("text-anchor", anchor.clone())])
+        say(mut out, shown[i])
+        out.push("</text>")
+    }
+}
+
+priv fn put_spin(mut out: str, turns_per_minute: f64, x: f64, y: f64) {
+    if std.f64.abs(turns_per_minute) < 0.05 { return }
+    let end = if turns_per_minute < 0.0 { "-360" } else { "360" }
+    out.push("<animateTransform attributeName=\"transform\" type=\"rotate\" from=\"0 ${num(x)} ${num(y)}\" to=\"$end ${num(x)} ${num(y)}\" dur=\"${num(std.f64.clamp(60.0 / std.f64.abs(turns_per_minute), 0.4, 1_200.0))}s\" repeatCount=\"indefinite\"/>")
+}
+
+priv fn put_lamp(mut out: str, tint: Tint, blinks: f64, x: f64, y: f64) {
+    open_painted(mut out, "wd-lamp", tint)
+    out.push("<circle cx=\"${num(x)}\" cy=\"${num(y)}\" r=\"3\">")
+    if blinks > 0.0 { out.push("<animate attributeName=\"opacity\" values=\"1;.15;1\" dur=\"${num(1.0 / std.f64.min(blinks, 3.0))}s\" repeatCount=\"indefinite\"/>") }
+    out.push("</circle></g>")
+}
+
+priv fn put_server(mut out: str, kind: str, area: Area, status: Tint, bulb: Tint, blinks: f64) {
+    let scale = std.f64.min(area.width, area.height) / 100.0
+    out.push("<g class=\"wd-server\" transform=\"translate(${num((area.width - 100.0 * scale) / 2.0)} ${num((area.height - 100.0 * scale) / 2.0)}) scale(${fine(scale)})\">")
+    match kind {
+        "stack" => {
+            for i in 0..3 {
+                let y = 8.0 + i.to_f64() * 29.0
+                out.push("<rect x=\"8\" y=\"${num(y)}\" width=\"84\" height=\"25\" rx=\"3\"/><path d=\"M18 ${num(y + 9.0)}h34M18 ${num(y + 16.0)}h34\"/>")
+                open_painted(mut out, "wd-status", status)
+                out.push("<rect x=\"62\" y=\"${num(y + 8.0)}\" width=\"12\" height=\"9\" rx=\"2\"/></g>")
+                put_lamp(mut out, bulb, blinks, 83.0, y + 12.5)
+            }
+        }
+        "database" => {
+            out.push("<path d=\"M12 20v60c0 16 76 16 76 0V20\"/><ellipse cx=\"50\" cy=\"20\" rx=\"38\" ry=\"12\"/><path class=\"wd-thin\" d=\"M12 40c0 16 76 16 76 0M12 60c0 16 76 16 76 0\"/>")
+            open_painted(mut out, "wd-status", status)
+            out.push("<rect x=\"24\" y=\"76\" width=\"22\" height=\"6\" rx=\"2\"/></g>")
+            put_lamp(mut out, bulb, blinks, 74.0, 78.0)
+        }
+        "terminal" => {
+            out.push("<rect x=\"6\" y=\"10\" width=\"88\" height=\"62\" rx=\"5\"/><path d=\"M40 72v14M60 72v14M28 88h44\"/>")
+            open_painted(mut out, "wd-status", status)
+            out.push("<rect x=\"13\" y=\"17\" width=\"74\" height=\"44\" rx=\"2\"/></g><path class=\"wd-prompt\" d=\"M20 27l8 7-8 7M33 43h14\"/>")
+            put_lamp(mut out, bulb, blinks, 86.0, 66.5)
+        }
+        _ => {
+            out.push("<rect x=\"24\" y=\"4\" width=\"52\" height=\"92\" rx=\"4\"/><path d=\"M32 16h36M32 26h36M32 80h36M32 87h36\"/>")
+            open_painted(mut out, "wd-status", status)
+            out.push("<rect x=\"32\" y=\"38\" width=\"36\" height=\"10\" rx=\"2\"/></g>")
+            put_lamp(mut out, bulb, blinks, 50.0, 64.0)
+        }
+    }
+    out.push("</g>")
+}
+
+priv fn put_machine(mut out: str, kind: str, area: Area, turns: f64, lean: f64) {
+    let scale = std.f64.min(area.width, area.height) / 100.0
+    out.push("<g class=\"wd-machine\" transform=\"translate(${num((area.width - 100.0 * scale) / 2.0)} ${num((area.height - 100.0 * scale) / 2.0)}) scale(${fine(scale)})\">")
+    if kind == "wind_turbine" {
+        out.push("<path d=\"M48 40h4l2 58h-8z\"/><g>")
+        put_spin(mut out, turns, 50.0, 38.0)
+        for i in 0..3 { out.push("<path transform=\"rotate(${i * 120} 50 38)\" d=\"M50 38c-5-8-3-26 0-36 2 10 4 28 0 36z\"/>") }
+        out.push("</g><circle cx=\"50\" cy=\"38\" r=\"3.5\"/></g>")
+        return
+    }
+    if kind == "drone_top" {
+        out.push("<path class=\"wd-thin\" d=\"M20 20l60 60M80 20 20 80\"/><rect x=\"38\" y=\"34\" width=\"24\" height=\"32\" rx=\"8\"/>")
+        for hub in [(20.0f64, 20.0f64), (80.0, 20.0), (20.0, 80.0), (80.0, 80.0)] {
+            out.push("<circle class=\"wd-thin\" cx=\"${num(hub.0)}\" cy=\"${num(hub.1)}\" r=\"17\"/><g>")
+            put_spin(mut out, turns, hub.0, hub.1)
+            out.push("<rect x=\"${num(hub.0 - 15.0)}\" y=\"${num(hub.1 - 1.5)}\" width=\"30\" height=\"3\" rx=\"1.5\"/></g>")
+        }
+        out.push("</g>")
+        return
+    }
+    let body = if kind == "drone_side" { "M30 46h34l12 7-6 9H32z" } else { "M36 44h28l4 16H32z" }
+    out.push("<g transform=\"rotate(${num(lean)} 50 50)\"><path d=\"$body\"/><path class=\"wd-thin\" d=\"M14 42v8h72v-8M34 62l-6 14M66 62l6 14M22 76h12M66 76h12\"/><rect x=\"0\" y=\"39\" width=\"28\" height=\"3\" rx=\"1.5\"/><rect x=\"72\" y=\"39\" width=\"28\" height=\"3\" rx=\"1.5\"/></g></g>")
+}

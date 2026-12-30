@@ -1,0 +1,256 @@
+namespace widget
+
+priv const MOST_SPANS_DRAWN: u64 = 1_000
+priv const DEEPEST_NEST: u64 = 100
+priv const DEEPEST_INDENT: u64 = 24
+priv const LARGEST_TRACE: u64 = 4_000_000
+priv const TAG_COLUMNS: [str; 6] = ["tags", "attributes", "spanAttributes", "serviceTags", "resourceAttributes", "resource"]
+
+priv fn draw_traces(mut out: str, panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) {
+    let filled = tables.to_vec().filter { table => table.rows() > 0 }
+    if filled.is_empty() {
+        no_data(mut out)
+        return
+    }
+    let table = filled[0]
+    let needed: Vec<u64> = []
+    for names in [["spanID", "span_id"], ["operationName", "name"], ["startTime", "start_time"], ["duration", "durationMs"]] {
+        let .Some(at) = position_of(table, names) else {
+            missing_column(mut out, "traces panel", names, table)
+            return
+        }
+        needed.push(at)
+    }
+    let filters = span_filters(panel.option("filters", "")) catch {
+        NotAFilter { reason } => {
+            notice(mut out, "A span filter cannot be read", "$reason. Write filters as service.name=api, duration>=10ms.")
+            return
+        }
+    }
+    let trace_at = position_of(table, ["traceID", "trace_id"])
+    let ids: Vec<str> = []
+    for row in 0..table.rows() {
+        let id = text_at(table, trace_at, row)
+        if ids.len() < 50 && !ids.contains(id) { ids.push(id) }
+    }
+    let asked = state_or_option(panel, "trace_id", "")
+    let chosen = if ids.contains(asked) { asked } else { ids[0].clone() }
+    let trace = read_trace(table, SpanColumns {
+        id: needed[0], parent: position_of(table, ["parentSpanID", "parent_span_id", "parentID"]), name: needed[1], service: position_of(table, ["serviceName", "service"])
+        start: needed[2], duration: needed[3], status: position_of(table, ["status", "statusCode"])
+    }, [row for row in 0..table.rows() if text_at(table, trace_at, row) == chosen])
+    let columns = [column_of(panel, table, at) for at in 0..table.fields.len()]
+    let words = std.text.lower(if state(panel, "search").is_empty() { panel.option("filter_text", "") } else { state(panel, "search") })
+    let facts = [span_facts(table, span.row) for span in trace.spans]
+    let hits = [mentions(trace.spans[i], facts[i], words) && passes(filters, trace.spans[i], facts[i]) for i in 0..trace.spans.len()]
+    let filtered = !words.is_empty() || !filters.is_empty()
+    let only = filtered && flag_state(panel, "show_matches_only")
+    let shows_path = flag_state(panel, "critical_path")
+    let scene = TraceScene { colors: service_colors(trace), path: if shows_path { critical_path(trace) } else { [] }, filtered, only }
+    out.push("<div class=\"wd-sheet wd-graph wd-trace\">")
+    put_trace_head(mut out, panel, trace, chosen, ids, view)
+    put_trace_bar(mut out, panel, hits, scene, shows_path)
+    put_overview(mut out, trace, scene)
+    put_ticks(mut out, trace)
+    out.push("<div class=\"wd-scroll\" tabindex=\"0\">")
+    put_spans(mut out, table, columns, trace, facts, hits, scene, view)
+    out.push("</div></div>")
+}
+
+priv struct TraceScene { colors: Map<str, u64>, path: Vec<Stretch>, filtered: bool, only: bool }
+
+priv fn flag_state(panel: dashboard.Panel, name: str) -> bool { state_or_option(panel, name, "false") == "true" || state_or_option(panel, name, "off") == "on" }
+
+priv fn passes(filters: [SpanFilter], span: Span, facts: [(str, str)]) -> bool {
+    for filter in filters { if !keeps_span(filter, span, facts) { return false } }
+    true
+}
+
+priv fn span_facts(table: frame.Table, row: u64) -> Vec<(str, str)> {
+    let facts: Vec<(str, str)> = []
+    for name in TAG_COLUMNS {
+        for pair in attribute_pairs(text_at(table, position_of(table, [name.clone()]), row)) { if facts.len() < MOST_PAIRS { facts.push(pair.clone()) } }
+    }
+    if position_of(table, ["kind"]) is .Some(at) { facts.push(("kind", text_at(table, .Some(at), row))) }
+    facts
+}
+
+priv fn attribute_pairs(text: str) -> Vec<(str, str)> {
+    if !text.trim().starts_with("[") { return [(pair.name.clone(), pair.value.clone()) for pair in pairs_of(text)] }
+    let parsed = std.json.decode_value_bytes(std.bytes.of_str(shorten(text, LONGEST_TEXT)), 16) catch { std.json.Bad { .. } => return [] }
+    let pairs: Vec<(str, str)> = []
+    if parsed is .List { items } {
+        for i in 0..std.num.min(items.len(), MOST_PAIRS) {
+            let inner = json_pairs(items[i].encode())
+            let key = inner.find_index { pair => pair.name == "key" }
+            let value = inner.find_index { pair => pair.name == "value" }
+            if key is .Some(k) { pairs.push((inner[k].value.clone(), if value is .Some(v) { inner[v].value.clone() } else { "" })) }
+        }
+    }
+    pairs
+}
+
+priv fn service_colors(trace: Trace) -> Map<str, u64> {
+    let colors: Map<str, u64> = Map.new()
+    for at in trace.order {
+        let next = colors.len() % 10
+        if !colors.contains(trace.spans[at].service) { colors.insert(trace.spans[at].service.clone(), next) }
+    }
+    colors
+}
+
+priv fn put_trace_head(mut out: str, panel: dashboard.Panel, trace: Trace, id: str, ids: [str], view: dashboard.View) {
+    let root = trace.spans[trace.order[0]]
+    let deepest: u64 = 0
+    let services: Set<str> = Set.new()
+    for span in trace.spans {
+        deepest = std.num.max(deepest, span.level + 1)
+        services.insert(span.service.clone())
+    }
+    out.push("<header class=\"wd-trace-head\">")
+    put(mut out, "strong", "", if root.service.is_empty() { root.name } else { "${root.service}: ${root.name}" })
+    if !id.is_empty() { put(mut out, "code", "wd-dim", id) }
+    out.push("<p class=\"wd-dim\">")
+    say(mut out, "${moment_text(trace.start.to_i64(), view, true)}, ${duration_text(trace.length)}, ${counted(trace.spans.len(), "span")}, ${counted(services.len(), "service")}, ${counted(deepest, "level")}")
+    out.push("</p>")
+    if ids.len() > 1 {
+        out.push("<nav class=\"wd-bar-line\" aria-label=\"Traces\">")
+        for other in ids { put_choice(mut out, panel, "trace_id", other, shorten(other, 12), other == id) }
+        out.push("</nav>")
+    }
+    out.push("</header>")
+}
+
+priv fn counted(count: u64, name: str) -> str { if count == 1 { "1 $name" } else { "$count ${name}s" } }
+
+priv fn put_trace_bar(mut out: str, panel: dashboard.Panel, hits: [bool], scene: TraceScene, shows_path: bool) {
+    out.push("<div class=\"wd-bar-line\">")
+    put_search(mut out, panel, "Search spans")
+    if scene.filtered {
+        put(mut out, "span", "wd-dim", "${hits.to_vec().filter { hit => hit }.len()} of ${counted(hits.len(), "span")} match")
+        put_choice(mut out, panel, "show_matches_only", if scene.only { "false" } else { "true" }, if scene.only { "Show all spans" } else { "Show matches only" }, scene.only)
+    }
+    out.push("<span class=\"wd-end\"></span>")
+    put_choice(mut out, panel, "critical_path", if shows_path { "false" } else { "true" }, "Critical path", shows_path)
+    out.push("</div>")
+}
+
+priv fn put_overview(mut out: str, trace: Trace, scene: TraceScene) {
+    let many = std.num.min(trace.order.len(), MOST_SPANS_DRAWN)
+    out.push("<svg class=\"wd-overview\" width=\"100%\" height=\"34\" role=\"img\" aria-label=\"Overview of the trace\">")
+    for i in 0..many {
+        let span = trace.spans[trace.order[i]]
+        let y = 2.0 + 28.0 * i.to_f64() / many.to_f64()
+        out.push("<rect class=\"s${scene.colors.lookup(span.service) ?? 0}\" x=\"${percent((span.start - trace.start) / trace.length)}\" y=\"${num(y)}\" width=\"${percent(std.f64.max(span.duration / trace.length, 0.001))}\" height=\"${num(std.f64.max(20.0 / many.to_f64(), 1.0))}\"/>")
+    }
+    out.push("</svg>")
+}
+
+priv fn put_ticks(mut out: str, trace: Trace) {
+    out.push("<div class=\"wd-span-row wd-ticks\"><span>Service and operation</span><svg width=\"100%\" height=\"20\" aria-hidden=\"true\">")
+    for i in 0..5 {
+        let share = i.to_f64() / 4.0
+        open(mut out, "text", [("x", percent(share)), ("y", "14"), ("text-anchor", if i == 4 { "end" } else if i == 0 { "start" } else { "middle" })])
+        say(mut out, if i == 0 { "0" } else { duration_text(trace.length * share) })
+        out.push("</text>")
+    }
+    out.push("</svg></div>")
+}
+
+priv fn put_spans(mut out: str, table: frame.Table, columns: [Column], trace: Trace, facts: [Vec<(str, str)>], hits: [bool], scene: TraceScene, view: dashboard.View) {
+    let stretches: Vec<Vec<Stretch>> = [[] for _ in trace.spans]
+    for stretch in scene.path { stretches[stretch.span].push(stretch) }
+    let opened: u64 = 0
+    let shown: u64 = 0
+    let first = out.len()
+    for at in trace.order {
+        if scene.only && !hits[at] { continue }
+        if shown == MOST_SPANS_DRAWN { break }
+        shown += 1
+        let span = trace.spans[at]
+        while !scene.only && opened > std.num.min(span.level, DEEPEST_NEST) {
+            out.push("</details>")
+            opened -= 1
+        }
+        let nests = !scene.only && !span.kids.is_empty() && span.level < DEEPEST_NEST
+        let dim = if (scene.filtered && !hits[at]) || (!scene.path.is_empty() && stretches[at].is_empty()) { " wd-faint" } else { "" }
+        out.push(if nests { "<details open><summary class=\"wd-span-row$dim\">" } else { "<div class=\"wd-span-row wd-single$dim\">" })
+        put_span_name(mut out, span, scene)
+        put_span_line(mut out, trace, span, stretches[at], scene)
+        out.push(if nests { "</summary>" } else { "</div>" })
+        if nests { opened += 1 }
+        if out.len() - first < LARGEST_TRACE { put_span_details(mut out, table, columns, trace, span, facts[at], view) }
+    }
+    for _ in 0..opened { out.push("</details>") }
+    if shown == 0 { notice(mut out, "No span matches", "Change the search, or show all spans.") }
+    if shown == MOST_SPANS_DRAWN { put(mut out, "p", "wd-foot", "$MOST_SPANS_DRAWN of ${trace.spans.len()} spans drawn. Search and show matches only to see the others.") }
+}
+
+priv fn is_failed(span: Span) -> bool { span.status == "error" || span.status == "2" || span.status == "status_code_error" }
+
+priv fn put_span_name(mut out: str, span: Span, scene: TraceScene) {
+    out.push("<span class=\"wd-span-name wd-in-${std.num.min(span.level, DEEPEST_INDENT)}\"><i class=\"wd-mark s${scene.colors.lookup(span.service) ?? 0}\"></i>")
+    if is_failed(span) { out.push("<b class=\"c-red\" role=\"img\" aria-label=\"Error\">!</b>") }
+    if !span.service.is_empty() { put(mut out, "span", "", span.service) }
+    put(mut out, "span", "wd-dim", if span.name.is_empty() { "unnamed" } else { span.name })
+    out.push("</span>")
+}
+
+priv fn put_span_line(mut out: str, trace: Trace, span: Span, stretches: [Stretch], scene: TraceScene) {
+    let start = (span.start - trace.start) / trace.length
+    let wide = std.f64.max(span.duration / trace.length, 0.002)
+    let time = duration_text(span.duration)
+    open(mut out, "svg", [("width", "100%"), ("height", "26"), ("role", "img"), ("aria-label", "$time, starts at ${duration_text(span.start - trace.start)}")])
+    for i in 1..4 { out.push("<line class=\"wd-tick\" x1=\"${i * 25}%\" x2=\"${i * 25}%\" y1=\"0\" y2=\"26\"/>") }
+    out.push("<rect class=\"s${scene.colors.lookup(span.service) ?? 0}\" rx=\"2\" x=\"${percent(start)}\" y=\"8\" width=\"${percent(wide)}\" height=\"10\"/>")
+    for stretch in stretches {
+        out.push("<rect class=\"wd-critical\" x=\"${percent((stretch.from - trace.start) / trace.length)}\" y=\"15\" width=\"${percent((stretch.to - stretch.from) / trace.length)}\" height=\"3\"/>")
+    }
+    let after_bar = start + wide < 0.85
+    let inside = !after_bar && start < 0.15
+    open(mut out, "text", [("x", percent(if after_bar { start + wide } else if inside { 1.0 } else { start })), ("dx", if after_bar { "6" } else { "-6" }), ("y", "17"), ("class", if inside { "wd-inside" } else { "" }), ("text-anchor", if after_bar { "start" } else { "end" })])
+    out.push("$time</text></svg>")
+}
+
+priv fn put_span_details(mut out: str, table: frame.Table, columns: [Column], trace: Trace, span: Span, facts: [(str, str)], view: dashboard.View) {
+    out.push("<details class=\"wd-about\"><summary aria-label=\"Details\">+</summary><div>")
+    if !span.note.is_empty() { put(mut out, "p", "wd-excerpt", span.note) }
+    let known: Vec<(str, str)> = [("Span ID", span.id.clone()), ("Starts at", duration_text(span.start - trace.start)), ("Duration", duration_text(span.duration))]
+    if !span.status.is_empty() { known.push(("Status", span.status.clone())) }
+    for name in ["statusMessage", "instrumentationLibraryName", "traceState"] {
+        let value = text_at(table, position_of(table, [name.clone()]), span.row)
+        if !value.is_empty() { known.push((name.clone(), shorten(value, 1_000))) }
+    }
+    for fact in facts { known.push((fact.0.clone(), shorten(fact.1, 1_000))) }
+    put_facts(mut out, known)
+    put_events(mut out, text_at(table, position_of(table, ["logs", "events"]), span.row), trace)
+    put_links(mut out, links_at(columns, table, span.row, view))
+    out.push("</div></details>")
+}
+
+priv fn put_events(mut out: str, text: str, trace: Trace) {
+    if text.is_empty() { return }
+    let parsed = std.json.decode_value_bytes(std.bytes.of_str(shorten(text, LONGEST_TEXT)), 16) catch { std.json.Bad { .. } => return put_facts(mut out, [("Events", text.clone())]) }
+    let .List { items } = parsed else { return }
+    if items.len() == 0 { return }
+    put(mut out, "h4", "wd-heading", "Events")
+    let facts: Vec<(str, str)> = []
+    for i in 0..std.num.min(items.len(), 50) {
+        let pairs = json_pairs(items[i].encode())
+        let when = "Event ${i + 1}"
+        let words = ""
+        for pair in pairs {
+            if pair.name == "timestamp" || pair.name == "time" {
+                if number_in(pair.value) is .Some(ms) { when = duration_text(std.f64.max(ms - trace.start, 0.0)) }
+                continue
+            }
+            if pair.name == "fields" || pair.name == "attributes" {
+                for inner in attribute_pairs(pair.value) { words.push("${inner.0}=${inner.1} ") }
+            } else {
+                words.push(if pair.name == "name" { "${pair.value} " } else { "${pair.name}=${pair.value} " })
+            }
+        }
+        facts.push((when, shorten(words.trim(), 1_000)))
+    }
+    put_facts(mut out, facts)
+}

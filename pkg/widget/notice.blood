@@ -1,0 +1,60 @@
+namespace widget
+
+priv fn notice(mut out: str, title: str, hint: str) {
+    out.push("<div class=\"wd-notice\" role=\"status\">")
+    put(mut out, "strong", "", title)
+    if !hint.is_empty() { put(mut out, "span", "", hint) }
+    out.push("</div>")
+}
+
+priv fn no_data(mut out: str) { notice(mut out, "No data", "The queries of this panel returned nothing for this time range.") }
+
+priv fn missing_column(mut out: str, visual: str, names: [str], table: frame.Table) {
+    let received = [field.name.clone() for field in table.fields]
+    let wanted = std.text.join(["\"$name\"" for name in names], " or ")
+    let shown = shorten(std.text.join(received, ", "), 300)
+    notice(
+        mut out
+        "The $visual needs a column named $wanted"
+        if shown.is_empty() { "No column was received." } else { "Columns received: $shown." }
+    )
+}
+
+priv fn position_of(table: frame.Table, names: [str]) -> Option<u64> {
+    for name in names {
+        for at in 0..table.fields.len() {
+            if std.text.eq_ignore_ascii_case(table.fields[at].name, name) { return .Some(at) }
+        }
+    }
+    .None
+}
+
+priv fn text_at(table: frame.Table, column: Option<u64>, row: u64) -> str {
+    let .Some(at) = column else { return "" }
+    plain(table.fields[at].cell(row))
+}
+
+priv fn number_at(table: frame.Table, column: Option<u64>, row: u64) -> Option<f64> {
+    let .Some(at) = column else { return .None }
+    let cell = table.fields[at].cell(row)
+    if cell is .Text { value } { return number_in(value) }
+    let .Some(value) = cell.as_number() else { return .None }
+    if std.f64.is_finite(value) { .Some(value) } else { .None }
+}
+
+priv fn truth_at(table: frame.Table, column: Option<u64>, row: u64) -> bool {
+    let text = text_at(table, column, row)
+    text == "true" || text == "1"
+}
+
+priv fn plain(cell: frame.Cell) -> str {
+    match cell {
+        .Null => ""
+        .Text { value } => value.clone()
+        .Number { value } => display.show_number(value, .None)
+        .Truth { value } => if value { "true" } else { "false" }
+        .Time { ms } => std.text.show(ms)
+        .Sparkline { value, .. } => plain(frame.Cell.of(value))
+        .Nested { .. } => ""
+    }
+}

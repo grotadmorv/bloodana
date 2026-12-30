@@ -1,0 +1,13 @@
+namespace widget
+
+priv fn draw_row(mut out: str, panel: dashboard.Panel) {
+    let count = whole(panel.options, "panel_count", 0, 0, 10_000)
+    open(mut out, "div", [("class", "wd-row${if panel.collapsed { " wd-shut" } else { "" }}")])
+    let target = state_link(panel, [("collapsed", if panel.collapsed { "false" } else { "true" })])
+    open(mut out, "a", [("class", "wd-row-link"), ("href", target), ("aria-label", "${if panel.collapsed { "Expand" } else { "Collapse" }} ${panel.title}")])
+    out.push("<span class=\"wd-caret\" aria-hidden=\"true\"></span>")
+    put(mut out, "span", "wd-row-title", if panel.title.is_empty() { "Row" } else { panel.title.clone() })
+    out.push("</a>")
+    if panel.collapsed && count > 0 { put(mut out, "span", "wd-dim", if count == 1 { "1 panel" } else { "$count panels" }) }
+    out.push("</div>")
+}

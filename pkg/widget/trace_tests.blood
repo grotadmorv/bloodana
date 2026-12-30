@@ -1,0 +1,89 @@
+namespace widget
+
+priv fn span_table(rows: [(str, str, f64, f64)]) -> frame.Table {
+    frame.Table.new("A", [
+        texts("spanID", [row.0.clone() for row in rows]), texts("parentSpanID", [row.1.clone() for row in rows])
+        texts("operationName", ["op ${row.0}" for row in rows]), texts("serviceName", ["svc" for _ in rows])
+        numbers("startTime", [row.2 for row in rows]), numbers("duration", [row.3 for row in rows])
+    ])
+}
+
+priv fn read_spans(rows: [(str, str, f64, f64)]) -> Trace {
+    read_trace(span_table(rows), SpanColumns { id: 0, parent: .Some(1), name: 2, service: .Some(3), start: 4, duration: 5, status: .None }, [i for i in 0..rows.len()])
+}
+
+priv fn order_of(trace: Trace) -> str { std.text.join(["${trace.spans[at].id}${trace.spans[at].level}" for at in trace.order], " ") }
+
+test "spans nest under their parent, by start time" {
+    assert order_of(read_spans([("c", "a", 5.0, 1.0), ("b", "a", 2.0, 1.0), ("a", "", 0.0, 9.0), ("d", "b", 2.0, 1.0)])) == "a0 b1 d2 c1"
+}
+
+test "loops and lost parents still show every span" {
+    assert order_of(read_spans([("a", "b", 0.0, 1.0), ("b", "a", 1.0, 1.0), ("c", "c", 2.0, 1.0), ("d", "gone", 3.0, 1.0)])) == "c0 d0 a0 b1"
+    let markup = drawn(test_panel(.Traces, []), [span_table([("a", "b", 0.0, 1.0), ("b", "a", 1.0, 1.0), ("d", "gone", 3.0, 1.0)])])
+    assert markup.contains("form a loop") && markup.contains("gone is missing")
+    assert order_of(read_spans([("a", "", 0.0, 1.0), ("a", "a", 0.0, 1.0)])).len() == 5
+}
+
+test "the critical path goes back from the end" {
+    let trace = read_spans([("a", "", 0.0, 100.0), ("b", "a", 10.0, 30.0), ("c", "a", 20.0, 60.0), ("d", "a", 85.0, 40.0)])
+    let sum = 0.0
+    let used: Vec<u64> = []
+    for stretch in critical_path(trace) {
+        sum += stretch.to - stretch.from
+        if !used.contains(stretch.span) { used.push(stretch.span) }
+    }
+    used.sort()
+    assert sum == 100.0 && used == [0, 2, 3]
+}
+
+test "durations are read and written" {
+    for wanted in [("10ms", 10.0f64), ("1.5s", 1_500.0), ("250us", 0.25), ("2m", 120_000.0), ("7", 7.0)] { assert duration_in(wanted.0) == .Some(wanted.1) }
+    assert duration_in("x").is_none() && duration_in("3 parsecs").is_none()
+    assert duration_text(0.25) == "250 µs" && duration_text(1_500.0) == "1.5 s"
+}
+
+test "span filters keep the right spans" {
+    let table = span_table([("a", "", 0.0, 100.0), ("b", "a", 10.0, 30.0), ("c", "a", 20.0, 5.0)])
+    table.fields.push(texts("tags", ["{\"http.status\":200}", "[{\"key\":\"http.status\",\"value\":500}]", "zone=eu"]))
+    for wanted in [
+        ("duration>=30ms", 2u64), ("http.status=500", 1), ("span.http.status>=200", 2), ("span.name=~op [ab]", 2), ("span.name!~op a", 2)
+        ("service.name=svc, duration<10ms", 1), ("zone!=eu", 2)
+    ] {
+        let markup = drawn(test_panel(.Traces, [("filters", wanted.0.clone()), ("show_matches_only", "true")]), [table.clone()])
+        assert markup.contains("${wanted.1} of 3 spans match") && count_of(markup, "wd-single") == wanted.1
+    }
+    assert drawn(test_panel(.Traces, [("filters", "duration>=fast")]), [table.clone()]).contains("is not a duration")
+    assert drawn(test_panel(.Traces, [("filters", "nothing")]), [table.clone()]).contains("no comparison")
+    assert count_of(drawn(test_panel(.Traces, [("state.search", "OP B")]), [table]), "wd-faint") == 2
+}
+
+test "one trace is shown at a time" {
+    let table = span_table([("a", "", 0.0, 1.0), ("b", "", 0.0, 1.0)])
+    table.fields.push(texts("traceID", ["first", "second"]))
+    let markup = drawn(test_panel(.Traces, [("trace_id", "second")]), [table.clone()])
+    assert markup.contains("op b") && !markup.contains("op a") && markup.contains(">first</a>")
+    assert drawn(test_panel(.Traces, []), [table]).contains("op a")
+}
+
+test "deep and long traces stay bounded" {
+    let deep = drawn(test_panel(.Traces, []), [span_table([("s$i", if i == 0 { "" } else { "s${i - 1}" }, i.to_f64(), 10.0) for i in 0..3_000])])
+    assert count_of(deep, "<details open>") == DEEPEST_NEST && count_of(deep, "<details") == count_of(deep, "</details>")
+    assert deep.contains("1000 of 3000 spans drawn")
+    let wide = drawn(test_panel(.Traces, [("critical_path", "true")]), [span_table([("s$i", if i == 0 { "" } else { "s0" }, i.to_f64(), 10.0) for i in 0..20_000])])
+    assert wide.len() < 5_000_000
+}
+
+test "traces survive missing and hostile data" {
+    assert drawn(test_panel(.Traces, []), []).contains("No data")
+    assert drawn(test_panel(.Traces, []), [frame.Table.new("A", [texts("spanID", ["a"])])]).contains("&quot;operationName&quot;")
+    let table = span_table([(HOSTILE, "", 1e308, 1e308), ("b", HOSTILE, -1e308, -4.0), ("", "", 0.0, 0.0)])
+    for name in ["tags", "logs", "status", "traceID", "statusMessage"] {
+        let all = table.clone()
+        for text in [HOSTILE, "[{\"timestamp\":1e400,\"fields\":[{\"key\":\"<script>\",\"value\":null}]}]", "[[[[", "{\"a\":{\"b\":1}}"] {
+            all.fields.push(texts(name, [text.clone(), text.clone(), text.clone()]))
+            assert is_harmless(drawn(test_panel(.Traces, [("critical_path", "true"), ("state.search", HOSTILE)]), [all.clone()]))
+            let _ = all.fields.pop()?
+        }
+    }
+}

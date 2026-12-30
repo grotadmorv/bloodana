@@ -21,7 +21,8 @@ What Bloodana covers, checked against the Grafana documentation. A line is marke
 | Repeated panels and rows, field overrides, relative time | Engine |
 | Provisioning | Engine, read at start only |
 | Time series, bar chart, stat, gauge, bar gauge, pie, state timeline, status history, heatmap, histogram, candlestick, trend, XY chart | Engine, drawn as SVG on the server; no zoom by dragging, no shared crosshair, no legend click |
-| Table, logs, text, news, node graph, flame graph, traces, geomap, canvas, lists | Not started |
+| Table, logs, text, news, alert list, dashboard list, annotation list, node graph, flame graph, traces, canvas | Engine, drawn on the server; no action buttons, no dragging |
+| Geomap: markers, heatmap, route, night and day, network, photos | Engine, on a built-in outline map; no street map tiles, no GeoJSON |
 | Explore | Not started |
 | Alert rule states, pending period, no data, errors, missing series | Engine |
 | Notification policies, grouping, repeat | Engine |

@@ -1,0 +1,76 @@
+namespace widget
+
+@derive(Copy)
+priv struct Bound { table: u64, at: u64, row: u64 }
+
+@derive(Copy)
+priv struct Area { left: f64, top: f64, width: f64, height: f64, turn: f64 }
+
+priv fn bound_to(tables: [frame.Table], name: str) -> Option<Bound> {
+    if name.is_empty() { return .None }
+    for table in 0..tables.len() {
+        let .Some(at) = position_of(tables[table], [name.clone()]) else { continue }
+        let rows = tables[table].rows()
+        for i in 0..rows { if tables[table].fields[at].cell(rows - 1 - i) != .Null { return .Some(Bound { table, at, row: rows - 1 - i }) } }
+        if rows > 0 { return .Some(Bound { table, at, row: rows - 1 }) }
+    }
+    .None
+}
+
+priv fn bound_text(panel: dashboard.Panel, tables: [frame.Table], bound: Bound, view: dashboard.View) -> str {
+    let table = tables[bound.table]
+    let column = column_of(panel, table, bound.at)
+    shown_in(column, table.fields[bound.at].cell(bound.row), view).text
+}
+
+priv fn words_of(panel: dashboard.Panel, tables: [frame.Table], settings: Map<str, str>, option: str, view: dashboard.View) -> str {
+    let field = setting(settings, "${option}_field", "")
+    if field.is_empty() { return setting(settings, option, "") }
+    if bound_to(tables, field) is .Some(bound) { bound_text(panel, tables, bound, view) } else { "" }
+}
+
+priv fn color_bound(panel: dashboard.Panel, tables: [frame.Table], settings: Map<str, str>, option: str, otherwise: str, view: dashboard.View) -> Tint {
+    if bound_to(tables, setting(settings, "${option}_field", "")) is .Some(bound) {
+        let table = tables[bound.table]
+        let column = column_of(panel, table, bound.at)
+        return Tint { class: paint_of(column, shown_in(column, table.fields[bound.at].cell(bound.row), view)), color: "" }
+    }
+    tint_of(setting(settings, option, otherwise))
+}
+
+priv fn number_bound(tables: [frame.Table], settings: Map<str, str>, option: str, otherwise: f64, least: f64, most: f64) -> f64 {
+    if bound_to(tables, setting(settings, "${option}_field", "")) is .Some(bound) {
+        let value = number_at(tables[bound.table], .Some(bound.at), bound.row) ?? otherwise
+        return if std.f64.is_finite(value) { std.f64.clamp(value, least, most) } else { otherwise }
+    }
+    real(settings, option, otherwise, least, most)
+}
+
+priv fn area_of(settings: Map<str, str>, width: f64, height: f64, natural: (f64, f64)) -> Area {
+    let across = span_in(settings, setting(settings, "horizontal", "left"), ("left", "right", "width"), width, natural.0)
+    let down = span_in(settings, setting(settings, "vertical", "top"), ("top", "bottom", "height"), height, natural.1)
+    Area { left: across.0, width: across.1, top: down.0, height: down.1, turn: real(settings, "rotation", 0.0, -3_600.0, 3_600.0) }
+}
+
+priv fn span_in(settings: Map<str, str>, constraint: str, names: (str, str, str), whole_size: f64, natural: f64) -> (f64, f64) {
+    let start = real(settings, names.0, 0.0, -20_000.0, 20_000.0)
+    let end = real(settings, names.1, 0.0, -20_000.0, 20_000.0)
+    let size = real(settings, names.2, natural, 1.0, 20_000.0)
+    match constraint {
+        "right" | "bottom" => (whole_size - end - size, size)
+        "left_right" | "top_bottom" => (start, std.f64.max(whole_size - start - end, 1.0))
+        "center" => (whole_size / 2.0 + start - size / 2.0, size)
+        "scale" => (whole_size * start / 100.0, std.f64.max(whole_size * (100.0 - start - end) / 100.0, 1.0))
+        _ => (start, size)
+    }
+}
+
+priv fn anchor_of(area: Area, x: f64, y: f64) -> Spot2 {
+    let turn = area.turn * HALF_TURN / 180.0
+    let dx = x * area.width / 2.0
+    let dy = -y * area.height / 2.0
+    Spot2 {
+        x: area.left + area.width / 2.0 + dx * std.f64.cos(turn) - dy * std.f64.sin(turn)
+        y: area.top + area.height / 2.0 + dx * std.f64.sin(turn) + dy * std.f64.cos(turn)
+    }
+}

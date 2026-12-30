@@ -1,0 +1,16 @@
+Package {
+    name: "widget"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "alerting" }
+        Dep { name: "dashboard" }
+        Dep { name: "display" }
+        Dep { name: "expression" }
+        Dep { name: "frame" }
+        Dep { name: "html", source: .Blood }
+        Dep { name: "md", source: .Blood }
+        Dep { name: "pattern" }
+        Dep { name: "window" }
+    ]
+}

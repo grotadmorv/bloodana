@@ -1,0 +1,58 @@
+namespace widget
+
+priv const MOST_NEWS: u64 = 100
+
+priv fn draw_news(mut out: str, panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) {
+    if tables.is_empty() || tables[0].rows() == 0 {
+        notice(mut out, "No article yet", if panel.option("feed_url", "").is_empty() { "Give this panel the address of an RSS or Atom feed." } else { "The feed is empty or could not be read." })
+        return
+    }
+    let table = tables[0]
+    let .Some(title) = position_of(table, ["title"]) else {
+        missing_column(mut out, "news panel", ["title"], table)
+        return
+    }
+    let link = position_of(table, ["link", "url"])
+    let when = position_of(table, ["published", "date", "pubDate", "updated", "time"])
+    let summary = position_of(table, ["summary", "description", "content"])
+    let image = position_of(table, ["image", "thumbnail"])
+    let shows_image = flag(panel.options, "show_image", true)
+    out.push("<ul class=\"wd-list wd-news\">")
+    for row in 0..std.num.min(table.rows(), whole(panel.options, "limit", 30, 1, MOST_NEWS)) {
+        out.push("<li>")
+        let picture = image_source(text_at(table, image, row))
+        if shows_image && !picture.is_empty() {
+            out.push("<img class=\"wd-thumb\" alt=\"\" loading=\"lazy\" src=\"${html.escape_attr(picture)}\">")
+        }
+        out.push("<div class=\"wd-item\">")
+        if time_at(table, when, row) is .Some(ms) {
+            put(mut out, "time", "wd-dim", window.show_moment(ms, "YYYY-MM-DD", window.Zone.fixed(view.offset_minutes)))
+        } else if when.is_some() {
+            put(mut out, "time", "wd-dim", shorten(text_at(table, when, row), 60))
+        }
+        put_link(mut out, "wd-title", text_at(table, link, row), true, html.decode_entities(text_at(table, .Some(title), row)))
+        let words = plain_words(text_at(table, summary, row))
+        if !words.is_empty() { put(mut out, "p", "wd-excerpt", shorten(words, 400)) }
+        out.push("</div></li>")
+    }
+    out.push("</ul>")
+}
+
+priv fn plain_words(source: str) -> str {
+    let text = shorten(source, LONGEST_TEXT)
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let start = text.find_from("<", at) ?? text.len()
+        out.push(html.decode_entities(cut(text, at, start)))
+        if start == text.len() { break }
+        if read_tag(text, start) is .Some(tag) {
+            at = if has(SWALLOWED_TAGS, tag.name) && !tag.closing { end_of(text, tag.name, tag.end) } else { tag.end }
+            out.push(" ")
+        } else {
+            out.push("<")
+            at = start + 1
+        }
+    }
+    std.text.join([word.clone() for word in out.replace("\n", " ").split(" ") if !word.is_empty()], " ")
+}

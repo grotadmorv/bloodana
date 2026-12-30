@@ -1,0 +1,62 @@
+namespace widget
+
+priv fn icon_path(name: str) -> str {
+    match std.text.ascii_lower_str(name.trim()) {
+        "server" | "docker" | "kubernetes" => "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01M12 7h5M12 17h5"
+        "database" | "storage" => "M4 6c0-4 16-4 16 0s-16 4-16 0v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0"
+        "cloud" => "M7 19a4 4 0 0 1-.5-8A6 6 0 0 1 18 10a4.5 4.5 0 0 1-.5 9z"
+        "user" | "users-alt" => "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-8 16-8 16 0"
+        "lock" => "M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3M12 15v2"
+        "unlock" => "M6 11h12v9H6zM8 11V8a4 4 0 0 1 7-2.6M12 15v2"
+        "bolt" => "M13 2 5 14h6l-1 8 9-13h-7z"
+        "globe" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18"
+        "home" | "home-alt" => "M3 12 12 4l9 8M6 10v10h12V10M10 20v-6h4v6"
+        "building" => "M5 21V3h10v18M15 9h4v12M3 21h18M8 7h.01M12 7h.01M8 11h.01M12 11h.01M8 15h.01M12 15h.01"
+        "cog" | "process" => "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2"
+        "envelope" => "M3 6h18v12H3zM3 7l9 7 9-7"
+        "bell" => "M6 17V11a6 6 0 0 1 12 0v6l2 1H4zM10 21h4"
+        "check" => "M4 13l5 5L20 7"
+        "check-circle" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12l3 3 5-6"
+        "times" => "M6 6l12 12M18 6 6 18"
+        "times-circle" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 9l6 6M15 9l-6 6"
+        "exclamation-triangle" => "M12 4 2.5 20h19zM12 10v5M12 17.5h.01"
+        "exclamation-circle" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v6M12 16.5h.01"
+        "info-circle" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5h.01"
+        "question-circle" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.5 9.5c0-3.5 5-3.5 5 0 0 2-2.5 2-2.5 4M12 17h.01"
+        "eye" => "M2 12c5-8 15-8 20 0-5 8-15 8-20 0zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"
+        "eye-slash" => "M2 12c5-8 15-8 20 0-5 8-15 8-20 0zM4 20 20 4"
+        "heart" => "M12 20C-2 11 6 1 12 8c6-7 14 3 0 12z"
+        "star" => "M12 3l2.7 6 6.3.6-4.8 4.3 1.5 6.3L12 17l-5.7 3.2 1.5-6.3L3 9.6 9.3 9z"
+        "apps" => "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"
+        "cube" => "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"
+        "layers" | "layer-group" => "M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"
+        "shield" => "M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"
+        "mobile-android" | "phone" => "M7 3h10v18H7zM11 18h2"
+        "monitor" | "desktop" => "M3 4h18v12H3zM8 20h8M12 16v4"
+        "wifi" | "signal" => "M3 10c5-5 13-5 18 0M6 13.5c3.5-3.5 8.5-3.5 12 0M9 17c2-2 4-2 6 0M12 20h.01"
+        "clock-nine" | "clock" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 3"
+        "fire" => "M12 3c1 5 6 6 6 11a6 6 0 0 1-12 0c0-3 2-4 3-6 1 2 2 2 3 2 0-3-1-4 0-7z"
+        "tag" | "tag-alt" => "M4 4h8l8 8-8 8-8-8zM8 8h.01"
+        "file" | "file-alt" => "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"
+        "folder" => "M3 6h6l2 2h10v11H3z"
+        "arrow-up" => "M12 20V4M5 11l7-7 7 7"
+        "arrow-down" => "M12 4v16M5 13l7 7 7-7"
+        "arrow-left" => "M20 12H4M11 5l-7 7 7 7"
+        "arrow-right" => "M4 12h16M13 5l7 7-7 7"
+        "plane" => "M12 2v6l9 6v2l-9-3v5l3 2v2l-3-1-3 1v-2l3-2v-5l-9 3v-2l9-6"
+        "car" => "M4 16v-4l2-5h12l2 5v4zM4 12h16M7 16v3M17 16v3M7 14h.01M17 14h.01"
+        "temperature" | "temperature-half" => "M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0zM12 9v8"
+        "tint" | "water" => "M12 3c4 5 6 8 6 11a6 6 0 0 1-12 0c0-3 2-6 6-11z"
+        "sun" => "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"
+        "power" => "M12 3v9M7 6a8 8 0 1 0 10 0"
+        "play" => "M7 4l13 8-13 8z"
+        "pause" => "M8 5v14M16 5v14"
+        _ => ""
+    }
+}
+
+priv fn has_icon(name: str) -> bool { !icon_path(name).is_empty() }
+
+priv fn put_icon(mut out: str, name: str, x: f64, y: f64, size: f64) {
+    out.push("<path class=\"wd-icon\" transform=\"translate(${num(x - size / 2.0)} ${num(y - size / 2.0)}) scale(${num(size / 24.0)})\" d=\"${icon_path(name)}\"/>")
+}

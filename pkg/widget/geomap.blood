@@ -1,0 +1,155 @@
+namespace widget
+
+priv fn draw_geomap(mut out: str, panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) {
+    let layers = layers_of_map(panel, tables) catch {
+        NoPlace { names } => {
+            missing_column(mut out, "geomap", names, tables[0])
+            return
+        }
+    }
+    let camera = camera_of(panel, layers, view)
+    let count: u64 = 0
+    for layer in layers { count += layer.spots.len() }
+    out.push("<div class=\"wd-map\">")
+    open(mut out, "svg", [("viewBox", "0 0 ${num(camera.width)} ${num(camera.height)}"), ("width", "100%"), ("height", "100%"), ("role", "group"), ("aria-label", "${panel.title}: map with $count points")])
+    put_world(mut out, panel, camera)
+    for layer in layers {
+        if layer.kind == "night_day" {
+            put_night(mut out, layer, camera, view)
+            continue
+        }
+        let .Some(at) = layer.table else { continue }
+        let table = tables[at]
+        match layer.kind {
+            "heatmap" => put_heat(mut out, panel, layer, table, camera)
+            "route" => put_route(mut out, panel, layer, table, camera, view)
+            "network" => put_network(mut out, panel, tables, layer, table, camera, view)
+            "photos" => put_photos(mut out, panel, layer, table, camera)
+            _ => put_markers(mut out, panel, layer, table, camera, view)
+        }
+    }
+    out.push("</svg>")
+    if flag(panel.options, "show_zoom", true) { put_map_controls(mut out, panel, camera) }
+    put_map_legend(mut out, panel, tables, layers)
+    if flag(panel.options, "show_scale", false) { put_scale(mut out, panel.option("scale_units", "metric"), camera) }
+    if flag(panel.options, "show_attribution", true) { put(mut out, "p", "wd-map-credit", "Made with Natural Earth") }
+    if flag(panel.options, "show_debug", false) { put(mut out, "p", "wd-map-debug", "Zoom ${num(camera.zoom)}\nCenter ${num(longitude_at(camera.x))}, ${num(latitude_at(camera.y))}") }
+    let filled = tables.to_vec().filter { table => table.rows() > 0 }
+    let drawn_layers = [layer.name.clone() for layer in layers if layer.table.is_some()]
+    if filled.is_empty() { put(mut out, "p", "wd-map-empty", "No data") } else if count == 0 && !drawn_layers.is_empty() { put(mut out, "p", "wd-map-empty", "No row has a known place") }
+    put_point_card(mut out, panel, tables, layers, view)
+    out.push("</div>")
+}
+
+priv fn put_world(mut out: str, panel: dashboard.Panel, camera: Camera) {
+    let origin = seen_at(camera, 0.0, 0.0)
+    let scale = camera_scale(camera) / 4_096.0
+    let name = "wd-world-${panel.id}"
+    let opacity = num(real(panel.options, "basemap_opacity", 1.0, 0.0, 1.0))
+    out.push("<g class=\"wd-world\" opacity=\"$opacity\"><g id=\"$name\" transform=\"translate(${num(origin.x)} ${num(origin.y)}) scale(${fine(scale)})\"><path class=\"wd-land\" d=\"$WORLD_LAND\"/>")
+    if flag(panel.options, "show_borders", true) { out.push("<path class=\"wd-border\" d=\"$WORLD_BORDERS\"/>") }
+    out.push("</g>")
+    if !flag(panel.options, "no_repeat", false) {
+        let wide = camera_scale(camera)
+        if origin.x > 0.0 { out.push("<use href=\"#$name\" x=\"${num(-wide)}\"/>") }
+        if origin.x + wide < camera.width { out.push("<use href=\"#$name\" x=\"${num(wide)}\"/>") }
+    }
+    out.push("</g>")
+}
+
+priv fn put_map_controls(mut out: str, panel: dashboard.Panel, camera: Camera) {
+    out.push("<nav class=\"wd-map-nav\" aria-label=\"Map\">")
+    for control in [
+        ("Zoom in", "+", 0.0f64, 0.0f64, 1.0f64), ("Zoom out", "−", 0.0, 0.0, -1.0), ("Move left", "←", -0.35, 0.0, 0.0), ("Move right", "→", 0.35, 0.0, 0.0)
+        ("Move up", "↑", 0.0, -0.35, 0.0), ("Move down", "↓", 0.0, 0.35, 0.0)
+    ] {
+        open(mut out, "a", [("href", moved_link(panel, camera, control.2, control.3, control.4)), ("aria-label", control.0.clone()), ("title", control.0.clone())])
+        out.push(control.1)
+        out.push("</a>")
+    }
+    if !state(panel, "map").is_empty() {
+        open(mut out, "a", [("href", state_link(panel, [("map", "")])), ("aria-label", "Back to the first view"), ("title", "Back to the first view")])
+        out.push("⟲</a>")
+    }
+    out.push("</nav>")
+}
+
+priv fn put_map_legend(mut out: str, panel: dashboard.Panel, tables: [frame.Table], layers: [GeoLayer]) {
+    let shown = layers.to_vec().filter { layer => layer.table.is_some() && layer.kind != "heatmap" && layer.kind != "photos" && flag(layer.settings, "show_legend", true) }
+    if shown.is_empty() { return }
+    out.push("<div class=\"wd-map-legend\">")
+    for layer in shown {
+        let table = tables[layer.table ?? 0]
+        out.push("<div class=\"wd-legend\">")
+        if position_of(table, [setting(layer.settings, "color_field", "")]) is .Some(at) {
+            let column = column_of(panel, table, at)
+            put(mut out, "span", "wd-dim", column.title)
+            put_threshold_marks(mut out, column)
+        } else {
+            out.push("<span>")
+            put_swatch(mut out, tint_of(setting(layer.settings, "color", "s${layer.place % 10}")))
+            say(mut out, layer.name)
+            out.push("</span>")
+        }
+        out.push("</div>")
+    }
+    out.push("</div>")
+}
+
+priv fn put_threshold_marks(mut out: str, column: Column) {
+    let thresholds = column.style.thresholds
+    let percentage = thresholds.mode is .Percentage
+    out.push("<span>")
+    put_swatch(mut out, tint_of(thresholds.base.name()))
+    say(mut out, if thresholds.steps.is_empty() { "all" } else { "below" })
+    out.push("</span>")
+    for step in thresholds.steps {
+        out.push("<span>")
+        put_swatch(mut out, tint_of(step.color.name()))
+        say(mut out, "${if percentage { "${num(step.start)}%" } else { display.Unit.find(column.style.unit).show(step.start, column.style.decimals) }}+")
+        out.push("</span>")
+    }
+}
+
+priv fn put_scale(mut out: str, units: str, camera: Camera) {
+    let meters = 40_075_016.7 * std.f64.cos(latitude_at(camera.y) * HALF_TURN / 180.0) / camera_scale(camera)
+    let (size, name): (f64, str) = match units {
+        "imperial" => (1_609.344f64, "mi")
+        "nautical" => (1_852.0, "nmi")
+        "degrees" => (111_319.5, "°")
+        _ => if meters * 100.0 >= 1_000.0 { (1_000.0, "km") } else { (1.0, "m") }
+    }
+    let widest = meters * 110.0 / size
+    let step = std.f64.pow(10.0, std.f64.floor(std.f64.log10(std.f64.max(widest, 0.000_001))))
+    let length = if widest >= step * 5.0 { step * 5.0 } else if widest >= step * 2.0 { step * 2.0 } else { step }
+    let pixels = num(length * size / meters)
+    out.push("<div class=\"wd-map-scale\"><svg width=\"$pixels\" height=\"6\" aria-hidden=\"true\"><path d=\"M.5 0V5.5H${pixels}V0\"/></svg>")
+    put(mut out, "span", "", "${num(length)} $name")
+    out.push("</div>")
+}
+
+priv fn put_point_card(mut out: str, panel: dashboard.Panel, tables: [frame.Table], layers: [GeoLayer], view: dashboard.View) {
+    let parts = state(panel, "point").split("-")
+    if parts.len() != 2 { return }
+    let place = std.num.parse_u64(parts[0]) ?? layers.len()
+    let row = std.num.parse_u64(parts[1]) ?? std.u64.MAX
+    if place >= layers.len() { return }
+    let .Some(at) = layers[place].table else { return }
+    let table = tables[at]
+    let .Some(chosen) = layers[place].spots.find_index { spot => spot.row == row } else { return }
+    let spot = layers[place].spots[chosen]
+    let together = [other for other in layers[place].spots if other.longitude == spot.longitude && other.latitude == spot.latitude]
+    open_card(mut out, panel, layers[place].name, [("point", "")])
+    let columns = [column_of(panel, table, i) for i in 0..table.fields.len()]
+    for i in 0..std.num.min(together.len(), 50) {
+        let other = together[i].row
+        if together.len() > 1 {
+            out.push(if other == row { "<details open>" } else { "<details>" })
+            put(mut out, "summary", "", shorten(text_at(table, .Some(0), other), 80))
+        }
+        put_facts(mut out, point_words(panel, table, other, view))
+        put_links(mut out, links_at(columns, table, other, view))
+        if together.len() > 1 { out.push("</details>") }
+    }
+    out.push("</aside>")
+}

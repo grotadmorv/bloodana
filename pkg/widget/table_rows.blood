@@ -1,0 +1,159 @@
+namespace widget
+
+@derive(Copy)
+priv struct SortBy { at: u64, down: bool }
+
+priv struct Filter { at: u64, among: Vec<str>, operator: str, text: str }
+
+priv struct SortKey { number: Option<f64>, text: str }
+
+priv fn sorts_in(text: str, table: frame.Table) -> Vec<SortBy> {
+    let sorts: Vec<SortBy> = []
+    for name in names_in(text) {
+        let down = name.starts_with("-")
+        let bare = if down { cut(name, 1, name.len()) } else { name.clone() }
+        let found = table.fields.find_index { field => field.title() == bare || field.name == bare }
+        if found is .Some(at) { if sorts.len() < 5 { sorts.push(SortBy { at, down }) } }
+    }
+    sorts
+}
+
+priv fn sorts_text(sorts: [SortBy], table: frame.Table) -> str {
+    pack_names(["${if sort.down { "-" } else { "" }}${table.fields[sort.at].title()}" for sort in sorts])
+}
+
+priv fn sort_rows(mut rows: Vec<u64>, table: frame.Table, sorts: [SortBy]) {
+    if sorts.is_empty() { return }
+    let keys: Vec<Vec<SortKey>> = []
+    for sort in sorts {
+        let field = table.fields[sort.at]
+        keys.push([sort_key(field.cell(row)) for row in 0..table.rows()])
+    }
+    rows.sort_by({ (a: u64, b: u64) -> std.Ordering => compare_rows(keys, sorts, a, b) })
+}
+
+priv fn sort_key(cell: frame.Cell) -> SortKey {
+    match cell {
+        .Text { value } => SortKey { number: .None, text: std.text.lower(value) }
+        _ => {
+            let number = cell.as_number() ?? std.f64.NAN
+            SortKey { number: if std.f64.is_nan(number) { .None } else { .Some(number) }, text: "" }
+        }
+    }
+}
+
+priv fn compare_rows(keys: [Vec<SortKey>], sorts: [SortBy], a: u64, b: u64) -> std.Ordering {
+    for i in 0..sorts.len() {
+        let order = compare_keys(keys[i][a], keys[i][b], sorts[i].down)
+        if order != .Equal { return order }
+    }
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+priv fn compare_keys(left: SortKey, right: SortKey, down: bool) -> std.Ordering {
+    match (left.number, right.number) {
+        (.Some(x), .Some(y)) => in_order(x < y, x > y, down)
+        (.Some(_), .None) => if right.text.is_empty() { .Less } else { in_order(true, false, down) }
+        (.None, .Some(_)) => if left.text.is_empty() { .Greater } else { in_order(false, true, down) }
+        (.None, .None) => {
+            if left.text == right.text { return .Equal }
+            if left.text.is_empty() { return .Greater }
+            if right.text.is_empty() { return .Less }
+            in_order(left.text < right.text, left.text > right.text, down)
+        }
+    }
+}
+
+priv fn in_order(less: bool, greater: bool, down: bool) -> std.Ordering {
+    if !less && !greater { return .Equal }
+    if less != down { .Less } else { .Greater }
+}
+
+priv fn filters_of(panel: dashboard.Panel, table: frame.Table, columns: [Column]) -> Vec<Filter> {
+    let filters: Vec<Filter> = []
+    for at in 0..columns.len() {
+        if !flag(columns[at].settings, "filterable", false) { continue }
+        let name = table.fields[at].title()
+        let filter = Filter {
+            at, among: lines_in(state(panel, "in.$name")), operator: state(panel, "op.$name"), text: state(panel, "text.$name")
+        }
+        if !filter.among.is_empty() || !filter.text.is_empty() { filters.push(filter) }
+    }
+    filters
+}
+
+priv fn lines_in(text: str) -> Vec<str> { [line.clone() for line in text.split("\n") if !line.is_empty()] }
+
+priv fn kept_by(filter: Filter, rows: [u64], table: frame.Table, column: Column, view: dashboard.View) -> Vec<u64> {
+    let field = table.fields[filter.at]
+    let trial = Trial.of(filter)
+    let kept: Vec<u64> = []
+    for row in rows {
+        let cell = field.cell(row)
+        let shown = shown_in(column, cell, view).text
+        if !filter.among.is_empty() && !filter.among.contains(shown) { continue }
+        if trial.accepts(cell, shown) { kept.push(row) }
+    }
+    kept
+}
+
+priv enum Trial {
+    Anything
+    Nothing
+    Matches { matcher: pattern.Pattern }
+    Holds { formula: expression.Formula }
+    Compares { operator: str, text: str, number: Option<f64> }
+}
+
+priv fn Trial.of(filter: Filter) -> Trial {
+    if filter.text.is_empty() { return .Anything }
+    match filter.operator {
+        "=" | "!=" | "<" | "<=" | ">" | ">=" => {
+            .Compares { operator: filter.operator.clone(), text: filter.text.clone(), number: number_in(filter.text) }
+        }
+        "expression" => {
+            let formula = expression.Formula.parse(filter.text.replace("$$", "$${V}")) catch { expression.Invalid { .. } => return .Nothing }
+            .Holds { formula }
+        }
+        _ => {
+            let insensitive = "(?i)${filter.text}"
+            let matcher = pattern.Pattern.compile(insensitive) catch { pattern.Invalid { .. } => return .Nothing }
+            .Matches { matcher }
+        }
+    }
+}
+
+priv fn Trial.accepts(trial: Trial, cell: frame.Cell, shown: str) -> bool {
+    match trial {
+        .Anything => true
+        .Nothing => false
+        .Matches { matcher } => matcher.is_match(shown)
+        .Holds { formula } => holds(formula, cell.as_number())
+        .Compares { operator, text, number } => {
+            if number is .Some(wanted) {
+                let .Some(value) = cell.as_number() else { return operator == "!=" }
+                return compares(operator, value < wanted, value > wanted)
+            }
+            compares(operator, shown < text, shown > text)
+        }
+    }
+}
+
+priv fn holds(formula: expression.Formula, value: Option<f64>) -> bool {
+    let inputs: Map<str, Vec<expression.Item>> = Map.new()
+    inputs.insert("V", [expression.Item.number(frame.Labels.empty(), value)])
+    let items = formula.evaluate(inputs) catch { expression.Invalid { .. } => return false }
+    if items.is_empty() { return false }
+    if items[0].body is .Number { value: .Some(found) } { found != 0.0 && !std.f64.is_nan(found) } else { false }
+}
+
+priv fn compares(operator: str, less: bool, greater: bool) -> bool {
+    match operator {
+        "=" => !less && !greater
+        "!=" => less || greater
+        "<" => less
+        "<=" => !greater
+        ">" => greater
+        _ => !less
+    }
+}

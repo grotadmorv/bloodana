@@ -1,0 +1,259 @@
+namespace widget
+
+priv const MOST_WIRE_BENDS: u64 = 50
+
+priv struct Element { settings: Map<str, str>, name: str, kind: str, area: Area }
+
+priv fn elements_of(options: Map<str, str>, view: dashboard.View) -> Vec<Element> {
+    let elements: Vec<Element> = []
+    for settings in groups(options, "element") {
+        let kind = setting(settings, "type", "metric_value")
+        let natural = match kind {
+            "metric_value" | "rectangle" | "text" | "ellipse" | "cloud" | "parallelogram" | "triangle" => (160.0f64, 60.0f64)
+            "button" => (120.0f64, 34.0f64)
+            _ => (80.0f64, 80.0f64)
+        }
+        elements.push(Element { name: setting(settings, "name", "Element ${elements.len() + 1}"), kind, area: area_of(settings, view.width, view.height, natural), settings: settings.clone() })
+    }
+    elements
+}
+
+priv fn draw_canvas(mut out: str, panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) {
+    let safe = dashboard.View { width: std.f64.clamp(view.width, 40.0, 10_000.0), height: std.f64.clamp(view.height, 40.0, 10_000.0), ..view }
+    let elements = elements_of(panel.options, safe)
+    if elements.is_empty() {
+        notice(mut out, "The canvas is empty", "Add elements with the options element.1.type, element.1.left, element.1.top, and so on.")
+        return
+    }
+    let options = panel.options
+    let width = safe.width
+    let height = safe.height
+    out.push("<div class=\"wd-canvas\">")
+    open(mut out, "svg", [("viewBox", "0 0 ${num(width)} ${num(height)}"), ("width", "100%"), ("height", "100%"), ("role", "group"), ("aria-label", "${panel.title}: canvas with ${elements.len()} elements")])
+    let radius = real(options, "border_radius", 0.0, 0.0, 1_000.0)
+    let whole_shape = shape_markup("rectangle", width, height, radius)
+    put_filled(mut out, whole_shape, color_bound(panel, tables, options, "background", "", safe))
+    put_picture(mut out, "wd-canvas-${panel.id}", image_source(words_of(panel, tables, options, "background_image", safe)), whole_shape, width, height, setting(options, "image_size", "original"))
+    for i in 0..elements.len() { put_element(mut out, panel, tables, elements[i], i, safe) }
+    for wire in groups(options, "connection") { put_wire(mut out, panel, tables, elements, wire, safe) }
+    put_outline(mut out, whole_shape, color_bound(panel, tables, options, "border_color", "gray", safe), real(options, "border_width", 0.0, 0.0, 100.0))
+    out.push("</svg>")
+    let chosen = std.num.parse_u64(state(panel, "element")) ?? 0
+    if chosen > 0 && chosen <= elements.len() { put_element_card(mut out, panel, tables, elements[chosen - 1], safe) }
+    out.push("</div>")
+}
+
+priv fn put_filled(mut out: str, shape: str, tint: Tint) {
+    if is_plain(tint) || tint.color == "transparent" { return }
+    open_painted(mut out, "wd-fill", tint)
+    out.push("$shape</g>")
+}
+
+priv fn put_outline(mut out: str, shape: str, tint: Tint, width: f64) {
+    if width <= 0.0 { return }
+    open(mut out, "g", [("class", "wd-outline ${tint.class}".trim()), ("color", tint.color.clone()), ("stroke-width", num(width))])
+    out.push("$shape</g>")
+}
+
+priv fn element_fields(settings: Map<str, str>) -> Vec<str> {
+    let names: Vec<str> = []
+    for option in ["text", "icon", "background", "text_color", "border_color", "fill", "status_color", "bulb_color", "blink_rate", "rpm", "angle"] {
+        let name = setting(settings, "${option}_field", "")
+        if !name.is_empty() && !names.contains(name) { names.push(name) }
+    }
+    names
+}
+
+priv fn element_facts(panel: dashboard.Panel, tables: [frame.Table], element: Element, view: dashboard.View) -> Vec<(str, str)> {
+    let facts: Vec<(str, str)> = []
+    for name in element_fields(element.settings) {
+        let .Some(bound) = bound_to(tables, name) else {
+            facts.push((name.clone(), "no such field"))
+            continue
+        }
+        facts.push((tables[bound.table].fields[bound.at].title(), bound_text(panel, tables, bound, view)))
+    }
+    facts
+}
+
+priv fn element_links(panel: dashboard.Panel, tables: [frame.Table], element: Element, view: dashboard.View) -> Vec<DataLink> {
+    let nowhere = frame.Table.new("", [])
+    let bound = bound_to(tables, setting(element.settings, "text_field", ""))
+    let links: Vec<DataLink> = []
+    for link in data_links(element.settings) {
+        if bound is .Some(place) {
+            links.push(fill_link(link, tables[place.table], Spot { row: place.row, field: .Some(place.at) }, bound_text(panel, tables, place, view), view))
+        } else {
+            links.push(fill_link(link, nowhere, Spot { row: 0, field: .None }, "", view))
+        }
+    }
+    if bound is .Some(place) {
+        let table = tables[place.table]
+        for link in links_at([column_of(panel, table, at) for at in 0..table.fields.len()], table, place.row, view) { if links.len() < MOST_LINKS { links.push(link.clone()) } }
+    }
+    links
+}
+
+priv fn one_click(element: Element, links: [DataLink]) -> Option<u64> {
+    let own = groups(element.settings, "link").filter { link => !setting(link, "url", "").is_empty() }
+    let chosen = own.find_index { link => flag(link, "one_click", false) } ?? if element.kind == "button" { 0 } else { links.len() }
+    if chosen < links.len() && dashboard.is_safe_url(links[chosen].url) && !links[chosen].url.trim().is_empty() { .Some(chosen) } else { .None }
+}
+
+priv fn put_element(mut out: str, panel: dashboard.Panel, tables: [frame.Table], element: Element, place: u64, view: dashboard.View) {
+    let settings = element.settings
+    let area = element.area
+    let facts = element_facts(panel, tables, element, view)
+    let links = element_links(panel, tables, element, view)
+    let straight = one_click(element, links)
+    let opens = !facts.is_empty() || !links.is_empty()
+    if straight is .Some(at) { opens = open_link(mut out, "wd-element", links[at].url, links[at].new_tab) } else if opens {
+        open(mut out, "a", [("class", "wd-element"), ("href", state_link(panel, [("element", std.text.show(place + 1))])), ("aria-label", element.name.clone())])
+    }
+    let turn = if area.turn == 0.0 { "" } else { " rotate(${num(area.turn)} ${num(area.width / 2.0)} ${num(area.height / 2.0)})" }
+    out.push("<g transform=\"translate(${num(area.left)} ${num(area.top)})$turn\">")
+    let hovers = panel.option("tooltip", "enabled") != "disabled" && !(straight.is_some() && flag(panel.options, "disable_one_click_tooltip", false))
+    if hovers && opens { titled(mut out, "${element.name}\n${std.text.join(["${fact.0}: ${fact.1}" for fact in facts], "\n")}".trim()) }
+    let border = real(settings, "border_width", 0.0, 0.0, 200.0)
+    let shape = shape_markup(element.kind, area.width, area.height, real(settings, "radius", if element.kind == "button" { 4.0 } else { 0.0 }, 0.0, 1_000.0))
+    let usual = match element.kind {
+        "rectangle" | "ellipse" | "cloud" | "parallelogram" | "triangle" | "metric_value" => "raised"
+        _ => ""
+    }
+    if element.kind == "button" { out.push("<g class=\"wd-button ${button_look(setting(settings, "variant", "primary"))}\">$shape</g>") } else {
+        let background = color_bound(panel, tables, settings, "background", "", view)
+        if is_plain(background) && !usual.is_empty() { out.push("<g class=\"wd-raised\">$shape</g>") } else { put_filled(mut out, shape, background) }
+        put_picture(mut out, "wd-element-${panel.id}-$place", image_source(words_of(panel, tables, settings, "background_image", view)), shape, area.width, area.height, setting(settings, "image_size", "contain"))
+    }
+    put_outline(mut out, shape, color_bound(panel, tables, settings, "border_color", "gray", view), border)
+    match element.kind {
+        "icon" => put_canvas_icon(mut out, panel, tables, settings, area, view)
+        "server" => put_server(mut out, setting(settings, "server_type", "single"), area, color_bound(panel, tables, settings, "status_color", "gray", view), color_bound(panel, tables, settings, "bulb_color", "green", view), number_bound(tables, settings, "blink_rate", 0.0, 0.0, 3.0))
+        "wind_turbine" | "drone_top" | "drone_front" | "drone_side" => put_machine(mut out, element.kind, area, number_bound(tables, settings, "rpm", 0.0, -150.0, 150.0), number_bound(tables, settings, "angle", 0.0, -360.0, 360.0))
+        _ => {
+            let words = words_of(panel, tables, settings, "text", view)
+            let text = if words.is_empty() && element.kind == "button" { element.name.clone() } else { words }
+            if !text.is_empty() {
+                open_painted(mut out, "wd-wording", color_bound(panel, tables, settings, "text_color", "", view))
+                put_wording(mut out, text, area.width, area.height, real(settings, "text_size", if element.kind == "button" { 14.0 } else { 0.0 }, 0.0, 400.0), setting(settings, "align", "center"), setting(settings, "valign", "middle"))
+                out.push("</g>")
+            }
+        }
+    }
+    out.push("</g>")
+    if opens { out.push("</a>") }
+}
+
+priv fn button_look(name: str) -> str {
+    match name {
+        "secondary" | "destructive" => "wd-button-$name"
+        "success" => "wd-button-success c-green"
+        _ => "wd-button-primary"
+    }
+}
+
+priv fn put_canvas_icon(mut out: str, panel: dashboard.Panel, tables: [frame.Table], settings: Map<str, str>, area: Area, view: dashboard.View) {
+    let wanted = words_of(panel, tables, settings, "icon", view)
+    let name = if wanted.is_empty() { "question-circle" } else { wanted }
+    let size = std.f64.min(area.width, area.height)
+    if has_icon(name) {
+        open_painted(mut out, "wd-drawn", color_bound(panel, tables, settings, "fill", "", view))
+        put_icon(mut out, name, area.width / 2.0, area.height / 2.0, size * 0.9)
+        out.push("</g>")
+        return
+    }
+    let source = if name.contains("/") { image_source(name) } else { "" }
+    if source.is_empty() { put_wording(mut out, name, area.width, area.height, 0.0, "center", "middle") } else {
+        out.push("<image href=\"${html.escape_attr(source)}\" width=\"${num(area.width)}\" height=\"${num(area.height)}\"/>")
+    }
+}
+
+priv fn element_named(elements: [Element], name: str) -> Option<u64> {
+    let place = std.num.parse_u64(name) ?? 0
+    if place > 0 && place <= elements.len() { .Some(place - 1) } else { elements.find_index { element => element.name == name } }
+}
+
+priv fn put_wire(mut out: str, panel: dashboard.Panel, tables: [frame.Table], elements: [Element], wire: Map<str, str>, view: dashboard.View) {
+    let whole_area = Area { left: 0.0, top: 0.0, width: view.width, height: view.height, turn: 0.0 }
+    let source = element_named(elements, setting(wire, "from", ""))
+    let target = element_named(elements, setting(wire, "to", ""))
+    if (source.is_none() && !setting(wire, "from", "").is_empty()) || (target.is_none() && !setting(wire, "to", "").is_empty()) { return }
+    let start = if source is .Some(at) { elements[at].area } else { whole_area }
+    let end = if target is .Some(at) { elements[at].area } else { whole_area }
+    let from = anchor_of(start, real(wire, "from_x", 0.0, -1.0, 1.0), real(wire, "from_y", 0.0, -1.0, 1.0))
+    let to = anchor_of(end, real(wire, "to_x", 0.0, -1.0, 1.0), real(wire, "to_y", 0.0, -1.0, 1.0))
+    let spots: Vec<Spot2> = [from]
+    for part in setting(wire, "bends", "").split(";") {
+        let pair = part.split(",")
+        if pair.len() != 2 || spots.len() > MOST_WIRE_BENDS { continue }
+        let .Some(x) = number_in(pair[0]) else { continue }
+        let .Some(y) = number_in(pair[1]) else { continue }
+        spots.push(Spot2 { x: std.f64.clamp(x, 0.0, 1.0) * view.width, y: std.f64.clamp(y, 0.0, 1.0) * view.height })
+    }
+    spots.push(to)
+    let size = number_bound(tables, wire, "size", 2.0, 0.2, 100.0)
+    let way = wire_way(tables, wire)
+    let head = 5.0 + size * 1.6
+    let last = spots.len() - 1
+    let first_tip = spots[0]
+    let last_tip = spots[last]
+    let first_near = spots[1]
+    let last_near = spots[last - 1]
+    if way.0 { spots[last] = toward(last_tip, last_near, head) }
+    if way.1 { spots[0] = toward(first_tip, first_near, head) }
+    let style = match setting(wire, "style", "solid") {
+        "dashed" => "${num(size * 4.0)} ${num(size * 3.0)}"
+        "dotted" => "0.1 ${num(size * 2.5)}"
+        _ => ""
+    }
+    open_painted(mut out, "wd-wire", color_bound(panel, tables, wire, "color", "gray", view))
+    let words = words_of(panel, tables, wire, "text", view)
+    if !words.is_empty() { titled(mut out, words) }
+    open(mut out, "path", [("d", bent_path(spots, real(wire, "radius", 0.0, 0.0, 1_000.0))), ("stroke-width", num(size)), ("stroke-dasharray", style)])
+    out.push("</path>")
+    if way.0 { put_wire_head(mut out, last_near, last_tip, head) }
+    if way.1 { put_wire_head(mut out, first_near, first_tip, head) }
+    out.push("</g>")
+}
+
+priv fn wire_way(tables: [frame.Table], wire: Map<str, str>) -> (bool, bool) {
+    if bound_to(tables, setting(wire, "direction_field", "")) is .Some(bound) {
+        let value = number_at(tables[bound.table], .Some(bound.at), bound.row) ?? 0.0
+        return (value > 0.0, value < 0.0)
+    }
+    match setting(wire, "direction", "forward") {
+        "reverse" => (false, true)
+        "both" => (true, true)
+        "none" => (false, false)
+        _ => (true, false)
+    }
+}
+
+priv fn bent_path(spots: [Spot2], radius: f64) -> str {
+    let path = "M${num(spots[0].x)} ${num(spots[0].y)}"
+    for i in 1..spots.len() {
+        let spot = spots[i]
+        if i + 1 < spots.len() && radius > 0.0 {
+            let before = toward(spot, spots[i - 1], std.f64.min(radius, span_of(spot, spots[i - 1]) / 2.0))
+            let next = toward(spot, spots[i + 1], std.f64.min(radius, span_of(spot, spots[i + 1]) / 2.0))
+            path.push("L${num(before.x)} ${num(before.y)}Q${num(spot.x)} ${num(spot.y)} ${num(next.x)} ${num(next.y)}")
+        } else {
+            path.push("L${num(spot.x)} ${num(spot.y)}")
+        }
+    }
+    path
+}
+
+priv fn span_of(a: Spot2, b: Spot2) -> f64 { std.f64.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) }
+
+priv fn put_wire_head(mut out: str, from: Spot2, tip: Spot2, size: f64) {
+    let turn = std.f64.atan2(tip.y - from.y, tip.x - from.x) * 180.0 / HALF_TURN
+    out.push("<polygon transform=\"translate(${num(tip.x)} ${num(tip.y)}) rotate(${num(turn)})\" points=\"0,0 ${num(-size * 1.1)},${num(size * 0.55)} ${num(-size * 1.1)},${num(-size * 0.55)}\"/>")
+}
+
+priv fn put_element_card(mut out: str, panel: dashboard.Panel, tables: [frame.Table], element: Element, view: dashboard.View) {
+    open_card(mut out, panel, element.name, [("element", "")])
+    put_facts(mut out, element_facts(panel, tables, element, view))
+    put_links(mut out, element_links(panel, tables, element, view))
+    out.push("</aside>")
+}

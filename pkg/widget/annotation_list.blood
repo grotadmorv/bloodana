@@ -1,0 +1,85 @@
+namespace widget
+
+priv fn draw_annotation_list(mut out: str, panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) {
+    if tables.is_empty() || tables[0].rows() == 0 {
+        notice(mut out, "No annotation", "Annotations of this time range appear here.")
+        return
+    }
+    let table = tables[0]
+    let when = position_of(table, ["time"])
+    let text = position_of(table, ["text", "title"])
+    if when.is_none() || text.is_none() {
+        missing_column(mut out, "annotations list", if when.is_none() { ["time"] } else { ["text"] }, table)
+        return
+    }
+    let picked = state(panel, "tag")
+    let tags = names_in(panel.option("tags", ""))
+    if !picked.is_empty() { tags.push(picked.clone()) }
+    let rows = annotation_rows(panel, table, when, tags, view)
+    if !picked.is_empty() {
+        out.push("<p class=\"wd-foot\">")
+        put(mut out, "span", "", "Tagged $picked ")
+        put_link(mut out, "wd-link", state_link(panel, [("tag", "")]), false, "Show all")
+        out.push("</p>")
+    }
+    if rows.is_empty() {
+        notice(mut out, "No annotation matches", "Remove a tag, or look at a longer time range.")
+        return
+    }
+    out.push("<ul class=\"wd-list\">")
+    for row in rows { put_annotation(mut out, panel, table, row, view) }
+    out.push("</ul>")
+}
+
+priv fn annotation_rows(panel: dashboard.Panel, table: frame.Table, when: Option<u64>, tags: [str], view: dashboard.View) -> Vec<u64> {
+    let rows = [row for row in 0..table.rows()]
+    sort_rows(mut rows, table, [SortBy { at: when ?? 0, down: true }])
+    let here = panel.option("filter", "all") == "this_dashboard"
+    let in_range = panel.option("time_range", "none") == "dashboard"
+    let most = whole(panel.options, "limit", 10, 1, 1_000)
+    let kept: Vec<u64> = []
+    for row in rows {
+        if kept.len() == most { break }
+        if here && text_at(table, position_of(table, ["dashboard_uid"]), row) != panel.option("dashboard_uid", "") { continue }
+        let start = time_at(table, when, row) ?? 0
+        let end = time_at(table, position_of(table, ["time_end", "timeEnd"]), row) ?? start
+        if in_range && (end < view.range.from_ms || start > view.range.to_ms) { continue }
+        if has_all(pill_items(text_at(table, position_of(table, ["tags"]), row)), tags) { kept.push(row) }
+    }
+    kept
+}
+
+priv fn put_annotation(mut out: str, panel: dashboard.Panel, table: frame.Table, row: u64, view: dashboard.View) {
+    let options = panel.options
+    out.push("<li><div class=\"wd-item\">")
+    let title = plain_words(text_at(table, position_of(table, ["title"]), row))
+    let text = plain_words(text_at(table, position_of(table, ["text"]), row))
+    put_link(mut out, "wd-title", annotation_link(panel, table, row), false, if title.is_empty() { if text.is_empty() { "Untitled" } else { text.clone() } } else { title })
+    if !title.is_empty() && !text.is_empty() { put(mut out, "p", "wd-excerpt", text) }
+    out.push("<div class=\"wd-meta\">")
+    let start = time_at(table, position_of(table, ["time"]), row) ?? 0
+    if flag(options, "show_time", true) { put(mut out, "time", "wd-dim", moment_text(start, view, false)) }
+    let user = text_at(table, position_of(table, ["user", "author"]), row)
+    if flag(options, "show_user", true) && !user.is_empty() { put(mut out, "span", "wd-dim", "by $user") }
+    if flag(options, "show_tags", true) {
+        for tag in pill_items(text_at(table, position_of(table, ["tags"]), row)) {
+            put_link(mut out, "wd-pill s${stable_color(tag)}", state_link(panel, [("tag", tag.clone())]), false, tag)
+        }
+    }
+    out.push("</div></div></li>")
+}
+
+priv fn annotation_link(panel: dashboard.Panel, table: frame.Table, row: u64) -> str {
+    let uid = text_at(table, position_of(table, ["dashboard_uid"]), row)
+    if uid.is_empty() { return "" }
+    let start = std.num.clamp(time_at(table, position_of(table, ["time"]), row) ?? 0, 0, LATEST)
+    let end = std.num.clamp(time_at(table, position_of(table, ["time_end", "timeEnd"]), row) ?? start, start, LATEST)
+    let before = window.parse_duration(panel.option("before", "10m")) ?? 10 * window.MINUTE
+    let after_ms = window.parse_duration(panel.option("after", "10m")) ?? 10 * window.MINUTE
+    let path = "/d/"
+    std.url.encode_component(mut path, uid)
+    let panel_id = std.num.parse_u64(text_at(table, position_of(table, ["panel_id"]), row)) ?? 0
+    if panel_id > 0 && panel.option("link_target", "panel") == "panel" { path.push("/panels/$panel_id") }
+    let base = html.Url.parse_local(path) ?? html.Url.invalid()
+    base.with_query([("from", std.text.show(std.num.max(start - before, 0))), ("to", std.text.show(end + after_ms))]).into_str()
+}

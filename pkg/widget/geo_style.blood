@@ -1,0 +1,32 @@
+namespace widget
+
+priv const GEO_STYLE: str = r#"
+.wd-map{position:relative;height:100%;min-height:80px;overflow:hidden;border-radius:6px;background:var(--bg);font-size:.75rem}
+.wd-map>svg{display:block;stroke:none;font-size:11px;text-anchor:middle}
+.wd-map a{text-decoration:none}
+.wd-land{fill:var(--raised);stroke:color-mix(in srgb,var(--muted) 55%,transparent);stroke-width:1;vector-effect:non-scaling-stroke}
+.wd-border{fill:none;stroke:color-mix(in srgb,var(--muted) 30%,transparent);stroke-width:.8;vector-effect:non-scaling-stroke}
+.wd-marker{fill:currentColor;stroke:currentColor;stroke-width:1.2}
+.wd-marker .wd-icon{stroke:currentColor;stroke-width:2}
+.wd-marker .wd-reach{fill:transparent;stroke:none}
+.wd-marker a:is(:hover,:focus-visible){stroke:var(--text);outline:none}
+.wd-geo-label{fill:var(--text);stroke:var(--bg);stroke-width:3px;paint-order:stroke;stroke-linejoin:round}
+.wd-route line{stroke:currentColor;stroke-linecap:round}
+.wd-route polygon{fill:currentColor;stroke:var(--bg);stroke-width:1}
+.wd-night{fill:currentColor}
+.wd-sun .wd-icon{stroke:currentColor}
+.wd-frame{fill:currentColor}
+.wd-shadow{fill:#000;opacity:.45}
+.wd-map-nav{position:absolute;top:8px;left:8px;display:grid;width:26px;border:1px solid var(--line);border-radius:4px;background:var(--surface);overflow:hidden}
+.wd-map-nav a{display:grid;place-items:center;height:24px;color:var(--muted)}
+.wd-map-nav a:is(:hover,:focus-visible){background:var(--raised);color:var(--text);outline:none}
+.wd-map-legend{position:absolute;left:8px;bottom:8px;display:grid;gap:4px;max-width:60%;padding:6px 10px;border-radius:4px;background:color-mix(in srgb,var(--surface) 85%,transparent)}
+.wd-map-legend .wd-legend{padding:0}
+.wd-map-credit,.wd-map-debug,.wd-map-empty{position:absolute;margin:0;padding:1px 6px;border-radius:3px;background:color-mix(in srgb,var(--surface) 80%,transparent);color:var(--muted)}
+.wd-map-credit{right:6px;bottom:6px;font-size:.6875rem}
+.wd-map-debug{right:8px;top:8px;white-space:pre-line;font-variant-numeric:tabular-nums}
+.wd-map-empty{left:50%;top:50%;transform:translate(-50%,-50%);padding:6px 14px;color:var(--text);font-size:.875rem}
+.wd-map-scale{position:absolute;right:8px;bottom:28px;display:flex;align-items:center;gap:6px;color:var(--text)}
+.wd-map-scale svg{overflow:visible;stroke:var(--text);stroke-width:1.2;fill:none}
+.wd-map .wd-card{top:8px;right:8px;max-height:calc(100% - 16px)}
+"#

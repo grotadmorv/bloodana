@@ -1,0 +1,167 @@
+namespace widget
+
+priv const CALL_HEIGHT: f64 = 22.0
+priv const MOST_BLOCKS: u64 = 4_000
+priv const MOST_ROWS_DRAWN: u64 = 400
+
+priv struct Scene {
+    from: u64
+    to: u64
+    scale: f64
+    origin: f64
+    pixels: f64
+    flipped: bool
+    links: bool
+    search: str
+    scheme: str
+    align: str
+    totals: (f64, f64)
+}
+
+priv fn put_flames(mut out: str, panel: dashboard.Panel, profile: Profile, calls: [Call], scene: Scene, view: dashboard.View) {
+    if scene.from >= scene.to || scene.scale <= 0.0 { return }
+    let deepest: u64 = 0
+    let base = if scene.flipped { 0 } else { calls[scene.from].row }
+    let least = least_call(calls, scene.from, scene.to, 1.5 / scene.pixels / scene.scale, MOST_BLOCKS)
+    let shown: Vec<u64> = []
+    let small: Vec<(u64, f64, f64)> = []
+    let at = scene.from
+    while at < scene.to {
+        let call = calls[at]
+        let wide = width_of_call(call)
+        let row = call.row - base
+        if wide < least || row >= MOST_ROWS_DRAWN {
+            if row < MOST_ROWS_DRAWN && wide > 0.0 {
+                add_small(mut small, row, call.start, wide)
+                deepest = std.num.max(deepest, row)
+            }
+            at = call.end
+            continue
+        }
+        deepest = std.num.max(deepest, row)
+        if !is_fold_member(calls, at) || at == scene.from { shown.push(at) }
+        at += 1
+    }
+    let above = ancestors_of(calls, scene.from)
+    let first_row = above.len()
+    let rows = deepest + 1 + first_row
+    open(mut out, "svg", [
+        ("class", "wd-flames"), ("width", "100%"), ("height", num(rows.to_f64() * CALL_HEIGHT)), ("role", "group")
+        ("aria-label", "${panel.title}: ${shown.len()} blocks")
+    ])
+    for i in 0..above.len() {
+        put_block(mut out, panel, profile, calls, above[above.len() - 1 - i], scene, (0.0, 1.0, i.to_f64() * CALL_HEIGHT), true, view)
+    }
+    for i in shown {
+        let row = first_row + calls[i].row - base
+        let y = if scene.flipped { rows - 1 - row } else { row }
+        put_block(mut out, panel, profile, calls, i, scene, ((calls[i].start - scene.origin) * scene.scale, width_of_call(calls[i]) * scene.scale, y.to_f64() * CALL_HEIGHT), false, view)
+    }
+    for rest in small {
+        let y = if scene.flipped { rows - 1 - first_row - rest.0 } else { first_row + rest.0 }
+        out.push("<rect class=\"wd-small\" x=\"${percent((rest.1 - scene.origin) * scene.scale)}\" y=\"${num(y.to_f64() * CALL_HEIGHT)}\" width=\"${percent(rest.2 * scene.scale)}\" height=\"${num(CALL_HEIGHT - 2.0)}\"/>")
+    }
+    out.push("</svg>")
+    if deepest + 1 == MOST_ROWS_DRAWN { put(mut out, "p", "wd-foot", "Only $MOST_ROWS_DRAWN levels are drawn. Focus a block to see deeper.") }
+}
+
+priv fn add_small(mut small: Vec<(u64, f64, f64)>, row: u64, start: f64, wide: f64) {
+    if !small.is_empty() {
+        let last = small.len() - 1
+        if small[last].0 == row && std.f64.abs(small[last].1 + small[last].2 - start) <= wide * 0.01 {
+            small[last].2 += wide
+            return
+        }
+    }
+    if small.len() < MOST_BLOCKS { small.push((row, start, wide)) }
+}
+
+priv fn ancestors_of(calls: [Call], at: u64) -> Vec<u64> {
+    let above: Vec<u64> = []
+    let next = calls[at].parent
+    while next is .Some(parent) {
+        if !is_fold_member(calls, parent) { above.push(parent) }
+        next = calls[parent].parent
+    }
+    if above.len() > 30 { above.truncate(30) }
+    above
+}
+
+priv fn put_block(mut out: str, panel: dashboard.Panel, profile: Profile, calls: [Call], at: u64, scene: Scene, area: (f64, f64, f64), is_above: bool, view: dashboard.View) {
+    let call = calls[at]
+    let lit = matches_search(calls, at, scene.search)
+    let paint = if !lit { "wd-off" } else { block_paint(call, profile.is_diff, scene) }
+    open(mut out, "svg", [
+        ("class", "wd-block $paint${if is_above { " wd-above" } else { "" }}"), ("x", percent(area.0)), ("y", num(area.2)), ("width", percent(area.1)), ("height", num(CALL_HEIGHT - 2.0))
+    ])
+    let words = call_words(profile, call, scene.totals, view)
+    let linked = scene.links
+    if linked { open(mut out, "a", [("href", state_link(panel, [("block", "${call.source}")])), ("aria-label", call.label.clone())]) }
+    titled(mut out, words)
+    out.push("<rect width=\"100%\" height=\"100%\" rx=\"2\"/>")
+    let room = area.1 * scene.pixels
+    if room > 24.0 {
+        let name = "${if call.folded > 0 { "(${call.folded + 1}) " } else { "" }}${call.label}"
+        if scene.align == "right" && name.len().to_f64() * 6.6 > room {
+            open(mut out, "text", [("x", "100%"), ("dx", "-5"), ("y", "14"), ("text-anchor", "end")])
+        } else {
+            out.push("<text x=\"5\" y=\"14\">")
+        }
+        say(mut out, shorten(name, 300))
+        out.push("</text>")
+    }
+    if linked { out.push("</a>") }
+    out.push("</svg>")
+}
+
+priv fn matches_search(calls: [Call], at: u64, search: str) -> bool {
+    if search.is_empty() { return true }
+    let last = std.num.min(at + calls[at].folded, calls.len() - 1)
+    for i in at..=last { if std.text.lower(calls[i].label).contains(search) { return true } }
+    false
+}
+
+priv fn share_in(value: f64, total: f64) -> f64 { if total > 0.0 { value / total } else { 0.0 } }
+
+priv fn block_paint(call: Call, is_diff: bool, scene: Scene) -> str {
+    if is_diff {
+        let change = share_in(call.right, scene.totals.1) - share_in(call.value, scene.totals.0)
+        if std.f64.abs(change) < 0.001 { return "c-gray" }
+        return "${if change > 0.0 { "c-red" } else { "c-green" }}${if std.f64.abs(change) > 0.05 { " wd-strong" } else { "" }}"
+    }
+    if scene.scheme == "package" { return "s${stable_color(package_of(call.label))}" }
+    let share = share_in(width_of_call(call), scene.totals.0 + scene.totals.1)
+    "wd-heat-${std.f64.clamp(std.f64.sqrt(share) * 9.0, 0.0, 9.0).to_u64()}"
+}
+
+priv fn package_of(label: str) -> str {
+    let folder: u64 = 0
+    let end = label.len()
+    for i in 0..label.len() { if label.byte(i) == '/' { folder = i + 1 } }
+    for i in folder..label.len() {
+        if label.byte(i) == '.' || label.byte(i) == ':' {
+            end = i
+            break
+        }
+    }
+    cut(label, 0, end)
+}
+
+priv fn amount_text(column: Column, value: f64, view: dashboard.View) -> str { shown_in(column, frame.Cell.Number { value }, view).text }
+
+priv fn call_words(profile: Profile, call: Call, totals: (f64, f64), view: dashboard.View) -> str {
+    let column = profile.column
+    if profile.is_diff {
+        let before = share_in(call.value, totals.0)
+        let now = share_in(call.right, totals.1)
+        return "${call.label}\nBaseline: ${amount_text(column, call.value, view)} (${percent(before)})\nComparison: ${amount_text(column, call.right, view)} (${percent(now)})\nDiff: ${diff_text(before, now)}"
+    }
+    "${call.label}\nTotal: ${amount_text(column, call.value, view)} (${percent(share_in(call.value, totals.0))})\nSelf: ${amount_text(column, call.own, view)} (${percent(share_in(call.own, totals.0))})"
+}
+
+priv fn diff_text(before: f64, now: f64) -> str {
+    if before <= 0.0 { return if now > 0.0 { "new" } else { "0%" } }
+    if now <= 0.0 { return "removed" }
+    let change = (now - before) / before * 100.0
+    "${if change > 0.0 { "+" } else { "" }}${num(change)}%"
+}

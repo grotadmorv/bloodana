@@ -1,0 +1,79 @@
+namespace widget
+
+priv const MOST_PAIRS: u64 = 60
+
+priv struct Pair { name: str, sign: str, value: str }
+
+priv fn pairs_of(text: str) -> Vec<Pair> {
+    let trimmed = text.trim()
+    if trimmed.starts_with("{") && !trimmed.contains("=") || trimmed.starts_with("{\"") {
+        return json_pairs(trimmed)
+    }
+    let pairs: Vec<Pair> = []
+    let at: u64 = if trimmed.starts_with("{") { 1 } else { 0 }
+    while at < trimmed.len() && pairs.len() < MOST_PAIRS {
+        let start = std.text.skip_bytes(trimmed, at, { byte => std.text.is_ascii_space(byte) || byte == ',' || byte == '}' })
+        let end = std.text.skip_bytes(trimmed, start, { byte => byte != '=' && byte != '!' && byte != ',' && byte != '}' })
+        if end >= trimmed.len() || trimmed.byte(end) == ',' || trimmed.byte(end) == '}' {
+            at = end + 1
+            continue
+        }
+        let sign_end = std.text.skip_bytes(trimmed, end, { byte => byte == '=' || byte == '!' || byte == '~' })
+        let first = skip_spaces(trimmed, sign_end)
+        let (value, next) = read_value(trimmed, first)
+        let name = cut(trimmed, start, end).trim()
+        if !name.is_empty() { pairs.push(Pair { name, sign: cut(trimmed, end, sign_end), value }) }
+        at = std.num.max(next, end + 1)
+    }
+    pairs
+}
+
+priv fn read_value(text: str, first: u64) -> (str, u64) {
+    if first >= text.len() || text.byte(first) != '"' {
+        let end = std.text.skip_bytes(text, first, { byte => byte != ',' && byte != '}' })
+        return (cut(text, first, end).trim(), end)
+    }
+    let value = ""
+    let at = first + 1
+    let kept = at
+    while at < text.len() && text.byte(at) != '"' {
+        if text.byte(at) == '\\' && at + 1 < text.len() && text.byte(at + 1) < 128 {
+            value.push(text[kept..at])
+            kept = at + 1
+            at += 1
+        }
+        at += 1
+    }
+    value.push(text[kept..at])
+    (value, at + 1)
+}
+
+priv fn json_pairs(text: str) -> Vec<Pair> {
+    let parsed = std.json.decode_value_bytes(std.bytes.of_str(shorten(text, LONGEST_TEXT)), 16) catch { std.json.Bad { .. } => return [] }
+    let pairs: Vec<Pair> = []
+    if parsed is .Object { keys, values } {
+        for i in 0..std.num.min(keys.len(), MOST_PAIRS) {
+            pairs.push(Pair { name: keys[i].clone(), sign: "=", value: values[i].as_str() ?? values[i].encode() })
+        }
+    }
+    pairs
+}
+
+priv fn labels_of(text: str) -> frame.Labels {
+    frame.Labels.from_pairs([(pair.name.clone(), pair.value.clone()) for pair in pairs_of(text)])
+}
+
+priv fn matchers_in(text: str) -> Vec<alerting.Matcher> fails { alerting.Invalid } {
+    let matchers: Vec<alerting.Matcher> = []
+    for pair in pairs_of(text) {
+        let sign: alerting.Sign = match pair.sign {
+            "=" | "==" => .Equal
+            "!=" => .Different
+            "=~" => .Like
+            "!~" => .Unlike
+            _ => fail alerting.Invalid { reason: "${pair.sign} is not a comparison" }
+        }
+        matchers.push(alerting.Matcher.new(pair.name, sign, pair.value)?)
+    }
+    matchers
+}

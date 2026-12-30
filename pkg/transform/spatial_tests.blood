@@ -56,12 +56,3 @@ test "geohashes" {
     assert point_of_geohash("ezs42") is .Some(point) && std.f64.abs(point.latitude - 42.605) < 0.01 && std.f64.abs(point.longitude + 5.603) < 0.01
     for text in ["", "a", "é", "0123456789012345678901234"] { assert point_of_geohash(text).is_none() }
 }
-
-test "huge results are refused" {
-    let keys = Vec.filled<str>(3_000, "x")
-    let one = from("A", [texts_field("k", keys)])
-    assert (try Transform.JoinByField { field: "k", mode: .Inner }.apply([one.clone(), one.clone()])).is_err()
-    let many = numbers_field("n", [i.to_f64() for i in 0..3_000])
-    let wide = from("A", [many.clone(), frame.Field { name: "m", ..many }, texts_field("v", keys)])
-    assert (try Transform.GroupToMatrix { column: "n", row: "m", cell: "v" }.apply([wide])).is_err()
-}

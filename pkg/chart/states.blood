@@ -114,7 +114,8 @@ priv fn moments_of(times: [frame.Field], field: frame.Field) -> Moments {
 
 priv fn is_gap(cell: frame.Cell) -> bool {
     match cell {
-        .Null => true
+        .Null | .Nested { .. } => true
+        .Sparkline { value, .. } => value.is_none()
         .Text { value } => value.is_empty()
         .Number { value } => std.f64.is_nan(value)
         .Truth { .. } | .Time { .. } => false

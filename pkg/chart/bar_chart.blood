@@ -114,7 +114,8 @@ priv fn category_text(cell: frame.Cell, offset: i64) -> str {
         .Time { ms } => full_time(ms, offset, window.SECOND)
         .Number { value } => display.show_number(value, .None)
         .Truth { value } => if value { "true" } else { "false" }
-        .Null => ""
+        .Sparkline { value, .. } => if value is .Some(known) { display.show_number(known, .None) } else { "" }
+        .Null | .Nested { .. } => ""
     }
 }
 

@@ -1,0 +1,47 @@
+namespace watch
+
+pub struct Job {
+    pub key: str
+    pub rules: Vec<alerting.Rule>
+    pub known: Vec<Vec<alerting.Instance>>
+}
+
+pub struct Finding {
+    pub rule: alerting.Rule
+    pub instances: Vec<alerting.Instance>
+    pub health: alerting.Health
+    pub failure: str
+    pub took_ms: i64
+}
+
+pub fn Desk.start_round(mut desk: Desk, now_ms: i64) -> Vec<Job> {
+    let jobs: Vec<Job> = []
+    for group in desk.setup.groups {
+        let key = group.key()
+        if desk.running.contains(key) || !group.is_due(desk.rounds.lookup(key), now_ms) { continue }
+        let job = Job { key, rules: [], known: [] }
+        for rule in group.rules {
+            if rule.paused { continue }
+            job.known.push(desk.instances(rule.uid))
+            job.rules.push(rule.clone())
+        }
+        jobs.push(move job)
+    }
+    for job in jobs {
+        desk.running.insert(job.key.clone())
+        desk.rounds.insert(job.key.clone(), now_ms)
+    }
+    jobs
+}
+
+pub fn Desk.end_round(mut desk: Desk, key: str, findings: [Finding], now_ms: i64) {
+    desk.running.remove(key)
+    for finding in findings {
+        if desk.setup.rule(finding.rule.uid) != .Some(finding.rule.clone()) { continue }
+        record(mut desk, finding.rule, desk.instances(finding.rule.uid), finding.instances, now_ms)
+        desk.statuses.insert(finding.rule.uid.clone(), Status {
+            instances: [instance.clone() for instance in finding.instances if !instance.evicted], health: finding.health
+            failure: finding.failure.clone(), evaluated_ms: now_ms, took_ms: finding.took_ms
+        })
+    }
+}

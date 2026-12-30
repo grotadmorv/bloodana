@@ -1,0 +1,72 @@
+namespace watch
+
+pub struct Document {
+    pub groups: Vec<alerting.RuleGroup>
+    pub contacts: Vec<contact.Point>
+    pub policy: Option<alerting.Policy>
+    pub timings: Vec<alerting.Timing>
+    pub wordings: Vec<Wording>
+    pub inhibitions: Vec<alerting.Inhibition>
+    pub silences: Vec<alerting.Silence>
+}
+
+@derive(std.Json)
+priv struct DocumentWire {
+    @std.Json(rename: "apiVersion") version: i64 = 1
+    @std.Json(omit_empty) groups: Vec<alerting.GroupWire> = []
+    @std.Json(rename: "contactPoints", omit_empty) contacts: Vec<contact.Wire> = []
+    @std.Json(omit_empty) policies: Vec<alerting.PolicyWire> = []
+    @std.Json(rename: "muteTimes", omit_empty) timings: Vec<alerting.TimingWire> = []
+    @std.Json(rename: "templates", omit_empty) wordings: Vec<WordingWire> = []
+    @std.Json(rename: "inhibitionRules", omit_empty) inhibitions: Vec<alerting.InhibitionWire> = []
+    @std.Json(omit_empty) silences: Vec<alerting.SilenceWire> = []
+}
+
+@derive(std.Json)
+priv struct WordingWire {
+    @std.Json(rename: "orgId") organization: i64 = 1
+    name: str
+    template: str
+}
+
+priv const LARGEST_DOCUMENT: u64 = 33_554_432
+
+pub fn Setup.export(setup: Setup) -> str { write_setup(Setup { contacts: [point.redacted() for point in setup.contacts], ..setup.clone() }) }
+
+priv fn write_setup(setup: Setup) -> str {
+    std.json.encode(DocumentWire {
+        version: 1, groups: [group.to_wire() for group in setup.groups], contacts: [point.to_wire() for point in setup.contacts]
+        policies: [setup.policy.to_wire()], timings: [timing.to_wire() for timing in setup.timings]
+        wordings: [WordingWire { organization: 1, name: wording.name.clone(), template: wording.text.clone() } for wording in setup.wordings]
+        inhibitions: [rule.to_wire() for rule in setup.inhibitions], silences: [silence.to_wire() for silence in setup.silences]
+    })
+}
+
+priv fn read_document(text: str) -> Document fails { alerting.Invalid } {
+    if text.len() > LARGEST_DOCUMENT { fail alerting.Invalid { reason: "the document is too large" } }
+    let wire = std.json.decode<DocumentWire>(text) catch { bad => fail alerting.Invalid { reason: "the document is not valid: ${bad.format()}" } }
+    if wire.policies.len() > 1 { fail alerting.Invalid { reason: "the document holds more than one policy tree" } }
+    let document = Document {
+        groups: [], contacts: [], policy: .None, timings: [], wordings: [Wording { name: item.name.clone(), text: item.template.clone() } for item in wire.wordings]
+        inhibitions: [], silences: []
+    }
+    let definitions = [wording.text.clone() for wording in document.wordings]
+    for group in wire.groups { document.groups.push(group.from_wire()?) }
+    for point in wire.contacts { document.contacts.push(point.from_wire(definitions)?) }
+    for policy in wire.policies { document.policy = .Some(policy.from_wire()?) }
+    for timing in wire.timings { document.timings.push(timing.from_wire()?) }
+    for rule in wire.inhibitions { document.inhibitions.push(rule.from_wire()?) }
+    for silence in wire.silences { document.silences.push(silence.from_wire()?) }
+    document
+}
+
+priv fn read_setup(text: str) -> Setup fails { alerting.Invalid } {
+    let document = read_document(text)?
+    let .Some(policy) = document.policy else { fail alerting.Invalid { reason: "the notification policies are missing" } }
+    let setup = Setup {
+        groups: document.groups.clone(), contacts: document.contacts.clone(), policy, timings: document.timings.clone()
+        wordings: document.wordings.clone(), inhibitions: document.inhibitions.clone(), silences: document.silences.clone()
+    }
+    setup.check()?
+    setup
+}

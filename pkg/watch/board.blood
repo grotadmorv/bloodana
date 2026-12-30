@@ -1,0 +1,78 @@
+namespace watch
+
+priv const NOT_SAVED: str = "the alert state was not saved"
+
+pub shareable service Board {
+    fn read() -> Desk
+    fn change(edit: Edit, now_ms: i64) fails { alerting.Invalid }
+    fn start_round(now_ms: i64) -> Vec<Job>
+    fn end_round(key: str, findings: [Finding], now_ms: i64)
+    fn start_deliveries(now_ms: i64) -> Vec<Dispatch>
+    fn end_delivery(id: u64, failure: Option<contact.Failure>, now_ms: i64)
+}
+
+pub layer Board.Kept: Board needs { AlertStore } fails { alerting.Invalid } {
+    let held: std.sync.Shared<std.sync.Mutex<Desk>> = hold()?
+
+    fn read() -> Desk { std.sync.Shared.with_mutex(held, { desk => desk.clone() }) }
+
+    fn change(edit: Edit, now_ms: i64) fails { alerting.Invalid } {
+        let done = std.sync.Shared.with_mutex(held, { mut desk => try replace_setup(mut desk, edit, now_ms) })
+        done?
+    }
+
+    fn start_round(now_ms: i64) -> Vec<Job> { std.sync.Shared.with_mutex(held, { mut desk => desk.start_round(now_ms) }) }
+
+    fn end_round(key: str, findings: [Finding], now_ms: i64) {
+        std.sync.Shared.with_mutex(held, { mut desk =>
+            desk.end_round(key, findings, now_ms)
+            save(mut desk)
+        })
+    }
+
+    fn start_deliveries(now_ms: i64) -> Vec<Dispatch> {
+        std.sync.Shared.with_mutex(held, { mut desk =>
+            let due = desk.start_deliveries(now_ms)
+            if !due.is_empty() { save(mut desk) }
+            due
+        })
+    }
+
+    fn end_delivery(id: u64, failure: Option<contact.Failure>, now_ms: i64) {
+        std.sync.Shared.with_mutex(held, { mut desk =>
+            desk.end_delivery(id, failure, now_ms)
+            save(mut desk)
+        })
+    }
+}
+
+priv fn hold() -> std.sync.Shared<std.sync.Mutex<Desk>> needs { AlertStore } fails { alerting.Invalid } {
+    std.sync.Shared.new_mutex<Desk>(load()?)
+}
+
+priv fn load() -> Desk needs { AlertStore } fails { alerting.Invalid } {
+    let setup = Setup.new()
+    let kept = AlertStore.read(.Setup) catch { NotStored { reason } => fail alerting.Invalid { reason: reason.clone() } }
+    if kept is .Some(text) { setup = read_setup(text)? }
+    let state = AlertStore.read(.State) catch { NotStored { reason } => return troubled(setup, reason) }
+    let .Some(text) = state else { return Desk.new(setup) }
+    read_state(text, setup) catch { alerting.Invalid { reason } => troubled(setup, reason) }
+}
+
+priv fn troubled(setup: Setup, reason: str) -> Desk {
+    let desk = Desk.new(setup)
+    desk.trouble = "the alert state was lost: $reason"
+    desk
+}
+
+priv fn replace_setup(mut desk: Desk, edit: Edit, now_ms: i64) needs { AlertStore } fails { alerting.Invalid } {
+    let next = desk.setup.apply(edit, now_ms)?
+    AlertStore.write(.Setup, write_setup(next)) catch { NotStored { reason } => fail alerting.Invalid { reason: "the change was not saved: $reason" } }
+    desk.adopt(next, now_ms)
+    save(mut desk)
+}
+
+priv fn save(mut desk: Desk) needs { AlertStore } {
+    if desk.trouble.starts_with(NOT_SAVED) { desk.trouble = "" }
+    AlertStore.write(.State, write_state(desk)) catch { NotStored { reason } => { desk.trouble = "$NOT_SAVED: $reason" } }
+}

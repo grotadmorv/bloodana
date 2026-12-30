@@ -1,0 +1,102 @@
+namespace watch
+
+priv fn night() -> alerting.Timing { alerting.Timing { name: "night", intervals: [alerting.Interval.always()] } }
+
+priv fn stocked() -> Setup fails { alerting.Invalid } {
+    let child = alerting.Policy { contact: .Some("ops"), mute: ["night"], ..alerting.Policy.new([alerting.Matcher.new("team", .Equal, "ops")?]) }
+    let direct = alerting.Rule { direct: .Some(alerting.Policy.root("ops")), ..cpu_rule() }
+    let edits: Vec<Edit> = [
+        .SaveContact { point: ops(), was: .None }, .SaveTiming { timing: night(), was: .None }
+        .SaveWording { wording: Wording { name: "mine", text: "{{ define \"mine\" }}x{{ end }}" }, was: .None }
+        .SetPolicy { policy: alerting.Policy { children: [child], ..alerting.Policy.root(FIRST_CONTACT) } }
+        .SaveRule { rule: direct, group: "one", interval_ms: 60 * SECOND }
+        .SaveInhibition { rule: alerting.Inhibition { name: "i", source: [alerting.Matcher.new("a", .Equal, "b")?], target: [alerting.Matcher.new("c", .Equal, "d")?], equal: [] }, was: .None }
+        .AddSilence { silence: alerting.Silence { uid: "s", ..alerting.Silence.new([alerting.Matcher.new("a", .Equal, "b")?], START, START + SECOND, "", "")? } }
+    ]
+    let setup = Setup.new()
+    for edit in edits { setup = setup.apply(edit, START)? }
+    setup
+}
+
+test "what is in use cannot be deleted" {
+    let setup = stocked()?
+    let contact_refused = try setup.apply(.DeleteContact { name: "ops" }, START)
+    let timing_refused = try setup.apply(.DeleteTiming { name: "night" }, START)
+    assert contact_refused is .Err(alerting.Invalid { reason }) && reason == "the contact point ops is used by the notification policies, the rule High CPU"
+    assert timing_refused.is_err() && (try setup.apply(.DeleteContact { name: "none" }, START)).is_err()
+    let freed = setup.apply(.ResetPolicy, START)?.apply(.DeleteRule { uid: "cpu" }, START)?
+    assert freed.apply(.DeleteContact { name: "ops" }, START)?.contacts.len() == 1 && freed.apply(.DeleteTiming { name: "night" }, START)?.timings.is_empty()
+}
+
+test "a renamed contact point is followed" {
+    let renamed = stocked()?.apply(.SaveContact { point: contact.Point { name: "team", ..ops().redacted() }, was: .Some("ops") }, START)?
+    assert renamed.contact_users("team").len() == 2 && renamed.contact("ops").is_none()
+    let .Some(point) = renamed.contact("team") else { return assert false }
+    assert point.integrations[0].setting("password") == "hidden"
+    let moved = renamed.apply(.SaveTiming { timing: alerting.Timing { name: "dusk", ..night() }, was: .Some("night") }, START)?
+    assert moved.timing_users("dusk").len() == 1 && moved.timings.len() == 1
+}
+
+test "unknown references and duplicates are refused" {
+    let setup = stocked()?
+    let twin = alerting.Rule { uid: "other", ..cpu_rule() }
+    let edits: Vec<Edit> = [
+        .SetPolicy { policy: alerting.Policy.root("nobody") }
+        .SaveRule { rule: alerting.Rule { direct: .Some(alerting.Policy.root("nobody")), ..cpu_rule() }, group: "one", interval_ms: 60 * SECOND }
+        .SaveRule { rule: twin, group: "two", interval_ms: 60 * SECOND }, .SaveRule { rule: cpu_rule(), group: "one", interval_ms: 5 }
+        .SaveWording { wording: Wording { name: "bad", text: "{{ if }}" }, was: .None }, .ExpireSilence { uid: "none" }, .DeleteGroup { key: "none" }
+        .Import { document: "{" }, .Import { document: "[]" }, .Import { document: r#"{"contactPoints":[{"name":"x","receivers":[{"uid":"a","type":"slack","settings":{"url":"[REDACTED]"}}]}]}"# }
+    ]
+    for edit in edits { assert (try setup.apply(edit, START)).is_err() }
+}
+
+test "the setup survives its file and hides secrets when exported" {
+    let setup = stocked()?
+    assert read_setup(write_setup(setup))? == setup && !setup.export().contains("hidden") && setup.export().contains("contactPoints")
+    let again = setup.apply(.Import { document: setup.export() }, START)?
+    assert again.contact("ops") == setup.contact("ops") && again.groups == setup.groups
+    let fresh = Setup.new().apply(.Import { document: write_setup(setup) }, START)?
+    assert fresh.rules().len() == 1 && fresh.policy == setup.policy && fresh.silences == setup.silences
+}
+
+test "a broken setup stops the start and a broken state does not" {
+    provide { AlertStore.Memory } {
+        AlertStore.write(.State, "{\"version\":1")?
+        assert !load()?.trouble.is_empty()
+        AlertStore.write(.Setup, "{}")?
+        assert (try load()).is_err()
+    }
+}
+
+priv const PACKED: str = "27f426000a250a0d0a085f5f6e616d655f5f12016d0a060a0161120162120c09000000000000f03f10ac02"
+
+priv fn target(uid: str, kind: source.Kind) -> source.Config {
+    source.Config {
+        uid: uid.clone(), name: uid.clone(), kind, url: "http://prom.test/", user: "ann", secret: "hush", scrape_ms: 15_000
+        is_default: uid == "p", options: Map.new()
+    }
+}
+
+layer TwoTargets: Targets { fn configs() -> Vec<source.Config> { [target("p", .Prometheus), target("l", .Loki)] } }
+
+priv fn sample_for(target: str) -> alerting.Sample {
+    alerting.Sample { metric: "m", target: target.clone(), labels: frame.Labels.from_pairs([("a", "b")]), value: 1.0, at_ms: 300 }
+}
+
+test "samples are encoded for the remote write protocol" {
+    assert std.enc.hex_str(packed(encoded([sample_for("p")])).view_of()) == PACKED
+    let long = std.bytes.of_str(std.text.repeat("x", 70_000))
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(long)
+    assert packed(out).len() == 70_000 + 3 + 6
+}
+
+test "samples are posted to their data source with its credentials" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), TwoTargets, Recorder.RemoteWrite } {
+        http.ClientStubCtrl.on_post("/api/v1/write", 204, "")
+        Recorder.write([sample_for("p"), sample_for("")])?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2 && sent[0].url == "http://prom.test/api/v1/write" && sent[0].headers.get("Authorization") == .Some("Basic YW5uOmh1c2g=")
+        for uid in ["l", "none"] { assert (try Recorder.write([sample_for(uid)])) is .Err(contact.Failure { retryable: false, .. }) }
+    }
+}

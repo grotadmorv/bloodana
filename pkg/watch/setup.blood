@@ -1,0 +1,109 @@
+namespace watch
+
+@derive(Eq, Show)
+pub struct Wording {
+    pub name: str
+    pub text: str
+}
+
+@derive(Eq)
+pub struct Setup {
+    pub groups: Vec<alerting.RuleGroup>
+    pub contacts: Vec<contact.Point>
+    pub policy: alerting.Policy
+    pub timings: Vec<alerting.Timing>
+    pub wordings: Vec<Wording>
+    pub inhibitions: Vec<alerting.Inhibition>
+    pub silences: Vec<alerting.Silence>
+}
+
+priv const MOST_RULES: u64 = 10_000
+priv const MOST_ITEMS: u64 = 2_000
+priv const LARGEST_WORDING: u64 = 65_536
+priv const FIRST_CONTACT: str = "Default email"
+
+pub fn Setup.new() -> Setup {
+    Setup {
+        groups: [], contacts: [contact.Point { name: FIRST_CONTACT, integrations: [contact.Integration.new("default-email", .Email, [("addresses", "alerts@example.com")])] }]
+        policy: alerting.Policy.root(FIRST_CONTACT), timings: [], wordings: [], inhibitions: [], silences: []
+    }
+}
+
+pub fn Setup.definitions(setup: Setup) -> Vec<str> { [wording.text.clone() for wording in setup.wordings] }
+
+pub fn Setup.suppression(setup: Setup) -> alerting.Suppression {
+    alerting.Suppression { silences: setup.silences.clone(), inhibitions: setup.inhibitions.clone(), timings: setup.timings.clone() }
+}
+
+pub fn Setup.rules(setup: Setup) -> Vec<alerting.Rule> {
+    let rules: Vec<alerting.Rule> = []
+    for group in setup.groups { for rule in group.rules { rules.push(rule.clone()) } }
+    rules
+}
+
+pub fn Setup.rule(setup: Setup, uid: str) -> Option<alerting.Rule> {
+    for group in setup.groups { for rule in group.rules { if rule.uid == uid { return .Some(rule.clone()) } } }
+    .None
+}
+
+pub fn Setup.contact(setup: Setup, name: str) -> Option<contact.Point> {
+    for point in setup.contacts { if point.name == name { return .Some(point.clone()) } }
+    .None
+}
+
+pub fn Setup.contact_users(setup: Setup, name: str) -> Vec<str> {
+    let users: Vec<str> = []
+    if setup.policy.contacts().contains(name) { users.push("the notification policies") }
+    for rule in setup.rules() { if rule.direct is .Some(direct) && direct.contacts().contains(name) { users.push("the rule ${rule.name}") } }
+    users
+}
+
+pub fn Setup.timing_users(setup: Setup, name: str) -> Vec<str> {
+    let users: Vec<str> = []
+    if setup.policy.timings().contains(name) { users.push("the notification policies") }
+    for rule in setup.rules() { if rule.direct is .Some(direct) && direct.timings().contains(name) { users.push("the rule ${rule.name}") } }
+    users
+}
+
+pub fn Setup.check(setup: Setup) fails { alerting.Invalid } {
+    if setup.rules().len() > MOST_RULES { refuse("there are too many alert rules")? }
+    alerting.check_groups(setup.groups)?
+    let wordings = check_names([wording.name.clone() for wording in setup.wordings], "template")?
+    let _ = wordings
+    for wording in setup.wordings { wording.check()? }
+    let definitions = setup.definitions()
+    let contacts = check_names([point.name.clone() for point in setup.contacts], "contact point")?
+    for point in setup.contacts { point.check(definitions)? }
+    let timings = check_names([timing.name.clone() for timing in setup.timings], "timing")?
+    for timing in setup.timings { for interval in timing.intervals { interval.check()? } }
+    setup.policy.check()?
+    check_known(setup.policy, contacts, timings)?
+    for rule in setup.rules() { if rule.direct is .Some(direct) { check_known(direct, contacts, timings)? } }
+    let _ = check_names([rule.name.clone() for rule in setup.inhibitions], "inhibition rule")?
+    for rule in setup.inhibitions { rule.check()? }
+    let _ = check_names([silence.uid.clone() for silence in setup.silences], "silence")?
+}
+
+pub fn Wording.check(wording: Wording) fails { alerting.Invalid } {
+    if wording.text.len() > LARGEST_WORDING { refuse("the template ${wording.name} is too long")? }
+    let _ = template.Program.parse([wording.text.clone()], "") catch {
+        template.Invalid { reason } => return refuse("the template ${wording.name}: $reason")?
+    }
+}
+
+priv fn check_names(names: [str], what: str) -> Set<str> fails { alerting.Invalid } {
+    if names.len() > MOST_ITEMS { refuse("there are too many ${what}s")? }
+    let seen: Set<str> = Set.new()
+    for name in names {
+        if name.trim().is_empty() || name.len() > 190 { refuse("a $what needs a name of 1 to 190 bytes")? }
+        if !seen.insert(name.clone()) { refuse("the $what $name exists twice")? }
+    }
+    seen
+}
+
+priv fn check_known(policy: alerting.Policy, contacts: Set<str>, timings: Set<str>) fails { alerting.Invalid } {
+    for name in policy.contacts().items() { if !contacts.contains(name) { refuse("the contact point $name does not exist")? } }
+    for name in policy.timings().items() { if !timings.contains(name) { refuse("the timing $name does not exist")? } }
+}
+
+priv fn refuse(reason: str) fails { alerting.Invalid } { fail alerting.Invalid { reason: reason.clone() } }

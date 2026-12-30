@@ -1,0 +1,195 @@
+namespace watch
+
+@derive(Eq)
+pub enum Edit {
+    SaveGroup { group: alerting.RuleGroup, was: Option<str> }
+    DeleteGroup { key: str }
+    SaveRule { rule: alerting.Rule, group: str, interval_ms: i64 }
+    DeleteRule { uid: str }
+    PauseRule { uid: str, paused: bool }
+    SaveContact { point: contact.Point, was: Option<str> }
+    DeleteContact { name: str }
+    SetPolicy { policy: alerting.Policy }
+    ResetPolicy
+    SaveTiming { timing: alerting.Timing, was: Option<str> }
+    DeleteTiming { name: str }
+    SaveWording { wording: Wording, was: Option<str> }
+    DeleteWording { name: str }
+    SaveInhibition { rule: alerting.Inhibition, was: Option<str> }
+    DeleteInhibition { name: str }
+    AddSilence { silence: alerting.Silence }
+    ExpireSilence { uid: str }
+    Import { document: str }
+}
+
+priv const SILENCE_MEMORY_MS: i64 = 432_000_000
+
+pub fn Setup.apply(setup: Setup, edit: Edit, now_ms: i64) -> Setup fails { alerting.Invalid } {
+    let next = setup.clone()
+    next.silences.retain({ silence => silence.ends_ms > now_ms - SILENCE_MEMORY_MS })
+    match edit {
+        .SaveGroup { group, was } => put_group(mut next, group, was)
+        .DeleteGroup { key } => {
+            let _ = group_place(next, key)?
+            next.groups.retain({ group => group.key() != key })
+        }
+        .SaveRule { rule, group, interval_ms } => put_rule(mut next, rule, group, interval_ms)
+        .DeleteRule { uid } => {
+            if next.rule(uid).is_none() { refuse("this rule does not exist")? }
+            remove_rule(mut next, uid)
+        }
+        .PauseRule { uid, paused } => {
+            let (group, rule) = rule_place(next, uid)?
+            next.groups[group].rules[rule].paused = paused
+        }
+        .SaveContact { point, was } => put_contact(mut next, point, was)?
+        .DeleteContact { name } => {
+            if next.contact(name).is_none() { refuse("this contact point does not exist")? }
+            check_unused("contact point", name, next.contact_users(name))?
+            next.contacts.retain({ point => point.name != name })
+        }
+        .SetPolicy { policy } => { next.policy = policy.clone() }
+        .ResetPolicy => { next.policy = alerting.Policy.root(next.policy.contact ?? FIRST_CONTACT) }
+        .SaveTiming { timing, was } => put_timing(mut next, timing, was)
+        .DeleteTiming { name } => {
+            check_unused("timing", name, next.timing_users(name))?
+            next.timings.retain({ timing => timing.name != name })
+        }
+        .SaveWording { wording, was } => {
+            let replaced = was.clone() ?? wording.name.clone()
+            next.wordings.retain({ known => known.name != replaced })
+            next.wordings.push(wording.clone())
+        }
+        .DeleteWording { name } => next.wordings.retain({ wording => wording.name != name })
+        .SaveInhibition { rule, was } => {
+            let replaced = was.clone() ?? rule.name.clone()
+            next.inhibitions.retain({ known => known.name != replaced })
+            next.inhibitions.push(rule.clone())
+        }
+        .DeleteInhibition { name } => next.inhibitions.retain({ rule => rule.name != name })
+        .AddSilence { silence } => {
+            next.silences.retain({ known => known.uid != silence.uid })
+            next.silences.push(silence.clone())
+        }
+        .ExpireSilence { uid } => {
+            let .Some(at) = next.silences.find_index({ silence => silence.uid == uid }) else { return refuse_setup("this silence does not exist")? }
+            next.silences[at] = next.silences[at].expire(now_ms)
+        }
+        .Import { document } => merge(mut next, read_document(document)?)?
+    }
+    next.check()?
+    next
+}
+
+priv fn refuse_setup(reason: str) -> Setup fails { alerting.Invalid } { fail alerting.Invalid { reason: reason.clone() } }
+
+priv fn check_unused(what: str, name: str, users: [str]) fails { alerting.Invalid } {
+    if !users.is_empty() { refuse("the $what $name is used by ${std.text.join(users[0..std.num.min(users.len(), 5)].to_vec(), ", ")}")? }
+}
+
+priv fn group_place(setup: Setup, key: str) -> u64 fails { alerting.Invalid } {
+    let .Some(at) = setup.groups.find_index({ group => group.key() == key }) else {
+        fail alerting.Invalid { reason: "this rule group does not exist" }
+    }
+    at
+}
+
+priv fn rule_place(setup: Setup, uid: str) -> (u64, u64) fails { alerting.Invalid } {
+    for i in 0..setup.groups.len() {
+        if setup.groups[i].rules.find_index({ rule => rule.uid == uid }) is .Some(at) { return (i, at) }
+    }
+    fail alerting.Invalid { reason: "this rule does not exist" }
+}
+
+priv fn put_group(mut setup: Setup, group: alerting.RuleGroup, was: Option<str>) {
+    let key = was.clone() ?? group.key()
+    if setup.groups.find_index({ known => known.key() == key }) is .Some(at) {
+        setup.groups[at] = group.clone()
+    } else {
+        setup.groups.push(group.clone())
+    }
+}
+
+priv fn remove_rule(mut setup: Setup, uid: str) {
+    for i in 0..setup.groups.len() { setup.groups[i].rules.retain({ rule => rule.uid != uid }) }
+    setup.groups.retain({ group => !group.rules.is_empty() })
+}
+
+priv fn put_rule(mut setup: Setup, rule: alerting.Rule, name: str, interval_ms: i64) {
+    let wanted = alerting.RuleGroup { folder: rule.folder.clone(), name: name.clone(), interval_ms, rules: [rule.clone()] }
+    for i in 0..setup.groups.len() {
+        if setup.groups[i].key() != wanted.key() { continue }
+        if setup.groups[i].rules.find_index({ known => known.uid == rule.uid }) is .Some(at) {
+            setup.groups[i].rules[at] = rule.clone()
+            setup.groups[i].interval_ms = interval_ms
+            return
+        }
+    }
+    remove_rule(mut setup, rule.uid)
+    if setup.groups.find_index({ group => group.key() == wanted.key() }) is .Some(at) {
+        setup.groups[at].rules.push(rule.clone())
+        setup.groups[at].interval_ms = interval_ms
+    } else {
+        setup.groups.push(wanted)
+    }
+}
+
+priv fn put_contact(mut setup: Setup, point: contact.Point, was: Option<str>) fails { alerting.Invalid } {
+    let known_name = was.clone() ?? point.name.clone()
+    let known = setup.contact(known_name) ?? contact.Point { name: known_name.clone(), integrations: [] }
+    let full = point.with_secrets_of(known)?
+    if known_name != point.name { rename(mut setup, { name => if name == known_name { point.name.clone() } else { name.clone() } }, { name => name.clone() }) }
+    if setup.contacts.find_index({ item => item.name == known_name }) is .Some(at) { setup.contacts[at] = full } else { setup.contacts.push(full) }
+}
+
+priv fn put_timing(mut setup: Setup, timing: alerting.Timing, was: Option<str>) {
+    let known_name = was.clone() ?? timing.name.clone()
+    if known_name != timing.name { rename(mut setup, { name => name.clone() }, { name => if name == known_name { timing.name.clone() } else { name.clone() } }) }
+    if setup.timings.find_index({ item => item.name == known_name }) is .Some(at) {
+        setup.timings[at] = timing.clone()
+    } else {
+        setup.timings.push(timing.clone())
+    }
+}
+
+priv fn rename(mut setup: Setup, to_contact: str -> str, to_timing: str -> str) {
+    setup.policy = renamed(setup.policy, to_contact, to_timing)
+    for i in 0..setup.groups.len() {
+        for j in 0..setup.groups[i].rules.len() {
+            if setup.groups[i].rules[j].direct is .Some(direct) {
+                setup.groups[i].rules[j].direct = .Some(renamed(direct, to_contact, to_timing))
+            }
+        }
+    }
+}
+
+priv fn renamed(policy: alerting.Policy, to_contact: str -> str, to_timing: str -> str) -> alerting.Policy {
+    let next = policy.clone()
+    if policy.contact is .Some(contact) { next.contact = .Some(to_contact(contact)) }
+    next.mute = [to_timing(name) for name in policy.mute]
+    next.active = [to_timing(name) for name in policy.active]
+    next.children = [renamed(child, to_contact, to_timing) for child in policy.children]
+    next
+}
+
+priv fn merge(mut setup: Setup, document: Document) fails { alerting.Invalid } {
+    for wording in document.wordings {
+        setup.wordings.retain({ known => known.name != wording.name })
+        setup.wordings.push(wording.clone())
+    }
+    for timing in document.timings { put_timing(mut setup, timing, .None) }
+    for point in document.contacts { put_contact(mut setup, point, .None)? }
+    if document.policy is .Some(policy) { setup.policy = policy.clone() }
+    for group in document.groups {
+        for rule in group.rules { remove_rule(mut setup, rule.uid) }
+        put_group(mut setup, group, .None)
+    }
+    for rule in document.inhibitions {
+        setup.inhibitions.retain({ known => known.name != rule.name })
+        setup.inhibitions.push(rule.clone())
+    }
+    for silence in document.silences {
+        setup.silences.retain({ known => known.uid != silence.uid })
+        setup.silences.push(silence.clone())
+    }
+}

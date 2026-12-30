@@ -1,0 +1,198 @@
+namespace transform
+
+@derive(Copy, Eq, Show)
+pub enum Property {
+    FieldName, FieldValue, Label, Ignored
+    Min, Max, Unit, Decimals, DisplayName, Color, NoValue, Threshold, ThresholdColor
+    MappingValue, MappingText, MappingColor
+}
+
+@derive(Copy, Eq, Show)
+pub enum Select { Every, One { calculation: frame.Calculation } }
+
+@derive(Eq, Show)
+pub struct ConfigMapping {
+    pub field: str
+    pub use_as: Property
+    pub select: Select = .One { calculation: .LastNotNull }
+}
+
+@derive(Eq, Show)
+pub enum FieldChoice {
+    Every
+    Named { name: str }
+    Like { pattern: str }
+    OfKind { kind: frame.Kind }
+    FromQuery { source: str }
+}
+
+pub fn Property.key(property: Property) -> Option<str> {
+    match property {
+        .Min => .Some("min")
+        .Max => .Some("max")
+        .Unit => .Some("unit")
+        .Decimals => .Some("decimals")
+        .DisplayName => .Some("display_name")
+        .Color => .Some("color")
+        .NoValue => .Some("no_value")
+        .FieldName | .FieldValue | .Label | .Ignored | .Threshold | .ThresholdColor | .MappingValue | .MappingText
+            | .MappingColor => .None
+    }
+}
+
+priv fn guess_property(name: str) -> Property {
+    match std.text.lower(name).replace(" ", "").replace("_", "") {
+        "min" => .Min
+        "max" => .Max
+        "unit" => .Unit
+        "decimals" => .Decimals
+        "displayname" => .DisplayName
+        "color" => .Color
+        "novalue" => .NoValue
+        "threshold" | "thresholds" | "threshold1" => .Threshold
+        _ => .Label
+    }
+}
+
+priv fn use_of(field: frame.Field, mappings: [ConfigMapping]) -> ConfigMapping {
+    for mapping in mappings { if is_named(field, mapping.field) { return mapping.clone() } }
+    ConfigMapping { field: field.name.clone(), use_as: guess_property(field.name) }
+}
+
+priv fn config_from_query(
+    tables: [frame.Table], source: str, target: FieldChoice, mappings: [ConfigMapping],
+) -> Vec<frame.Table> fails { Invalid } {
+    let config: Map<str, str> = Map.new()
+    let others: Vec<frame.Table> = []
+    let found = false
+    for table in tables {
+        if table.source != source {
+            others.push(table.clone())
+        } else if !found {
+            config = config_of(table, mappings)
+            found = true
+        }
+    }
+    let matcher: Option<pattern.Pattern> = .None
+    if target is .Like { pattern } { matcher = .Some(compile(pattern)?) }
+    for table in mut others {
+        for field in mut table.fields {
+            if !is_chosen(target, table.source, field, matcher) { continue }
+            for entry in config.entries() { field.config.insert(entry.0.clone(), entry.1.clone()) }
+        }
+    }
+    others
+}
+
+priv fn is_chosen(target: FieldChoice, source: str, field: frame.Field, matcher: Option<pattern.Pattern>) -> bool {
+    match target {
+        .Every => field.kind != .Time
+        .Named { name } => is_named(field, name)
+        .Like { .. } => if matcher is .Some(found) { found.is_match(field.title()) } else { false }
+        .OfKind { kind } => field.kind == kind
+        .FromQuery { source: wanted } => source == wanted && field.kind != .Time
+    }
+}
+
+priv fn config_of(table: frame.Table, mappings: [ConfigMapping]) -> Map<str, str> {
+    let config: Map<str, str> = Map.new()
+    let starts: Vec<frame.Cell> = []
+    let colors: Vec<frame.Cell> = []
+    let values: Vec<frame.Cell> = []
+    let texts: Vec<frame.Cell> = []
+    let tints: Vec<frame.Cell> = []
+    for field in table.fields {
+        let mapping = use_of(field, mappings)
+        if mapping.use_as.key() is .Some(key) {
+            let text = cell_text(selected(field, mapping.select)[0])
+            if !text.is_empty() { config.insert(key, text) }
+        }
+        match mapping.use_as {
+            .Threshold => starts.append_move(selected(field, mapping.select))
+            .ThresholdColor => colors.append_move(selected(field, mapping.select))
+            .MappingValue => values = field.cells.clone()
+            .MappingText => texts = field.cells.clone()
+            .MappingColor => tints = field.cells.clone()
+            _ => {}
+        }
+    }
+    let steps = threshold_steps(starts, colors)
+    if !steps.is_empty() { config.insert("threshold_steps", steps) }
+    if !values.is_empty() { config.insert("mappings", value_mappings(values, texts, tints)) }
+    config
+}
+
+priv fn selected(field: frame.Field, select: Select) -> Vec<frame.Cell> {
+    match select {
+        .Every => if field.cells.is_empty() { [.Null] } else { field.cells.clone() }
+        .One { calculation } => [summarize(field.cells, calculation)]
+    }
+}
+
+priv fn threshold_steps(starts: [frame.Cell], colors: [frame.Cell]) -> str {
+    let known: Vec<(f64, str)> = []
+    for i in 0..starts.len() {
+        let .Some(start) = to_number(starts[i]) else { continue }
+        known.push((start, if i < colors.len() { cell_text(colors[i]) } else { "" }))
+    }
+    known.sort_by({ (a: (f64, str), b: (f64, str)) -> std.Ordering => compare_numbers(a.0, b.0) })
+    let parts: Vec<str> = []
+    for i in 0..known.len() {
+        let otherwise = match known.len() - i {
+            1 => "red"
+            2 => "orange"
+            _ => "yellow"
+        }
+        parts.push("${number_text(known[i].0)}:${if known[i].1.is_empty() { otherwise } else { known[i].1.clone() }}")
+    }
+    std.text.join(parts, ",")
+}
+
+priv fn value_mappings(values: [frame.Cell], texts: [frame.Cell], colors: [frame.Cell]) -> str {
+    let parts: Vec<str> = []
+    for i in 0..values.len() {
+        let pairs: Vec<str> = ["\"value\":${std.json.encode(cell_text(values[i]))}"]
+        if i < texts.len() { pairs.push("\"text\":${std.json.encode(cell_text(texts[i]))}") }
+        if i < colors.len() { pairs.push("\"color\":${std.json.encode(cell_text(colors[i]))}") }
+        parts.push("{${std.text.join(pairs, ",")}}")
+    }
+    "[${std.text.join(parts, ",")}]"
+}
+
+priv fn rows_to_fields(table: frame.Table, name: str, value: str, mappings: [ConfigMapping]) -> frame.Table {
+    let none = table.fields.len()
+    let names = chosen_index(table, name, .FieldName, mappings) ?? first_index(table, .Text) ?? none
+    let values = chosen_index(table, value, .FieldValue, mappings) ?? first_free_number(table, mappings) ?? none
+    if names == none || values == none { return table.clone() }
+    let settings = with_fields(table, [table.fields[i].clone() for i in 0..none if i != names && i != values])
+    let fields: Vec<frame.Field> = []
+    for row in 0..table.rows() {
+        let field = frame.Field.new(
+            cell_text(table.fields[names].cell(row)), table.fields[values].kind, [table.fields[values].cell(row)],
+        )
+        let own = settings.pick_rows([row])
+        field.config = config_of(own, mappings)
+        for extra in own.fields {
+            if use_of(extra, mappings).use_as == .Label { field.labels.set(extra.name, cell_text(extra.cell(0))) }
+        }
+        fields.push(field)
+    }
+    with_fields(table, fields)
+}
+
+priv fn chosen_index(table: frame.Table, name: str, use_as: Property, mappings: [ConfigMapping]) -> Option<u64> {
+    if index_of(table, name) is .Some(at) { return .Some(at) }
+    for mapping in mappings { if mapping.use_as == use_as { return index_of(table, mapping.field) } }
+    .None
+}
+
+priv fn first_free_number(table: frame.Table, mappings: [ConfigMapping]) -> Option<u64> {
+    for i in 0..table.fields.len() {
+        if table.fields[i].kind == .Number && use_of(table.fields[i], mappings).use_as == .Label { return .Some(i) }
+    }
+    first_index(table, .Number)
+}
+
+priv fn first_index(table: frame.Table, kind: frame.Kind) -> Option<u64> {
+    table.fields.find_index({ field => field.kind == kind })
+}

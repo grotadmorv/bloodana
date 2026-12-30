@@ -10,8 +10,7 @@ What Bloodana covers, checked against the Grafana documentation. A line is marke
 | Units | Engine, 32 units |
 | Thresholds and value mappings | Engine |
 | Expressions: math, reduce, resample, threshold | Engine |
-| Transformations | Engine, 23 of them |
-| Transformations: config from query results, format string, format time, group to nested tables, heatmap, join by labels, lookup fields, prepare time series, smoothing, spatial, time series to table | Not started |
+| Transformations | Engine, 34 of them; not applied to annotations, and lookup only knows countries, US states and airports |
 | Data sources | Not started |
 | Dashboards, nested folders, versions with compare and restore, library panels, playlists, snapshots, annotations, links | Engine, kept in files |
 | Dashboard variables: query, custom, text box, constant, data source, interval, switch, label filters | Engine, label filters are not added to queries by themselves |
@@ -21,7 +20,7 @@ What Bloodana covers, checked against the Grafana documentation. A line is marke
 | Explore | Not started |
 | Alert rule states, pending period, no data, errors, missing series | Engine |
 | Notification policies, grouping, repeat | Engine |
-| Silences, mute and active timings, inhibition | Engine, time zones as a fixed offset |
+| Silences, mute and active timings, inhibition | Engine, with named time zones |
 | Contact points, message templates, rule groups, keep firing for | Not started |
 | Users, roles, teams, service accounts, folder and dashboard permissions, public links | Engine, one organization |
 | Custom roles, LDAP, OAuth | Not started |

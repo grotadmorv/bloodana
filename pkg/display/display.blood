@@ -21,7 +21,7 @@ pub fn Style.plain() -> Style { Style { thresholds: Thresholds.none() } }
 
 pub fn Style.show(style: Style, cell: frame.Cell, low: f64, high: f64) -> Shown {
     let color = match cell {
-        .Number { value } => style.thresholds.color_at(value, style.low ?? low, style.high ?? high)
+        .Number { value } | .Sparkline { value: .Some(value), .. } => style.thresholds.color_at(value, style.low ?? low, style.high ?? high)
         _ => style.thresholds.base
     }
     let mapping = find_mapping(style.mappings, cell)
@@ -35,7 +35,9 @@ pub fn Style.show(style: Style, cell: frame.Cell, low: f64, high: f64) -> Shown 
 priv fn format(style: Style, cell: frame.Cell) -> str {
     match cell {
         .Number { value } => Unit.find(style.unit).show(value, style.decimals)
+        .Sparkline { value, .. } => format(style, frame.Cell.of(value))
         .Null => style.no_value.clone()
+        .Nested { .. } => ""
         .Text { .. } | .Truth { .. } | .Time { .. } => plain_text(cell)
     }
 }

@@ -1,0 +1,3249 @@
+namespace transform
+
+priv const AIRPORTS: str = r#"AAA|NTGA|Anaa Airport|-145.51|-17.353
+AAC|HEAR|El Arish International Airport|33.828|31.055
+AAE|DABB|Annaba Rabah Bitat Airport|7.813|36.827
+AAL|EKYT|Aalborg Airport|9.85|57.095
+AAN|OMAL|Al Ain International Airport|55.609|24.262
+AAP|WALS|Aji Pangeran Tumenggung Pranoto International Airport|117.25|-0.374
+AAR|EKAH|Aarhus Airport|10.618|56.303
+AAT|ZWAT|Altay Xuedu Airport|88.086|47.75
+AAX|SBAX|Romeu Zema Airport|-46.96|-19.563
+AAY|OYGD|Al Ghaydah International Airport|52.174|16.193
+ABA|UNAA|Abakan International Airport|91.385|53.74
+ABB|DNAS|Asaba International Airport|6.665|6.204
+ABD|OIAA|Abadan Ayatollah Jami International Airport|48.23|30.368
+ABE|KABE|Lehigh Valley International Airport|-75.443|40.652
+ABI|KABI|Abilene Regional Airport|-99.682|32.411
+ABJ|DIAP|Félix-Houphouët-Boigny International Airport|-3.926|5.261
+ABK|HAKD|Kebri Dahar Airport|44.241|6.733
+ABL|PAFM|Ambler Airport|-157.855|67.106
+ABQ|KABQ|Albuquerque International Sunport|-106.609|35.04
+ABR|KABR|Aberdeen Regional Airport|-98.422|45.449
+ABS|HEBL|Abu Simbel Airport|31.612|22.376
+ABT|OEBA|King Saud Bin Abdulaziz (Al Baha) Airport|41.636|20.299
+ABV|DNAA|Nnamdi Azikiwe International Airport|7.263|9.007
+ABX|YMAY|Albury Airport|146.959|-36.067
+ABY|KABY|Southwest Georgia Regional Airport|-84.196|31.533
+ABZ|EGPD|Aberdeen International Airport|-2.198|57.202
+ACA|MMAA|General Juan N. Álvarez International Airport|-99.753|16.757
+ACC|DGAA|Kotoka International Airport|-0.167|5.605
+ACE|GCRR|César Manrique-Lanzarote Airport|-13.605|28.945
+ACH|LSZR|Sankt Gallen Altenrhein Airport|9.561|47.485
+ACI|EGJA|Alderney Airport|-2.215|49.706
+ACK|KACK|Nantucket Memorial Airport|-70.06|41.253
+ACT|KACT|Waco Regional Airport|-97.23|31.611
+ACV|KACV|California Redwood Coast-Humboldt County Airport|-124.109|40.978
+ACX|ZUYI|Xingyi Wanfenglin Airport|104.961|25.083
+ACY|KACY|Atlantic City International Airport|-74.578|39.456
+ADB|LTBJ|Adnan Menderes International Airport|27.157|38.292
+ADD|HAAB|Addis Ababa Bole International Airport|38.799|8.978
+ADE|OYAA|Aden International Airport|45.03|12.83
+ADF|LTCP|Adıyaman Airport|38.469|37.731
+ADJ|OJAM|Marka International (Amman Civil) Airport|35.992|31.973
+ADK|PADK|Adak Airport|-176.643|51.884
+ADL|YPAD|Adelaide International Airport|138.533|-34.948
+ADQ|PADQ|Kodiak Airport|-152.494|57.75
+ADU|OITL|Ardabil Airport|48.424|38.326
+ADZ|SKSP|Gustavo Rojas Pinilla International Airport|-81.711|12.584
+AEB|ZGBS|Baise (Bose) Bama Airport|106.96|23.721
+AEP|SABE|Aeroparque Jorge Newbery|-58.416|-34.559
+AER|URSS|Sochi International Airport|39.957|43.45
+AES|ENAL|Ålesund Airport|6.111|62.56
+AEU|OIBA|Abu Musa Island Airport|55.033|25.876
+AEX|KAEX|Alexandria International Airport|-92.547|31.326
+AEY|BIAR|Akureyri International Airport|-18.072|65.657
+AFA|SAMR|Suboficial Ay Santiago Germano Airport|-68.404|-34.588
+AFL|SBAT|Piloto Osvaldo Marques Dias Airport|-56.106|-9.866
+AFZ|OIMS|Sabzevar National Airport|57.595|36.168
+AGA|GMAD|Al Massira Airport|-9.412|30.322
+AGH|ESTA|Ängelholm-Helsingborg Airport|12.847|56.296
+AGP|LEMG|Málaga-Costa del Sol Airport|-4.5|36.678
+AGR|VIAG|Agra Airport / Agra Air Force Station|77.961|27.158
+AGS|KAGS|Augusta Regional At Bush Field|-81.965|33.37
+AGT|SGES|Guaraní International Airport|-54.844|-25.456
+AGU|MMAS|Aguascalientes International Airport|-102.318|21.7
+AGX|VOAT|Agatti Airport|72.176|10.824
+AHA|VEAP|Maa Mahamaya Airport|83.196|22.988
+AHB|OEAB|Abha International Airport|42.657|18.24
+AHE|NTHE|Ahe Airport|-146.257|-14.428
+AHO|LIEA|Alghero-Fertilia Airport|8.291|40.632
+AHU|GMTA|Cherif Al Idrissi Airport|-3.84|35.177
+AIA|KAIA|Alliance Municipal Airport|-102.804|42.053
+AIN|PAWI|Wainwright Airport|-159.995|70.638
+AJA|LFKJ|Ajaccio Napoléon Bonaparte airport|8.803|41.924
+AJF|OESK|Al-Jawf International Airport|40.101|29.783
+AJI|LTCO|Ağrı Airport|43.026|39.656
+AJL|VELP|Lengpui Airport|92.62|23.841
+AJN|FMCV|Ouani Airport|44.43|-12.131
+AJR|ESNX|Arvidsjaur Airport|19.282|65.59
+AJU|SBAR|Aracaju - Santa Maria Airport|-37.073|-10.984
+AKF|HLKF|Kufra Airport|23.314|24.179
+AKJ|RJEC|Asahikawa Airport|142.447|43.671
+AKL|NZAA|Auckland International Airport|174.786|-37.012
+AKN|PAKN|King Salmon Airport|-156.652|58.678
+AKP|PAKP|Anaktuvuk Pass Airport|-151.743|68.134
+AKR|DNAK|Akure Airport|5.301|7.247
+AKU|ZWAK|Aksu Hongqipo Airport|80.292|41.263
+AKX|UATT|Aktobe International Airport|57.204|50.248
+AKY|VYSW|Sittwe Airport|92.871|20.133
+ALA|UAAA|Almaty International Airport|77.043|43.354
+ALB|KALB|Albany International Airport|-73.802|42.748
+ALC|LEAL|Alicante-Elche Miguel Hernández Airport|-0.558|38.282
+ALF|ENAT|Alta Airport|23.372|69.976
+ALG|DAAG|Houari Boumediene Airport|3.215|36.694
+ALH|YABA|Albany Airport|117.809|-34.943
+ALO|KALO|Waterloo Regional Airport|-92.4|42.557
+ALP|OSAP|Aleppo International Airport|37.227|36.181
+ALS|KALS|San Luis Valley Regional Airport/Bergman Field|-105.867|37.435
+ALW|KALW|Walla Walla Regional Airport|-118.288|46.095
+AMA|KAMA|Rick Husband Amarillo International Airport|-101.706|35.218
+AMD|VAAH|Sardar Vallabh Patel International Airport|72.635|23.077
+AMH|HAAM|Arba Minch Airport|37.59|6.039
+AMM|OJAI|Queen Alia International Airport|35.993|31.723
+AMQ|WAPP|Pattimura International Airport|128.089|-3.71
+AMS|EHAM|Amsterdam Airport Schiphol|4.764|52.309
+AMV|ULDD|Amderma Airport|61.557|69.764
+ANC|PANC|Ted Stevens Anchorage International Airport|-149.993|61.179
+ANF|SCFA|Andrés Sabella Gálvez International Airport|-70.445|-23.445
+ANI|PANI|Aniak Airport|-159.543|61.582
+ANR|EBAW|Antwerp International Airport (Deurne)|4.463|51.191
+ANU|TAPA|V. C. Bird International Airport|-61.793|17.137
+ANV|PANV|Anvik Airport|-160.191|62.647
+ANX|ENAN|Andøya Airport, Andenes|16.139|69.295
+AOE|LTBY|Hasan Polatkan Airport|30.519|39.812
+AOG|ZYAS|Anshan Teng'ao Airport / Anshan Air Base|122.854|41.105
+AOI|LIPY|Marche Airport|13.362|43.616
+AOJ|RJSA|Aomori Airport|140.689|40.734
+AOK|LGKP|Karpathos Airport|27.146|35.421
+AOO|KAOO|Altoona Blair County Airport|-78.32|40.296
+AOR|WMKA|Sultan Abdul Halim Airport|100.398|6.19
+APF|KAPF|Naples Municipal Airport|-81.775|26.153
+APL|FQNP|Nampula Airport|39.282|-15.106
+APN|KAPN|Alpena County Regional Airport|-83.56|45.078
+APO|SKLC|Antonio Roldán Betancur Airport|-76.716|7.812
+APW|NSFA|Faleolo International Airport|-172.008|-13.83
+AQA|SBAQ|Araraquara Airport|-48.133|-21.812
+AQG|ZSAQ|Anqing Tianzhushan Airport / Anqing North Air Base|117.05|30.582
+AQI|OEPA|Qaisumah–Hafar Al-Batin International Airport|46.127|28.336
+AQJ|OJAQ|King Hussein International Airport|35.018|29.612
+AQP|SPQU|Rodríguez Ballón International Airport|-71.569|-16.341
+ARC|PARC|Arctic Village Airport|-145.579|68.115
+ARH|ULAA|Talagi Airport|40.717|64.6
+ARI|SCAR|Chacalluta International Airport|-70.339|-18.348
+ARK|HTAR|Arusha Airport|36.633|-3.368
+ARM|YARM|Armidale Airport|151.617|-30.528
+ARN|ESSA|Stockholm-Arlanda Airport|17.929|59.648
+ART|KART|Watertown International Airport|-76.022|43.992
+ARU|SBAU|Araçatuba Airport|-50.425|-21.141
+ARW|LRAR|Arad International Airport|21.264|46.176
+ASB|UTAA|Ashgabat International Airport|58.361|37.987
+ASD|MYAF|Andros Town Airport|-77.796|24.698
+ASE|KASE|Aspen-Pitkin County Airport (Sardy Field)|-106.869|39.223
+ASF|URWA|Astrakhan Narimanovo Boris M. Kustodiev International Airport|48.011|46.283
+ASI|FHAW|RAF Ascension Island|-14.393|-7.97
+ASJ|RJKA|Amami Airport|129.713|28.431
+ASM|HHAS|Asmara International Airport|38.911|15.292
+ASO|HASO|Asosa Airport|34.586|10.019
+ASP|YBAS|Alice Springs Airport|133.903|-23.807
+ASR|LTAU|Kayseri Erkilet International Airport|35.495|38.77
+ASU|SGAS|Silvio Pettirossi International Airport|-57.519|-25.24
+ASV|HKAM|Amboseli Airport|37.253|-2.645
+ASW|HESN|Aswan International Airport|32.82|23.961
+ATC|MYCA|Arthur's Town Airport|-75.674|24.629
+ATH|LGAV|Athens Eleftherios Venizelos International Airport|23.945|37.936
+ATK|PATQ|Atqasuk Edward Burnell Sr Memorial Airport|-157.436|70.467
+ATL|KATL|Hartsfield Jackson Atlanta International Airport|-84.428|33.637
+ATM|SBHT|Altamira Interstate Airport|-52.254|-3.253
+ATQ|VIAR|Sri Guru Ram Das Ji International Airport|74.797|31.71
+ATW|KATW|Appleton International Airport|-88.519|44.259
+ATY|KATY|Watertown Regional Airport|-97.155|44.914
+ATZ|HEAT|Asyut International Airport|31.013|27.046
+AUA|TNCA|Queen Beatrix International Airport|-70.014|12.501
+AUC|SKUC|Santiago Perez Airport|-70.737|7.069
+AUG|KAUG|Augusta State Airport|-69.797|44.321
+AUH|OMAA|Zayed International Airport|54.649|24.441
+AUQ|NTMN|Hiva Oa-Atuona Airport|-139.01|-9.766
+AUR|LFLW|Aurillac airport|2.422|44.891
+AUS|KAUS|Austin Bergstrom International Airport|-97.662|30.198
+AUX|SWGN|Araguaína Airport|-48.241|-7.228
+AVA|ZUAS|Anshun Huangguoshu Airport|105.873|26.261
+AVK|ZMAH|Arvaikheer Airport|102.802|46.25
+AVL|KAVL|Asheville Regional Airport|-82.542|35.435
+AVN|LFMV|Avignon Caumont airport|4.902|43.907
+AVP|KAVP|Wilkes-Barre/Scranton International Airport|-75.724|41.337
+AVR|VAAM|Amravati  Airport|77.718|20.815
+AVV|YMAV|Melbourne Avalon International Airport|144.467|-38.04
+AWA|HALA|Hawassa International Airport|38.396|7.101
+AWK|PWAK|Wake Island Airfield|166.637|19.282
+AWZ|OIAW|Qasem Soleimani International Airport|48.764|31.336
+AXA|TQPF|Clayton J. Lloyd International Airport|-63.054|18.205
+AXD|LGAL|Alexandroupoli Democritus Airport|25.956|40.856
+AXF|ZBAL|Alxa Left Banner Bayanhot Airport|105.584|38.748
+AXJ|RJDA|Amakusa Airport|130.159|32.482
+AXM|SKAR|El Eden Airport|-75.766|4.453
+AXP|MYAP|Spring Point Airport|-73.971|22.442
+AXR|NTGU|Arutua Airport|-146.617|-15.248
+AXT|RJSK|Akita Airport|140.219|39.616
+AXU|HAAX|Axum Airport|38.773|14.147
+AYJ|VEAY|Maharshi Valmiki International Airport|82.164|26.748
+AYP|SPHO|Air Force Colonel Alfredo Mendivil Duarte Airport|-74.204|-13.155
+AYQ|YAYE|Ayers Rock Connellan Airport|130.977|-25.186
+AYT|LTAI|Antalya International Airport|30.801|36.899
+AZA|KIWA|Mesa Gateway Airport|-111.655|33.308
+AZD|OIYY|Shahid Sadooghi Airport|54.277|31.905
+AZN|UZFA|Andijan International Airport|72.294|40.728
+AZO|KAZO|Kalamazoo/Battle Creek International Airport|-85.55|42.232
+AZR|DAUA|Touat-Cheikh Sidi Mohamed Belkebir Airport|-0.186|27.838
+AZS|MDCY|Samaná El Catey International Airport|-69.737|19.269
+BAH|OBBI|Bahrain International Airport|50.638|26.267
+BAL|LTCJ|Batman Airport|41.117|37.929
+BAQ|SKBQ|Ernesto Cortissoz International Airport|-74.781|10.89
+BAR|ZJQH|Qionghai Bo'ao Airport|110.453|19.141
+BAV|ZBOW|Baotou Donghe International Airport|109.997|40.56
+BAX|UNBB|Barnaul Gherman Titov International Airport|83.54|53.361
+BAY|LRBM|Maramureș International Airport|23.464|47.658
+BBA|SCBA|Balmaceda Airport|-71.689|-45.916
+BBI|VEBS|Biju Patnaik International Airport|85.815|20.251
+BBK|FBKE|Kasane International Airport|25.166|-17.832
+BBM|VDBG|Battambang Airport|103.224|13.096
+BBN|WBGZ|Bario Airport|115.479|3.735
+BBO|HCMI|Berbera Airport|44.937|10.385
+BBQ|TAPB|Burton-Nibbs International Airport|-61.798|17.621
+BBU|LRBS|Bucharest Băneasa Aurel Vlaicu International Airport|26.103|44.503
+BCA|MUBA|Gustavo Rizo Airport|-74.506|20.365
+BCD|RPVB|Bacolod-Silay International Airport|123.019|10.776
+BCH|WPEC|Baucau Airport|126.4|-8.486
+BCI|YBAR|Barcaldine Airport|145.302|-23.566
+BCM|LRBC|Bacău George Enescu International  Airport|26.91|46.522
+BCN|LEBL|Josep Tarradellas Barcelona-El Prat Airport|2.078|41.297
+BCO|HABC|Jinka Airport|36.56|5.75
+BCU|DNBC|Sir Abubakar Tafawa Balewa Bauchi State International Airport|9.744|10.483
+BDA|TXKF|L.F. Wade International Airport|-64.678|32.364
+BDB|YBUD|Bundaberg Airport|152.323|-24.905
+BDH|OIBL|Bandar Lengeh International Airport|54.825|26.532
+BDJ|WAOO|Syamsudin Noor International Airport|114.761|-3.44
+BDL|KBDL|Bradley International Airport|-72.688|41.939
+BDO|WICC|Husein Sastranegara International Airport|107.576|-6.901
+BDQ|VABO|Vadodara International Airport|73.226|22.336
+BDS|LIBR|Brindisi Airport|17.947|40.658
+BDT|FZFD|Gbadolite Airport|20.975|4.253
+BDU|ENDU|Bardufoss Airport|18.54|69.056
+BEB|EGPL|Benbecula Airport|-7.363|57.481
+BED|KBED|Laurence G Hanscom Field|-71.289|42.47
+BEF|MNBL|Bluefields Airport|-83.774|11.991
+BEG|LYBE|Belgrade Nikola Tesla Airport|20.309|44.818
+BEJ|WAQT|Kalimarau Airport|117.431|2.148
+BEK|VIBY|Bareilly Air Force Station|79.451|28.422
+BEL|SBBE|Val de Cans/Júlio Cezar Ribeiro International Airport|-48.476|-1.379
+BEM|GMMD|Beni Mellal Airport|-6.316|32.402
+BEN|HLLB|Benina International Airport|20.27|32.097
+BER|EDDB|Berlin Brandenburg Airport|13.502|52.362
+BES|LFRB|Brest Bretagne airport|-4.419|48.448
+BET|PABE|Bethel Airport|-161.838|60.78
+BEU|YBIE|Bedourie Airport|139.46|-24.346
+BEW|FQBR|Beira International Airport|34.908|-19.796
+BEY|OLBA|Beirut Rafic Hariri International Airport|35.487|33.82
+BFD|KBFD|Bradford Regional Airport|-78.64|41.803
+BFF|KBFF|Western Neb. Rgnl/William B. Heilig Airport|-103.596|41.874
+BFI|KBFI|King County International Airport - Boeing Field|-122.3|47.527
+BFJ|ZUBJ|Bijie Feixiong Airport|105.472|27.267
+BFL|KBFL|Meadows Field|-119.057|35.434
+BFN|FABL|Bram Fischer International Airport|26.302|-29.093
+BFS|EGAA|Belfast International Airport|-6.216|54.658
+BFV|VTUO|Buri Ram Airport|103.253|15.229
+BFY|ZSBA|Bengbu Tenghu Airport|117.058|33.166
+BGA|SKBG|Palonegro Airport|-73.185|7.127
+BGC|LPBG|Bragança Airport|-6.707|41.858
+BGF|FEFF|Bangui M'Poko International Airport|18.519|4.398
+BGG|LTCU|Bingöl Airport|40.594|38.86
+BGI|TBPB|Grantley Adams International Airport|-59.491|13.075
+BGM|KBGM|Greater Binghamton/Edwin A Link field|-75.98|42.209
+BGO|ENBR|Bergen Airport, Flesland|5.218|60.293
+BGR|KBGR|Bangor International Airport|-68.827|44.806
+BGW|ORBI|Baghdad International Airport / New Al Muthana Air Base|44.235|33.263
+BGY|LIME|Il Caravaggio International Airport|9.709|45.669
+BHB|KBHB|Hancock County-Bar Harbor Airport|-68.362|44.45
+BHD|EGAC|George Best Belfast City Airport|-5.872|54.618
+BHE|NZWB|Woodbourne Airport|173.87|-41.518
+BHH|OEBH|Bisha Airport|42.621|19.984
+BHI|SAZB|Comandante Espora Airport|-62.169|-38.725
+BHJ|VABJ|Bhuj Airport|69.67|23.288
+BHK|UZSB|Bukhara International Airport|64.482|39.775
+BHM|KBHM|Birmingham-Shuttlesworth International Airport|-86.751|33.563
+BHO|VABP|Raja Bhoj International Airport|77.337|23.288
+BHQ|YBHI|Broken Hill Airport|141.472|-32.001
+BHS|YBTH|Bathurst Airport|149.651|-33.407
+BHU|VABV|Bhavnagar Airport|72.185|21.752
+BHV|OPBW|Bahawalpur Airport|71.718|29.348
+BHX|EGBB|Birmingham Airport|-1.748|52.454
+BHY|ZGBH|Beihai Fucheng Airport|109.294|21.539
+BIA|LFKB|Bastia-Poretta International airport|9.484|42.553
+BIH|KBIH|Eastern Sierra Regional Airport|-118.364|37.373
+BIK|WABB|Frans Kaisiepo Airport|136.108|-1.19
+BIL|KBIL|Billings Logan International Airport|-108.541|45.809
+BIM|MYBS|South Bimini Airport|-79.265|25.7
+BIO|LEBB|Bilbao Airport|-2.911|43.301
+BIQ|LFBZ|Biarritz Pays Basque airport|-1.523|43.468
+BIR|VNVT|Biratnagar Airport|87.264|26.482
+BIS|KBIS|Bismarck Municipal Airport|-100.747|46.773
+BJA|DAAE|Soummam–Abane Ramdane Airport|5.07|36.713
+BJB|OIMN|Bojnord Airport|57.308|37.493
+BJF|ENBS|Båtsfjord Airport|29.693|70.6
+BJL|GBYD|Banjul International Airport|-16.652|13.338
+BJM|HBBA|Bujumbura Melchior Ndadaye International Airport|29.319|-3.324
+BJR|HABD|Bahir Dar Airport|37.322|11.608
+BJV|LTFE|Milas Bodrum International Airport|27.664|37.249
+BJX|MMLO|Guanajuato International Airport|-101.48|20.993
+BJZ|LEBZ|Badajoz Airport|-6.821|38.891
+BKG|KBBG|Branson Airport|-93.201|36.532
+BKI|WBKK|Kota Kinabalu International Airport|116.049|5.933
+BKK|VTBS|Suvarnabhumi Airport|100.747|13.681
+BKN|UTAN|Balkanabat International Airport|54.206|39.681
+BKO|GABS|Modibo Keita International Airport|-7.95|12.534
+BKQ|YBCK|Blackall Airport|145.43|-24.432
+BKS|WIGG|Fatmawati Soekarno Airport|102.339|-3.864
+BKW|KBKW|Raleigh County Memorial Airport|-81.124|37.787
+BLA|SVBC|General José Antonio Anzoategui International Airport|-64.692|10.111
+BLB|MPPA|Panamá Pacífico International Airport|-79.6|8.915
+BLD|KBVU|Boulder City Municipal Airport|-114.859|35.947
+BLE|ESSD|Dala Airport|15.515|60.422
+BLI|KBLI|Bellingham International Airport|-122.538|48.793
+BLJ|DABT|Batna Mostefa Ben Boulaid Airport|6.309|35.752
+BLL|EKBI|Billund Airport|9.157|55.74
+BLQ|LIPE|Bologna Guglielmo Marconi Airport|11.289|44.535
+BLR|VOBL|Kempegowda International Airport Bengaluru|77.706|13.198
+BLV|KBLV|Scott AFB/Midamerica Airport|-89.835|38.545
+BLZ|FWCL|Chileka International Airport|34.972|-15.677
+BMA|ESSB|Stockholm-Bromma Airport|17.942|59.354
+BME|YBRM|Broome International Airport|122.228|-17.949
+BMI|KBMI|Central Illinois Regional Airport at Bloomington-Normal|-88.916|40.477
+BMU|WADB|Sultan Muhammad Salahuddin Airport|118.685|-8.537
+BMV|VVBM|Buon Ma Thuot Airport|108.12|12.668
+BMW|DATM|Bordj Badji Mokhtar Airport|0.927|21.378
+BNA|KBNA|Nashville International Airport|-86.678|36.124
+BND|OIKB|Bandar Abbas International Airport|56.378|27.218
+BNE|YBBN|Brisbane International Airport|153.117|-27.384
+BNI|DNBE|Benin Airport|5.6|6.317
+BNK|YBNA|Ballina Byron Gateway Airport|153.561|-28.833
+BNN|ENBN|Brønnøysund Airport, Brønnøy|12.217|65.461
+BNS|SVBI|Barinas Airport|-70.214|8.615
+BNX|LQBK|Banja Luka International Airport|17.298|44.941
+BOB|NTTB|Bora Bora Airport|-151.751|-16.444
+BOC|MPBO|Bocas del Toro "Isla Colón" International Airport|-82.251|9.341
+BOD|LFBD|Bordeaux–Mérignac Airport|-0.715|44.829
+BOG|SKBO|El Dorado International Airport|-74.147|4.702
+BOH|EGHH|Bournemouth Airport|-1.84|50.78
+BOI|KBOI|Boise Air Terminal/Gowen Field|-116.223|43.564
+BOJ|LBBG|Burgas Airport|27.515|42.57
+BOM|VABB|Chhatrapati Shivaji Maharaj International Airport|72.868|19.089
+BON|TNCB|Flamingo International Airport|-68.269|12.131
+BOO|ENBO|Bodø Airport|14.365|67.269
+BOR|VLBK|Bokeo International Airport|100.165|20.324
+BOS|KBOS|Boston Logan International Airport|-71.008|42.362
+BOY|DFOO|Bobo Dioulasso Airport|-4.331|11.16
+BPE|ZBDH|Qinhuangdao Beidaihe Airport|119.061|39.666
+BPL|ZWBL|Bole Alashankou Airport|82.3|44.895
+BPN|WALL|Sultan Aji Muhammad Sulaiman Sepinggan International Airport|116.895|-1.268
+BPS|SBPS|Porto Seguro International Airport|-39.081|-16.438
+BPT|KBPT|Jack Brooks Regional Airport|-94.021|29.951
+BPX|ZUBD|Qamdo Bangda Airport|97.108|30.554
+BPY|FMNQ|Besalampy Airport|44.482|-16.745
+BQK|KBQK|Brunswick Golden Isles Airport|-81.466|31.259
+BQL|YBOU|Boulia Airport|139.9|-22.913
+BQN|TJBQ|Rafael Hernández International Airport|-67.129|18.495
+BQS|UHBB|Ignatyevo Airport|127.416|50.427
+BQT|UMBB|Brest International Airport|23.897|52.108
+BQU|TVSB|J F Mitchell Airport|-61.262|12.988
+BRC|SAZS|Teniente Luis Candelaria International Airport|-71.158|-41.151
+BRD|KBRD|Brainerd Lakes Regional Airport|-94.13|46.403
+BRE|EDDW|Bremen Airport|8.789|53.047
+BRI|LIBD|Bari Karol Wojtyła International Airport|16.761|41.139
+BRK|YBKE|Bourke Airport|145.952|-30.039
+BRL|KBRL|Southeast Iowa Regional Airport|-91.126|40.783
+BRM|SVBM|Jacinto Lara International Airport|-69.359|10.043
+BRN|LSZB|Bern Airport|7.499|46.913
+BRO|KBRO|Brownsville South Padre Island International Airport|-97.425|25.907
+BRQ|LKTB|Brno-Tuřany Airport|16.694|49.151
+BRR|EGPR|Barra Airport|-7.443|57.023
+BRS|EGGD|Bristol Airport|-2.716|51.382
+BRU|EBBR|Brussels Airport|4.484|50.901
+BRW|PABR|Wiley Post Will Rogers Memorial Airport|-156.766|71.285
+BRX|MDBH|Maria Montez International Airport|-71.12|18.251
+BSA|HCMF|Bender Qassim International Airport|49.139|11.275
+BSB|SBBR|Presidente Juscelino Kubitschek International Airport|-47.921|-15.869
+BSC|SKBS|José Celestino Mutis Airport|-77.395|6.203
+BSD|ZPBS|Baoshan Yunrui Airport|99.168|25.053
+BSG|FGBT|Bata International Airport|9.806|1.905
+BSK|DAUB|Biskra - Mohamed Khider Airport|5.739|34.793
+BSL|LFSB|EuroAirport Basel–Mulhouse–Freiburg|7.521|47.601
+BSO|RPUO|Basco Airport|121.98|20.451
+BSR|ORMM|Basra International Airport|47.662|30.549
+BSZ|UCFM|Manas International Airport|74.478|43.061
+BTC|VCCB|Batticaloa International Airport|81.677|7.705
+BTH|WIDD|Hang Nadim International Airport|104.119|1.121
+BTI|PABA|Barter Island Long Range Radar Station Airport|-143.582|70.134
+BTJ|WITT|Sultan Iskandar Muda International Airport|95.42|5.525
+BTK|UIBB|Bratsk Airport|101.702|56.37
+BTM|KBTM|Bert Mooney Airport|-112.497|45.955
+BTR|KBTR|Baton Rouge Metropolitan Airport|-91.15|30.533
+BTS|LZIB|M. R. Štefánik Airport|17.213|48.17
+BTU|WBGB|Bintulu Airport|113.02|3.124
+BTV|KBTV|Patrick Leahy Burlington International Airport|-73.153|44.472
+BUA|AYBK|Buka Airport|154.673|-5.422
+BUD|LHBP|Budapest Liszt Ferenc International Airport|19.262|47.43
+BUF|KBUF|Buffalo Niagara International Airport|-78.732|42.94
+BUN|SKBU|Gerardo Tobar López Airport|-76.99|3.82
+BUQ|FVJN|Joshua Mqabuko Nkomo International Airport|28.623|-20.016
+BUR|KBUR|Hollywood Burbank/Bob Hope Airport|-118.358|34.203
+BUS|UGSB|Alexander Kartveli Batumi International Airport|41.6|41.609
+BUX|FZKA|Bunia Airport|30.221|1.566
+BUZ|OIBB|Bushehr Airport|50.835|28.945
+BVA|LFOB|Beauvais-Tillé airport|2.113|49.454
+BVB|SBBV|Atlas Brasil Cantanhede International Airport|-60.691|2.846
+BVC|GVBA|Aristides Pereira International Airport|-22.889|16.136
+BVE|LFSL|Brive Souillac airport|1.486|45.04
+BVG|ENBV|Berlevåg Airport|29.034|70.872
+BVH|SBVH|Brigadeiro Camarão Airport|-60.098|-12.694
+BVI|YBDV|Birdsville Airport|139.348|-25.897
+BVJ|USDB|Bovanenkovo Airport|68.334|70.315
+BWA|VNBW|Gautam Buddha International Airport|83.41|27.505
+BWI|KBWI|Baltimore/Washington International Thurgood Marshall Airport|-76.668|39.175
+BWK|LDSB|Brač Airport|16.678|43.284
+BWN|WBSB|Brunei International Airport|114.928|4.944
+BWO|UWSB|Balakovo Airport|47.746|51.858
+BWT|YWYY|Wynyard Airport|145.726|-40.997
+BXH|UAAH|Balkhash Airport|75.005|46.894
+BXR|OIKM|Bam Airport|58.45|29.084
+BXU|RPME|Bancasi Airport|125.479|8.951
+BXY|UAOL|Baikonur Krayniy International Airport|63.211|45.622
+BYK|DIBK|Bouaké Airport|-5.074|7.739
+BYM|MUBY|Carlos Manuel de Cespedes Airport|-76.621|20.396
+BYN|ZMBH|Bayankhongor Airport|100.704|46.163
+BZE|MZBZ|Philip S. W. Goldson International Airport|-88.304|17.54
+BZG|EPBY|Ignacy Jan Paderewski Bydgoszcz Airport|17.978|53.097
+BZI|LTBF|Balıkesir Airport|27.926|39.619
+BZL|VGBR|Barisal Airport|90.301|22.801
+BZN|KBZN|Bozeman Yellowstone International Airport|-111.154|45.779
+BZO|LIPB|Bolzano Airport|11.326|46.459
+BZR|LFMU|Béziers Vias airport|3.354|43.324
+BZV|FCBB|Maya-Maya International Airport|15.253|-4.252
+BZX|ZUBZ|Bazhong Enyang Airport|106.645|31.738
+CAB|FNCA|Cabinda Airport|12.188|-5.598
+CAC|SBCA|Coronel Adalberto Mendes da Silva Airport|-53.501|-25
+CAE|KCAE|Columbia Metropolitan Airport|-81.123|33.938
+CAG|LIEE|Cagliari Elmas Airport|9.054|39.251
+CAH|VVCM|Cà Mau Airport|105.178|9.178
+CAI|HECA|Cairo International Airport|31.397|30.112
+CAJ|SVCN|Canaima Airport|-62.855|6.232
+CAK|KCAK|Akron Canton Regional Airport|-81.442|40.916
+CAL|EGEC|Campbeltown Airport|-5.686|55.437
+CAN|ZGGG|Guangzhou Baiyun International Airport|113.299|23.392
+CAP|MTCH|Cap Haitien International Airport|-72.201|19.726
+CAT|LPCS|Cascais Airport|-9.355|38.725
+CAW|SBCP|Bartolomeu Lisandro Airport|-41.302|-21.698
+CAY|SOCA|Cayenne – Félix Eboué Airport|-52.361|4.82
+CAZ|YCBA|Cobar Airport|145.794|-31.538
+CBB|SLCB|Jorge Wilsterman International Airport|-66.177|-17.421
+CBH|DAOR|Béchar Boudghene Ben Ali Lotfi Airport|-2.27|31.646
+CBO|RPMC|Cotabato (Awang) Airport|124.21|7.165
+CBQ|DNCA|Margaret Ekpo International Airport|8.347|4.976
+CBR|YSCB|Canberra Airport|149.195|-35.307
+CBT|FNCT|Catumbela Airport|13.487|-12.479
+CCC|MUCC|Jardines Del Rey Airport|-78.328|22.461
+CCE|HECP|Capital International Airport|31.84|30.065
+CCF|LFMK|Carcassonne Salvaza Airport|2.306|43.216
+CCJ|VOCL|Calicut International Airport|75.955|11.136
+CCK|YPCC|Cocos (Keeling) Islands Airport|96.834|-12.192
+CCP|SCIE|Carriel Sur International Airport|-73.063|-36.772
+CCR|KCCR|Buchanan Field|-122.057|37.99
+CCS|SVMI|Maiquetía Simón Bolívar International Airport|-66.991|10.602
+CCU|VECC|Netaji Subhash Chandra Bose International Airport|88.448|22.654
+CCZ|MYBC|Chub Cay Airport|-77.881|25.417
+CDB|PACD|Cold Bay Airport|-162.725|55.208
+CDC|KCDC|Cedar City Regional Airport|-113.099|37.701
+CDE|ZBCD|Chengde Puning Airport|118.074|41.123
+CDG|LFPG|Charles de Gaulle International Airport|2.554|49.009
+CDP|VOCP|Kadapa Airport|78.769|14.513
+CDR|KCDR|Chadron Municipal Airport|-103.095|42.838
+CDT|LECH|Castellón-Costa Azahar Airport|0.073|40.214
+CDV|PACV|Merle K (Mudhole) Smith Airport|-145.478|60.492
+CEB|RPVM|Mactan Cebu International Airport|123.98|10.309
+CEC|KCEC|Jack Mc Namara Field Airport|-124.236|41.779
+CED|YCDU|Ceduna Airport|133.71|-32.131
+CEE|ULWC|Cherepovets Airport|38.016|59.274
+CEI|VTCT|Mae Fah Luang - Chiang Rai International Airport|99.883|19.952
+CEK|USCC|Kurchatov Chelyabinsk International Airport|61.505|55.303
+CEN|MMCN|Ciudad Obregón International Airport|-109.833|27.393
+CEZ|KCEZ|Cortez Municipal Airport|-108.628|37.303
+CFE|LFLC|Clermont-Ferrand Auvergne airport|3.169|45.787
+CFG|MUCF|Jaime Gonzalez Airport|-80.414|22.15
+CFK|DAOI|Chlef Aboubakr Belkaid International Airport|1.341|36.217
+CFN|EIDL|Donegal Airport|-8.341|55.044
+CFR|LFRK|Caen Carpiquet airport|-0.455|49.177
+CFS|YCFS|Coffs Harbour Airport|153.116|-30.321
+CFU|LGKR|Corfu Ioannis Kapodistrias International Airport|19.912|39.601
+CGB|SBCY|Várzea Grande–Marechal Rondon International Airport|-56.117|-15.653
+CGD|ZGCD|Changde Taohuayuan Airport|111.64|28.919
+CGH|SBSP|Congonhas–Deputado Freitas Nobre Airport|-46.655|-23.628
+CGI|KCGI|Cape Girardeau Regional Airport|-89.571|37.225
+CGK|WIII|Soekarno-Hatta International Airport|106.656|-6.126
+CGM|RPMH|Camiguin Airport|124.709|9.254
+CGN|EDDK|Cologne Bonn Airport|7.143|50.866
+CGO|ZHCC|Zhengzhou Xinzheng International Airport|113.849|34.526
+CGP|VGEG|Shah Amanat International Airport|91.813|22.25
+CGQ|ZYCC|Changchun Longjia International Airport|125.685|43.996
+CGR|SBCG|Campo Grande Airport|-54.674|-20.47
+CGY|RPMY|Laguindingan International Airport|124.456|8.612
+CHA|KCHA|Chattanooga Metropolitan Airport (Lovell Field)|-85.204|35.035
+CHC|NZCH|Christchurch International Airport|172.532|-43.489
+CHG|ZYCY|Chaoyang Airport|120.435|41.538
+CHH|SPPY|Chachapoyas Airport|-77.856|-6.202
+CHM|SPEO|FAP Lieutenant Jaime Andres de Montreuil Morales Airport|-78.524|-9.15
+CHO|KCHO|Charlottesville Albemarle Airport|-78.453|38.139
+CHQ|LGSA|Chania International Airport|24.151|35.531
+CHS|KCHS|Charleston International Airport|-80.038|32.896
+CHT|NZCI|Inia William Tuuta Memorial Airport|-176.465|-43.812
+CHX|MPCH|Changuinola Captain Manuel Niño International Airport|-82.515|9.459
+CIA|LIRA|Ciampino–G. B. Pastine International Airport|12.595|41.799
+CID|KCID|The Eastern Iowa Airport|-91.711|41.885
+CIF|ZBCF|Chifeng Yulong Airport|118.841|42.16
+CIJ|SLCO|Capitán Aníbal Arab Airport|-68.783|-11.039
+CIT|UAII|Shymkent International Airport|69.476|42.365
+CIU|KCIU|Chippewa County International Airport|-84.462|46.242
+CIW|TVSC|Canouan Airport|-61.342|12.699
+CIX|SPHI|Capitán FAP José A. Quiñones González International Airport|-79.828|-6.789
+CIY|LICB|Comiso Airport|14.609|36.996
+CJA|SPJR|Mayor General FAP Armando Revoredo Iglesias Airport|-78.489|-7.139
+CJB|VOCB|Coimbatore International Airport|77.043|11.03
+CJC|SCCF|El Loa Airport|-68.904|-22.498
+CJJ|RKTU|Cheongju International Airport|127.5|36.716
+CJL|OPCH|Chitral Airport|71.8|35.886
+CJM|VTSE|Chumphon Airport|99.362|10.711
+CJS|MMCS|Abraham González International Airport|-106.429|31.637
+CJU|RKPC|Jeju International Airport|126.493|33.512
+CKB|KCKB|North Central West Virginia Airport|-80.228|39.297
+CKG|ZUCK|Chongqing Jiangbei International Airport|106.652|29.712
+CKH|UESO|Chokurdakh Airport|147.902|70.623
+CKS|SBCJ|Carajás Airport|-50.003|-6.118
+CKY|GUCY|Ahmed Sékou Touré International Airport|-13.612|9.577
+CKZ|LTBH|Çanakkale Airport|26.427|40.138
+CLD|KCRQ|McClellan-Palomar Airport|-117.28|33.128
+CLE|KCLE|Cleveland Hopkins International Airport|-81.85|41.412
+CLJ|LRCL|Avram Iancu Cluj International Airport|23.686|46.786
+CLL|KCLL|Easterwood Field|-96.364|30.589
+CLO|SKCL|Alfonso Bonilla Aragon International Airport|-76.382|3.543
+CLQ|MMIA|Licenciado Miguel de la Madrid International Airport|-103.577|19.277
+CLT|KCLT|Charlotte Douglas International Airport|-80.943|35.214
+CLY|LFKC|Calvi Sainte Catherine Airport|8.793|42.53
+CMA|YCMU|Cunnamulla Airport|145.622|-28.03
+CMB|VCBI|Bandaranaike International Colombo Airport|79.884|7.181
+CME|MMCE|Ciudad del Carmen International Airport|-91.799|18.652
+CMF|LFLB|Chambéry Aix les Bains airport|5.88|45.638
+CMG|SBCR|Corumbá International Airport|-57.673|-19.012
+CMH|KCMH|John Glenn Columbus International Airport|-82.892|39.998
+CMI|KCMI|University of Illinois Willard Airport|-88.276|40.04
+CMN|GMMN|Mohammed V International Airport|-7.59|33.367
+CMU|AYCH|Chimbu Airport|144.971|-6.024
+CMW|MUCM|Ignacio Agramonte International Airport|-77.848|21.42
+CMX|KCMX|Houghton County Memorial Airport|-88.489|47.168
+CNB|YCNM|Coonamble Airport|148.378|-30.981
+CND|LRCK|Mihail Kogălniceanu International Airport|28.488|44.362
+CNF|SBCF|Tancredo Neves International Airport|-43.967|-19.636
+CNJ|YCCY|Cloncurry Airport|140.504|-20.669
+CNM|KCNM|Cavern City Air Terminal|-104.263|32.338
+CNN|VOKN|Kannur International Airport|75.545|11.916
+CNP|BGCO|Neerlerit Inaat Airport|-22.65|70.743
+CNQ|SARC|Corrientes Airport|-58.762|-27.445
+CNS|YBCS|Cairns International Airport|145.749|-16.879
+CNX|VTCC|Chiang Mai International Airport|98.963|18.767
+CNY|KCNY|Canyonlands Regional Airport|-109.755|38.755
+COD|KCOD|Yellowstone Regional Airport|-109.024|44.52
+COK|VOCI|Cochin International Airport|76.401|10.151
+COO|DBBB|Cotonou Cadjehoun International Airport|2.384|6.357
+COQ|ZMCD|Choibalsan Airport|114.647|48.135
+COR|SACO|Ingeniero Aeronáutico Ambrosio L.V. Taravella International Airport|-64.208|-31.312
+COS|KCOS|Colorado Springs Airport|-104.701|38.806
+COU|KCOU|Columbia Regional Airport|-92.22|38.818
+COV|LTDB|Çukurova International Airport|35.071|36.891
+CPC|SAZY|Aviador C. Campos Airport|-71.137|-40.075
+CPD|YCBP|Coober Pedy Airport|134.722|-29.038
+CPE|MMCP|Ingeniero Alberto Acuña Ongay International Airport|-90.5|19.816
+CPH|EKCH|Copenhagen Kastrup Airport|12.656|55.618
+CPO|SCAT|Desierto de Atacama Airport|-70.779|-27.261
+CPR|KCPR|Casper-Natrona County International Airport|-106.462|42.907
+CPT|FACT|Cape Town International Airport|18.604|-33.974
+CPV|SBKG|Presidente João Suassuna Airport|-35.896|-7.27
+CPX|TJCP|Benjamin Rivera Noriega Airport|-65.304|18.313
+CQW|ZUWL|Chongqing Xiannüshan Airport|107.694|29.466
+CRA|LRCV|Craiova International Airport|23.889|44.318
+CRD|SAVC|General Enrique Mosconi International Airport|-67.463|-45.787
+CRI|MYCI|Colonel Hill Airport|-74.182|22.746
+CRK|RPLC|Clark International Airport / Clark Air Base|120.56|15.186
+CRL|EBCI|Brussels South Charleroi Airport|4.46|50.462
+CRM|RPVF|Catarman National Airport|124.635|12.502
+CRP|KCRP|Corpus Christi International Airport|-97.501|27.77
+CRV|LIBC|Crotone Sant'Anna Pythagoras Airport|17.08|38.997
+CRW|KCRW|Yeager Airport|-81.593|38.373
+CRZ|UTAV|Türkmenabat International Airport|63.564|38.931
+CSG|KCSG|Columbus Airport|-84.94|32.516
+CSK|GOGS|Cap Skirring Airport|-16.748|12.395
+CSW|MMSL|Cabo San Lucas International Airport|-109.939|22.949
+CSX|ZGHA|Changsha Huanghua International Airport|113.22|28.189
+CSY|UWKS|Cheboksary Airport|47.347|56.09
+CTA|LICC|Catania-Fontanarossa Airport|15.066|37.467
+CTC|SANC|Coronel Felipe Varela International Airport|-65.751|-28.593
+CTD|MPCE|Alonso Valderrama Airport|-80.41|7.988
+CTG|SKCG|Rafael Nuñez International Airport|-75.513|10.442
+CTL|YBCV|Charleville Airport|146.262|-26.413
+CTM|MMCM|Chetumal International Airport|-88.328|18.505
+CTN|YCKN|Cooktown Airport|145.183|-15.444
+CTS|RJCC|New Chitose Airport|141.69|42.775
+CTU|ZUUU|Chengdu Shuangliu International Airport|103.946|30.558
+CUC|SKCC|Camilo Daza International Airport|-72.511|7.928
+CUE|SECU|Mariscal Lamar Airport|-78.984|-2.889
+CUF|LIMZ|Cuneo International Airport|7.623|44.547
+CUK|MZCK|Caye Caulker Airport|-88.033|17.735
+CUL|MMCL|Bachigualato Federal International Airport|-107.475|24.765
+CUM|SVCU|Antonio José de Sucre Airport|-64.13|10.45
+CUN|MMUN|Cancún International Airport|-86.873|21.041
+CUP|SVCP|General Francisco Bermúdez Airport|-63.262|10.66
+CUQ|YCOE|Coen Airport|143.113|-13.761
+CUR|TNCC|Hato International Airport|-68.96|12.189
+CUU|MMCU|General Roberto Fierro Villalobos International Airport|-105.964|28.703
+CUZ|SPZO|Alejandro Velasco Astete International Airport|-71.939|-13.536
+CVG|KCVG|Cincinnati Northern Kentucky International Airport|-84.668|39.049
+CVM|MMCV|General Pedro Jose Mendez International Airport|-98.956|23.703
+CVN|KCVN|Clovis Municipal Airport|-103.079|34.427
+CVQ|YCAR|Carnarvon Airport|113.666|-24.884
+CWA|KCWA|Central Wisconsin Airport|-89.67|44.777
+CWB|SBCT|Curitiba-Afonso Pena International Airport|-49.176|-25.529
+CWJ|ZPCW|Cangyuan Washan Airport|99.373|23.276
+CWL|EGFF|Cardiff International Airport|-3.343|51.397
+CXB|VGCB|Cox's Bazar Airport|91.963|21.458
+CXI|PLCH|Cassidy International Airport|-157.35|1.986
+CXJ|SBCX|Hugo Cantergiani Regional Airport|-51.188|-29.197
+CXP|WAHL|Tunggul Wulung Airport|109.034|-7.645
+CXR|VVCR|Cam Ranh International Airport / Cam Ranh Air Base|109.219|11.998
+CYA|MTCA|Antoine-Simon International Airport|-73.788|18.271
+CYB|MWCB|Charles Kirkconnell International Airport|-79.883|19.687
+CYC|MZCP|Caye Chapel Airport|-88.045|17.684
+CYI|RCKU|Chiayi Airport|120.391|23.463
+CYO|MUCL|Vilo Acuña International Airport|-81.546|21.617
+CYP|RPVC|Calbayog Airport|124.545|12.073
+CYS|KCYS|Cheyenne Regional Jerry Olson Field|-104.812|41.156
+CYX|UESS|Cherskiy Airport|161.338|68.741
+CYZ|RPUY|Cauayan Airport|121.753|16.93
+CZE|SVCR|José Leonardo Chirinos Airport|-69.681|11.415
+CZH|MZCZ|Corozal Airport|-88.412|18.382
+CZL|DABC|Mohamed Boudiaf International Airport|6.62|36.276
+CZM|MMCZ|Cozumel International Airport|-86.929|20.515
+CZS|SBCZ|Cruzeiro do Sul Airport|-72.77|-7.6
+CZU|SKCZ|Las Brujas Airport|-75.286|9.333
+CZX|ZSCG|Changzhou Benniu International Airport|119.775|31.92
+DAB|KDAB|Daytona Beach International Airport|-81.059|29.183
+DAC|VGHS|Hazrat Shahjalal International Airport|90.398|23.843
+DAD|VVDN|Da Nang International Airport|108.199|16.044
+DAL|KDAL|Dallas Love Field|-96.848|32.845
+DAM|OSDI|Damascus International Airport|36.516|33.411
+DAR|HTDA|Julius Nyerere International Airport|39.207|-6.873
+DAT|ZBDT|Datong Yungang International Airport|113.481|40.061
+DAU|AYDU|Daru Airport|143.208|-9.087
+DAV|MPDA|Enrique Malek International Airport|-82.436|8.389
+DAY|KDAY|James M. Cox Dayton International Airport|-84.219|39.902
+DBB|HEAL|El Alamein International Airport|28.462|30.924
+DBC|ZYBA|Baicheng Chang'an Airport|123.02|45.505
+DBO|YSDU|Dubbo City Regional Airport|148.575|-32.217
+DBQ|KDBQ|Dubuque Regional Airport|-90.71|42.402
+DBR|VEDH|Darbhanga Airport|85.917|26.193
+DBV|LDDU|Dubrovnik Ruđer Bošković Airport|18.266|42.562
+DCA|KDCA|Ronald Reagan Washington National Airport|-77.038|38.852
+DCF|TDCF|Canefield Airport|-61.392|15.337
+DCM|LFCK|Castres Mazamet Airport|2.289|43.556
+DCY|ZUDC|Daocheng Yading Airport|100.06|29.316
+DDC|KDDC|Dodge City Regional Airport|-99.966|37.763
+DDG|ZYDD|Dandong Langtou International Airport|124.287|40.025
+DDR|ZUDR|Shigatse Tingri Airport|86.798|28.605
+DEA|OPDG|Dera Ghazi Khan Airport|70.486|29.961
+DEB|LHDC|Debrecen International Airport|21.616|47.489
+DEC|KDEC|Decatur Airport|-88.866|39.835
+DED|VIDN|Dehradun Jolly Grant Airport|78.177|30.189
+DEF|OIAD|Dezful Airport|48.398|32.434
+DEL|VIDP|Indira Gandhi International Airport|77.095|28.556
+DEN|KDEN|Denver International Airport|-104.674|39.86
+DFW|KDFW|Dallas Fort Worth International Airport|-97.038|32.897
+DGA|MZPB|Dangriga Airport|-88.231|16.983
+DGO|MMDO|General Guadalupe Victoria International Airport|-104.528|24.125
+DGT|RPVD|Sibulan Airport|123.302|9.334
+DHM|VIGG|Kangra Airport|76.263|32.165
+DHN|KDHN|Dothan Regional Airport|-85.45|31.321
+DHX|WARD|Dhoho International Airport|111.947|-7.75
+DIB|VEMN|Dibrugarh Airport|95.017|27.484
+DIE|FMNA|Arrachart Airport|49.292|-12.349
+DIG|ZPDQ|Diqing Shangri-La Airport|99.677|27.794
+DIK|KDIK|Dickinson Theodore Roosevelt Regional Airport|-102.802|46.798
+DIL|WPDL|Presidente Nicolau Lobato International Airport|125.525|-8.547
+DIN|VVDB|Dien Bien Phu Airport|103.008|21.397
+DIR|HADR|Aba Tenna Dejazmach Yilma International Airport|41.855|9.624
+DIY|LTCC|Diyarbakır Airport|40.201|37.894
+DJE|DTTJ|Djerba Zarzis International Airport|10.777|33.875
+DJG|DAAJ|Tiska Djanet Airport|9.464|24.285
+DJJ|WAJJ|Dortheys Hiyo Eluay International Airport|140.52|-2.58
+DJT|KDJT|President Donald J. Trump International Airport|-80.096|26.683
+DKA|DNKT|Umaru Musa Yar'adua Airport|7.66|13.008
+DLA|FKKD|Douala International Airport|9.719|4.006
+DLC|ZYTL|Dalian Zhoushuizi International Airport|121.538|38.966
+DLE|LFGJ|Dole Tavaux Airport|5.428|47.039
+DLG|PADL|Dillingham Airport|-158.505|59.045
+DLH|KDLH|Duluth International Airport|-92.199|46.842
+DLI|VVDL|Lien Khuong Airport|108.367|11.751
+DLM|LTBS|Dalaman International Airport|28.793|36.713
+DLU|ZPDL|Dali Fengyi Airport|100.319|25.649
+DLZ|ZMDZ|Dalanzadgad Airport|104.368|43.609
+DMB|UADD|Taraz International Airport|71.304|42.854
+DME|UUDD|Domodedovo International Airport|37.906|55.409
+DMK|VTBD|Don Mueang International Airport|100.607|13.913
+DMM|OEDF|King Fahd International Airport|49.798|26.469
+DMU|VEMR|Dimapur Airport|93.771|25.884
+DND|EGPN|Dundee Airport|-3.026|56.452
+DNH|ZLDH|Dunhuang Mogao International Airport|94.813|40.162
+DNZ|LTAY|Çardak Airport|29.701|37.786
+DOD|HTDO|Dodoma Airport|35.756|-6.171
+DOG|HSDN|Dongola Airport|30.43|19.154
+DOH|OTHH|Hamad International Airport|51.608|25.273
+DOL|LFRG|Deauville Normandie airport|0.154|49.365
+DOM|TDPD|Douglas-Charles Airport|-61.301|15.547
+DOV|KDOV|Dover Civil Air Terminal/Dover Air Force Base|-75.466|39.13
+DOY|ZSDY|Dongying Shengli Airport|118.79|37.501
+DPL|RPMG|Dipolog Airport|123.342|8.602
+DPO|YDPO|Devonport Airport|146.43|-41.17
+DPS|WADD|Denpasar I Gusti Ngurah Rai International Airport|115.167|-8.748
+DQM|OODQ|Duqm International Airport|57.634|19.502
+DRG|PADE|Deering Airport|-162.767|66.069
+DRO|KDRO|Durango La Plata County Airport|-107.754|37.152
+DRP|RPLK|Bicol International Airport|123.677|13.112
+DRS|EDDC|Dresden Airport|13.768|51.134
+DRW|YPDN|Darwin International Airport / RAAF Darwin|130.882|-12.415
+DSI|KDTS|Destin Executive Airport|-86.471|30.4
+DSM|KDSM|Des Moines International Airport|-93.657|41.534
+DSN|ZBDS|Ordos Ejin Horo International Airport|109.86|39.494
+DSO|ZKSD|Sondok Airport|127.474|39.745
+DSS|GOBD|Blaise Diagne International Airport|-17.073|14.671
+DSY|VDDS|Dara Sakor International Airport|103.227|10.914
+DTM|EDLW|Dortmund Airport|7.612|51.518
+DTU|ZYDU|Wudalianchi Dedu Airport|126.128|48.441
+DTW|KDTW|Detroit Metropolitan Wayne County Airport|-83.354|42.214
+DUB|EIDW|Dublin Airport|-6.262|53.429
+DUD|NZDN|Dunedin International Airport|170.198|-45.929
+DUE|FNDU|Dundo Airport|20.819|-7.401
+DUJ|KDUJ|DuBois Regional Airport|-78.899|41.178
+DUM|WIBD|Pinang Kampai Airport|101.433|1.609
+DUR|FALE|King Shaka International Airport|31.118|-29.613
+DUS|EDDL|Düsseldorf Airport|6.767|51.29
+DUT|PADU|Tom Madsen (Dutch Harbor) Airport|-166.545|53.899
+DVL|KDVL|Devils Lake Regional Airport|-98.909|48.115
+DVO|RPMD|Francisco Bangoy International Airport|125.646|7.126
+DWC|OMDW|Al Maktoum International Airport|55.162|24.896
+DWD|OEDM|Dawadmi Domestic Airport|44.121|24.45
+DXB|OMDB|Dubai International Airport|55.371|25.25
+DXN|VIND|Noida International Airport|77.612|28.18
+DYG|ZGDY|Zhangjiajie Hehua International Airport|110.443|29.105
+DYR|UHMA|Ugolny Yuri Ryktheu Airport|177.741|64.735
+DYU|UTDD|Dushanbe International Airport|68.823|38.544
+DZA|FMCZ|Dzaoudzi Pamandzi International Airport|45.282|-12.809
+DZH|ZUDA|Dazhou Jinya Airport|107.436|31.049
+DZN|UAKD|Zhezkazgan National Airport|67.738|47.709
+EAM|OENG|Najran Domestic Airport|44.419|17.611
+EAR|KEAR|Kearney Regional Airport|-99.007|40.727
+EAS|LESO|San Sebastián Airport|-1.791|43.356
+EAT|KEAT|Pangborn Memorial Airport|-120.207|47.399
+EAU|KEAU|Chippewa Valley Regional Airport|-91.484|44.866
+EAX|SMEG|Eduard Alexander Gummels Airport|-55.19|5.864
+EBA|LIRJ|Marina di Campo Airport|10.24|42.761
+EBB|HUEN|Entebbe International Airport|32.444|0.042
+EBD|HSOB|El-Obeid Airport|30.233|13.153
+EBJ|EKEB|Esbjerg Airport|8.553|55.526
+EBL|ORER|Erbil International Airport|43.947|36.236
+ECN|LCEN|Ercan International Airport|33.507|35.153
+ECP|KECP|Northwest Florida Beaches International Airport|-85.795|30.357
+EDI|EGPH|Edinburgh Airport|-3.372|55.95
+EDL|HKEL|Eldoret International Airport|35.239|0.404
+EDO|LTFD|Balıkesir Koca Seyit Airport|27.01|39.553
+EFL|LGKF|Kefalonia International Airport "Anna Pollatou"|20.5|38.12
+EGC|LFBE|Bergerac Dordogne-Périgord airport|0.519|44.825
+EGE|KEGE|Eagle County Regional Airport|-106.918|39.643
+EGS|BIEG|Egilsstaðir Airport|-14.401|65.283
+EGX|PAII|Egegik Airport|-157.375|58.184
+EHU|ZHEC|Ezhou Huahu International Airport|115.039|30.341
+EIE|UNII|Yeniseysk Airport|92.113|58.474
+EIN|EHEH|Eindhoven Airport|5.375|51.45
+EIS|TUPJ|Terrance B. Lettsome International Airport|-64.542|18.445
+EJA|SKEJ|Yariguíes Airport|-73.807|7.024
+EJH|OEWJ|Al Wajh Domestic Airport|36.476|26.199
+EKO|KEKO|Elko Regional Airport|-115.792|40.825
+ELC|YELD|Elcho Island Airport|135.571|-12.019
+ELD|KELD|South Arkansas Regional Airport at Goodwin Field|-92.813|33.221
+ELF|HSFS|El Fasher Airport|25.325|13.615
+ELG|DAUE|El Golea Airport|2.862|30.581
+ELH|MYEH|North Eleuthera Airport|-76.681|25.476
+ELM|KELM|Elmira Corning Regional Airport|-76.892|42.16
+ELP|KELP|El Paso International Airport|-106.376|31.81
+ELQ|OEGS|Prince Naif bin Abdulaziz International Airport|43.774|26.303
+ELS|FAEL|King Phalo Airport|27.826|-33.036
+ELU|DAUO|Guemar Airport - مطار قمار بالوادي|6.777|33.511
+EMA|EGNX|East Midlands Airport|-1.328|52.831
+EMD|YEML|Emerald Airport|148.179|-23.567
+EMK|PAEM|Emmonak Airport|-164.491|62.786
+ENA|PAEN|Kenai Municipal Airport|-151.245|60.571
+ENF|EFET|Enontekio Airport|23.424|68.363
+ENH|ZHES|Enshi Xujiaping Airport|109.485|30.32
+ENO|SGEN|Teniente Ramon A. Ayub Gonzalez International Airport|-55.838|-27.228
+ENU|DNEN|Akanu Ibiam International Airport|7.56|6.474
+ENY|ZLYA|Yan'an Nanniwan Airport|109.464|36.479
+EOH|SKMD|Enrique Olaya Herrera Airport|-75.591|6.22
+EOI|EGED|Eday Airport|-2.772|59.191
+EPR|YESP|Esperance Airport|121.823|-33.684
+EPU|EEPU|Pärnu Airport|24.473|58.419
+EQS|SAVE|Esquel Brigadier Antonio Parodi International Airport|-71.14|-42.908
+ERC|LTCD|Erzincan Airport|39.527|39.71
+ERF|EDDE|Erfurt-Weimar Airport|10.961|50.978
+ERH|GMFK|Moulay Ali Cherif Airport|-4.398|31.948
+ERI|KERI|Erie International Tom Ridge Field|-80.174|42.083
+ERL|ZBER|Erenhot Saiwusu International Airport|112.091|43.424
+ERS|FYWE|Eros Airport|17.079|-22.605
+ERZ|LTCE|Erzurum International Airport|41.17|39.957
+ESB|LTAC|Esenboğa International Airport|32.995|40.128
+ESC|KESC|Delta County Airport|-87.089|45.723
+ESD|KORS|Orcas Island Airport|-122.91|48.708
+ESL|URWI|Elista Airport|44.331|46.374
+ESM|SETN|Carlos Concha Torres International Airport|-79.627|0.979
+ESR|SCES|Ricardo García Posada Airport|-69.765|-26.311
+ESU|GMMI|Essaouira-Mogador Airport|-9.682|31.397
+ETM|LLER|Ramon International Airport|35.014|29.727
+ETR|SERO|Santa Rosa - Artillery Colonel Victor Larrea International Airport|-79.997|-3.442
+ETZ|LFJL|Metz-Nancy-Lorraine Airport|6.251|48.982
+EUG|KEUG|Eugene Airport|-123.212|44.125
+EUN|GMML|Laayoune Hassan I International Airport|-13.225|27.142
+EUX|TNCE|F. D. Roosevelt Airport|-62.979|17.497
+EVE|ENEV|Harstad/Narvik Airport|16.678|68.491
+EVN|UDYZ|Zvartnots International Airport|44.398|40.149
+EVV|KEVV|Evansville Regional Airport|-87.532|38.037
+EWB|KEWB|New Bedford Regional Airport|-70.957|41.676
+EWN|KEWN|Coastal Carolina Regional Airport|-77.043|35.073
+EWR|KEWR|Newark Liberty International Airport|-74.171|40.689
+EXT|EGTE|Exeter International Airport|-3.414|50.734
+EYK|USHQ|Beloyarskiy Airport|66.699|63.687
+EYP|SKYP|El Alcaravan - Yopal Airport|-72.384|5.319
+EYW|KEYW|Key West International Airport|-81.76|24.556
+EZE|SAEZ|Ezeiza International Airport - Ministro Pistarini|-58.536|-34.822
+EZS|LTCA|Elazığ Airport|39.283|38.598
+FAE|EKVG|Vágar Airport|-7.276|62.063
+FAI|PAFA|Fairbanks International Airport|-147.856|64.815
+FAO|LPFR|Faro - Gago Coutinho International Airport|-7.971|37.016
+FAR|KFAR|Hector International Airport|-96.816|46.921
+FAT|KFAT|Fresno Yosemite International Airport|-119.718|36.776
+FAV|NTGF|Fakarava Airport|-145.658|-16.055
+FAY|KFAY|Fayetteville Regional Airport - Grannis Field|-78.88|34.991
+FBM|FZQA|Lubumbashi International Airport|27.531|-11.591
+FCA|KGPI|Glacier Park International Airport|-114.256|48.311
+FCN|ETMN|Sea-Airport Cuxhaven/Nordholz / Nordholz Naval Airbase|8.659|53.768
+FCO|LIRF|Rome–Fiumicino Leonardo da Vinci International Airport|12.252|41.805
+FDF|TFFF|Martinique Aimé Césaire International Airport|-61.003|14.591
+FDH|EDNY|Bodensee Airport Friedrichshafen|9.511|47.671
+FDU|FZBO|Bandundu Airport|17.382|-3.311
+FEG|UZFF|Fergana International Airport|71.745|40.359
+FEN|SBFN|Fernando de Noronha Airport|-32.423|-3.855
+FEZ|GMFF|Fes Saïss International Airport|-4.978|33.927
+FGU|NTGB|Fangatau Airport|-140.888|-15.82
+FIH|FZAA|Ndjili International Airport|15.445|-4.386
+FIZ|YFTZ|Fitzroy Crossing Airport|125.56|-18.184
+FJR|OMFJ|Fujairah International Airport|56.328|25.108
+FKB|EDSB|Karlsruhe Baden-Baden Airport|8.081|48.779
+FKI|FZIC|Bangoka International Airport|25.338|0.482
+FKQ|WASF|Fakfak Airport|132.267|-2.921
+FKS|RJSF|Fukushima Airport|140.431|37.227
+FLA|SKFL|Gustavo Artunduaga Paredes Airport|-75.564|1.589
+FLG|KFLG|Flagstaff Pulliam Airport|-111.67|35.14
+FLL|KFLL|Fort Lauderdale Hollywood International Airport|-80.153|26.073
+FLN|SBFL|Hercílio Luz International Airport|-48.553|-27.67
+FLO|KFLO|Florence Regional Airport|-79.724|34.185
+FLR|LIRQ|Florence Airport, Peretola|11.203|43.809
+FLW|LPFL|Flores Airport|-31.131|39.455
+FLZ|WIMS|Dr. Ferdinand Lumban Tobing Airport|98.887|1.557
+FMA|SARF|Formosa National Airport|-58.228|-26.213
+FMI|FZRF|Kalemie Airport|29.25|-5.876
+FMM|EDJA|Memmingen Allgau Airport|10.238|47.988
+FMO|EDDG|Münster Osnabrück Airport|7.688|52.134
+FNA|GFLL|Lungi International Airport|-13.195|8.616
+FNC|LPMA|Cristiano Ronaldo International Airport|-16.775|32.698
+FNI|LFTW|Nîmes-Arles-Camargue Airport|4.416|43.757
+FNJ|ZKPY|Pyongyang Sunan International Airport|125.67|39.224
+FNT|KFNT|Bishop International Airport|-83.743|42.969
+FOC|ZSFZ|Fuzhou Changle International Airport|119.673|25.929
+FOD|KFOD|Fort Dodge Regional Airport|-94.191|42.553
+FOG|LIBF|Foggia Gino Lisa Airport|15.535|41.434
+FON|MRAN|La Fortuna Arenal Airport|-84.579|10.469
+FOR|SBFZ|Pinto Martins International Airport|-38.533|-3.776
+FPO|MYGF|Grand Bahama International Airport|-78.696|26.558
+FRA|EDDF|Frankfurt Main Airport|8.558|50.027
+FRD|KFHR|Friday Harbor Airport|-123.025|48.524
+FRL|LIPK|Forlì-Luigi Ridolfi International Airport|12.07|44.195
+FRO|ENFL|Florø Airport|5.025|61.584
+FRS|MGMM|Mundo Maya International Airport|-89.866|16.914
+FRW|FBPM|Phillip Gaonwe Matante International Airport|27.469|-21.159
+FSC|LFKF|Figari Sud-Corse Airport|9.097|41.502
+FSD|KFSD|Sioux Falls Regional Airport|-96.741|43.585
+FSM|KFSM|Fort Smith Regional Airport|-94.367|35.337
+FSP|LFVP|Saint-Pierre Pointe-Blanche Airport|-56.175|46.763
+FSZ|RJNS|Mount Fuji Shizuoka Airport|138.191|34.795
+FTE|SAWC|El Calafate - Commander Armando Tola International Airport|-72.053|-50.28
+FTU|FMSD|Tôlanaro Airport|46.956|-25.038
+FTW|KFTW|Fort Worth Meacham International Airport|-97.361|32.82
+FUE|GCFV|Fuerteventura Airport|-13.864|28.453
+FUG|ZSFY|Fuyang Xiguan Airport|115.734|32.882
+FUJ|RJFE|Fukue Airport|128.833|32.666
+FUK|RJFF|Fukuoka Airport|130.451|33.586
+FUN|NGFU|Funafuti International Airport|179.197|-8.524
+FUO|ZGFS|Foshan Shadi Airport|113.071|23.082
+FWA|KFWA|Fort Wayne International Airport|-85.194|40.979
+FYJ|ZYFY|Fuyuan Dongji Airport|134.363|48.197
+FYN|ZWFY|Fuyun Koktokay Airport|89.512|46.804
+FYU|PFYU|Fort Yukon Airport|-145.25|66.572
+GAJ|RJSC|Yamagata Airport|140.371|38.412
+GAL|PAGA|Edward G. Pitka Sr Airport|-156.937|64.736
+GAM|PAGM|Gambell Airport|-171.733|63.768
+GAN|VRMG|Gan International Airport|73.153|-0.693
+GAQ|GAGO|Gao International Airport|-0.005|16.248
+GAU|VEGT|Lokpriya Gopinath Bordoloi International Airport|91.585|26.107
+GAY|VEGY|Gaya Airport|84.951|24.744
+GBB|UBBQ|Gabala International Airport|47.725|40.809
+GBE|FBSK|Sir Seretse Khama International Airport|25.918|-24.555
+GBJ|TFFM|Marie-Galante Airport|-61.27|15.869
+GCC|KGCC|Northeast Wyoming Regional Airport|-105.539|44.349
+GCH|OIAH|Gachsaran Airport|50.834|30.334
+GCI|EGJB|Guernsey Airport|-2.602|49.435
+GCK|KGCK|Garden City Regional Airport|-100.724|37.928
+GCM|MWCR|Owen Roberts International Airport|-81.358|19.293
+GCN|KGCN|Grand Canyon National Park Airport|-112.147|35.952
+GDB|VAGD|Gondia Airport|80.29|21.527
+GDE|HAGO|Gode Airport|43.579|5.935
+GDL|MMGL|Guadalajara International Airport|-103.31|20.523
+GDN|EPGD|Gdańsk Lech Wałęsa Airport|18.466|54.378
+GDQ|HAGN|Gondar Airport|37.434|12.52
+GDT|MBGT|JAGS McCartney International Airport|-71.142|21.445
+GDV|KGDV|Dawson Community Airport|-104.807|47.138
+GDX|UHMM|Sokol Airport|150.72|59.911
+GDZ|URKG|Gelendzhik Airport|38.012|44.582
+GEA|NWWM|Nouméa Magenta Airport|166.473|-22.258
+GEG|KGEG|Spokane International Airport|-117.534|47.62
+GEL|SBNM|Santo Ângelo Airport|-54.17|-28.283
+GEM|FGMY|President Obiang Nguema International Airport|11.025|1.676
+GEO|SYCJ|Cheddi Jagan International Airport|-58.254|6.499
+GER|MUNG|Rafael Cabrera Airport|-82.784|21.835
+GES|RPMR|General Santos International Airport|125.096|6.057
+GET|YGEL|Geraldton Airport|114.707|-28.796
+GEV|ESNG|Gällivare Airport|20.815|67.132
+GFF|YGTH|Griffith Airport|146.067|-34.251
+GFK|KGFK|Grand Forks International Airport|-97.176|47.949
+GGG|KGGG|East Texas Regional Airport|-94.712|32.384
+GGT|MYEF|Exuma International Airport|-75.878|23.563
+GGW|KGGW|Glasgow Valley County Airport Wokal Field|-106.615|48.213
+GHA|DAUG|Noumérat - Moufdi Zakaria Airport|3.794|32.384
+GHB|MYEM|Governor's Harbour Airport|-76.331|25.285
+GHV|LRBV|Brașov-Ghimbav International Airport|25.523|45.706
+GIB|LXGB|Gibraltar Airport|-5.35|36.152
+GID|HBBE|Gitega Airport|29.911|-3.417
+GIG|SBGL|Rio de Janeiro Galeão – Tom Jobim International Airport|-43.251|-22.81
+GIL|OPGT|Gilgit Airport|74.334|35.919
+GIS|NZGS|Gisborne Airport|177.978|-38.663
+GIZ|OEGN|Jizan Regional Airport / King Abdullah bin Abdulaziz Airport|42.586|16.901
+GJA|MHNJ|La Laguna Airport|-85.907|16.445
+GJL|DAAV|Jijel Ferhat Abbas Airport|5.874|36.794
+GJT|KGJT|Grand Junction Regional Airport|-108.529|39.127
+GKA|AYGA|Goroka Airport|145.392|-6.082
+GKN|PAGK|Gulkana Airport|-145.455|62.156
+GLA|EGPF|Glasgow Airport|-4.433|55.872
+GLF|MRGF|Golfito Airport|-83.182|8.654
+GLH|KGLH|Mid Delta Regional Airport|-90.986|33.483
+GLT|YGLA|Gladstone Airport|151.225|-23.87
+GMA|FZFK|Gemena Airport|19.771|3.235
+GMB|HAGM|Gambela Airport|34.563|8.129
+GME|UMGG|Gomel Airport|31.017|52.527
+GMO|DNGO|Gombe Lawanti International Airport|10.9|10.299
+GMP|RKSS|Seoul Gimpo International Airport|126.791|37.558
+GMQ|ZLGL|Golog Maqên Airport|100.301|34.418
+GMR|NTGJ|Totegegie Airport|-134.89|-23.08
+GNB|LFLS|Grenoble Alpes Isère Airport|5.329|45.363
+GND|TGPY|Maurice Bishop International Airport|-61.785|12.004
+GNJ|UBBG|Ganja International Airport|46.32|40.739
+GNS|WIMB|Binaka Airport|97.705|1.166
+GNV|KGNV|Gainesville Regional Airport|-82.272|29.69
+GNY|LTCS|Şanlıurfa GAP Airport|38.896|37.446
+GOA|LIMJ|Genoa Cristoforo Colombo Airport|8.841|44.412
+GOH|BGGH|Nuuk International Airport|-51.679|64.191
+GOI|VOGO|Goa Dabolim International Airport|73.833|15.38
+GOJ|UWGG|Nizhny Novgorod / Strigino International Airport|43.785|56.227
+GOM|FZNA|Goma International Airport|29.238|-1.667
+GOP|VEGK|Gorakhpur Airport|83.45|26.74
+GOQ|ZLGM|Golmud Airport|94.786|36.401
+GOT|ESGG|Göteborg Landvetter Airport|12.28|57.663
+GOU|FKKR|Garoua International Airport|13.372|9.335
+GOV|YPGV|Gove Airport|136.818|-12.269
+GOX|VOGA|Manohar International Airport|73.861|15.744
+GPA|LGRX|Patras Araxos Agamemnon Airport|21.426|38.151
+GPI|SKGP|Guapi Airport|-77.898|2.57
+GPS|SEGS|Seymour Galapagos Ecological Airport|-90.266|-0.454
+GPT|KGPT|Gulfport Biloxi International Airport|-89.07|30.406
+GRB|KGRB|Austin Straubel International Airport|-88.131|44.483
+GRI|KGRI|Central Nebraska Regional Airport|-98.31|40.967
+GRJ|FAGG|George Airport|22.379|-34.006
+GRK|KGRK|Killeen Regional Airport / Robert Gray Army Airfield|-97.829|31.067
+GRO|LEGE|Girona-Costa Brava Airport|2.762|41.905
+GRQ|EHGG|Groningen Airport Eelde|6.578|53.119
+GRR|KGRR|Gerald R. Ford International Airport|-85.523|42.881
+GRU|SBGR|São Paulo/Guarulhos–Governor André Franco Montoro International Airport|-46.47|-23.431
+GRV|URMG|Akhmat Kadyrov Grozny International Airport|45.7|43.388
+GRW|LPGR|Graciosa Airport|-28.03|39.092
+GRX|LEGR|F.G.L. Airport Granada-Jaén Airport|-3.777|37.189
+GRY|BIGR|Grímsey Airport|-18.017|66.546
+GRZ|LOWG|Graz Airport|15.44|46.991
+GSM|OIKQ|Qeshm International Airport|55.902|26.755
+GSO|KGSO|Piedmont Triad International Airport|-79.937|36.099
+GSP|KGSP|Greenville-Spartanburg International Airport|-82.219|34.896
+GST|PAGS|Gustavus Airport|-135.707|58.425
+GSV|UWSG|Gagarin International Airport|46.171|51.713
+GTE|YGTE|Groote Eylandt Airport|136.459|-13.972
+GTF|KGTF|Great Falls International Airport|-111.371|47.482
+GTR|KGTR|Golden Triangle Regional Airport|-88.591|33.45
+GUA|MGGT|La Aurora International Airport|-90.528|14.583
+GUC|KGUC|Gunnison Crested Butte Regional Airport|-106.935|38.535
+GUM|PGUM|Antonio B. Won Pat International Airport|144.797|13.485
+GUP|KGUP|Gallup Municipal Airport|-108.788|35.512
+GUR|AYGN|Gurney Airport|150.334|-10.311
+GUW|UATG|Atyrau International Airport|51.82|47.121
+GVA|LSGG|Geneva International Airport|6.109|46.238
+GVR|SBGV|Coronel Altino Machado Airport|-41.983|-18.896
+GWD|OPGW|New Gwadar International Airport|62.499|25.297
+GWL|VIGR|Gwalior Airport|78.228|26.293
+GWT|EDXW|Westerland Sylt Airport|8.34|54.913
+GXF|OYSY|Seiyun Hadhramaut International Airport|48.788|15.966
+GXG|FNNG|Negage Airport|15.288|-7.755
+GXH|ZLXH|Gannan Xiahe Airport|102.622|34.819
+GYA|SLGM|Guayaramerín Airport|-65.381|-10.889
+GYD|UBBB|Heydar Aliyev International Airport|50.051|40.473
+GYE|SEGU|José Joaquín de Olmedo International Airport|-79.884|-2.157
+GYM|MMGM|General José María Yáñez International Airport|-110.925|27.969
+GYN|SBGO|Santa Genoveva International Airport|-49.221|-16.632
+GYS|ZUGU|Guangyuan Panlong Airport|105.695|32.39
+GYU|ZLGY|Guyuan Liupanshan Airport|106.217|36.079
+GYY|KGYY|Gary/Chicago International Airport|-87.413|41.617
+GZP|LTFG|Gazipaşa-Alanya Airport|32.297|36.299
+GZT|LTAJ|Gaziantep Oğuzeli International Airport|37.479|36.947
+HAC|RJTH|Hachijojima Airport|139.786|33.115
+HAD|ESMT|Halmstad Airport|12.82|56.691
+HAH|FMCH|Prince Said Ibrahim International Airport|43.272|-11.534
+HAJ|EDDV|Hannover Airport|9.685|52.461
+HAK|ZJHK|Haikou Meilan International Airport|110.459|19.935
+HAM|EDDH|Hamburg Helmut Schmidt Airport|9.988|53.63
+HAN|VVNB|Noi Bai International Airport|105.807|21.221
+HAQ|VRMH|Hanimaadhoo International Airport|73.167|6.743
+HAS|OEHL|Hail International Airport|41.686|27.438
+HAU|ENHD|Haugesund Airport, Karmøy|5.208|59.345
+HAV|MUHA|José Martí International Airport|-82.409|22.989
+HBA|YMHB|Hobart International Airport|147.513|-42.837
+HBE|HEAX|Alexandria International Airport|29.696|30.932
+HBX|VOHB|Hubballi Airport|75.082|15.361
+HCJ|ZGHC|Hechi Jinchengjiang Airport|107.711|24.804
+HCR|PAHC|Holy Cross Airport|-159.775|62.188
+HCZ|ZGCZ|Chenzhou Beihu Airport|112.845|25.753
+HDF|EDAH|Heringsdorf Airport|14.152|53.879
+HDG|ZBHD|Handan Airport|114.424|36.525
+HDM|OIHH|Hamadan Airport|48.561|34.866
+HDN|KHDN|Yampa Valley Airport|-107.218|40.481
+HDS|FAHS|Eastgate Airport / Air Force Base Hoedspruit|31.053|-24.362
+HDY|VTSS|Hat Yai International Airport|100.393|6.933
+HEA|OAHR|Herat - Khwaja Abdullah Ansari International Airport|62.228|34.21
+HEH|VYHH|Heho Airport|96.792|20.747
+HEK|ZYHE|Heihe Aihui Airport|127.309|50.172
+HEL|EFHK|Helsinki Vantaa Airport|24.963|60.318
+HER|LGIR|Heraklion International Nikos Kazantzakis Airport|25.18|35.34
+HET|ZBHH|Hohhot Shengle International Airport|111.573|40.48
+HFA|LLHA|Uri Michaeli Haifa International Airport|35.044|32.81
+HFE|ZSOF|Hefei Xinqiao International Airport|116.977|31.988
+HFN|BIHN|Hornafjörður Airport|-15.227|64.296
+HFT|ENHF|Hammerfest Airport|23.669|70.68
+HGA|HCMH|Egal International Airport|44.083|9.514
+HGH|ZSHC|Hangzhou Xiaoshan International Airport|120.429|30.236
+HGI|VEHO|Itanagar Donyi Polo Hollongi Airport|93.639|26.967
+HGN|VTCH|Mae Hong Son Airport|97.976|19.301
+HGO|DIKO|Korhogo Airport|-5.557|9.387
+HGR|KHGR|Hagerstown Regional Richard A Henson Field|-77.728|39.709
+HGU|AYMH|Mount Hagen Kagamuga Airport|144.299|-5.828
+HHH|KHXD|Hilton Head Airport|-80.698|32.224
+HHN|EDFH|Frankfurt-Hahn Airport|7.262|49.946
+HHQ|VTPH|Hua Hin Airport|99.951|12.636
+HHR|KHHR|Jack Northrop Field Hawthorne Municipal Airport|-118.335|33.923
+HIA|ZSSH|Huai'an Lianshui Airport|119.127|33.793
+HIB|KHIB|Range Regional Airport|-92.837|47.385
+HID|YHID|Horn Island Airport|142.293|-10.586
+HII|KHII|Lake Havasu City Airport|-114.358|34.571
+HIJ|RJOA|Hiroshima Airport|132.919|34.436
+HIN|RKPS|Sacheon Airport / Sacheon Air Base|128.072|35.089
+HIR|AGGH|Honiara International Airport|160.055|-9.428
+HJJ|ZGCJ|Huaihua Zhijiang Airport|109.705|27.443
+HJR|VEKO|Khajuraho Airport|79.919|24.817
+HKD|RJCH|Hakodate Airport|140.822|41.77
+HKG|VHHH|Hong Kong International Airport|113.915|22.312
+HKK|NZHK|Hokitika Airfield|170.985|-42.714
+HKN|AYHK|Hoskins Airport|150.407|-5.464
+HKT|VTSP|Phuket International Airport|98.317|8.113
+HLA|FALA|Lanseria International Airport|27.927|-25.939
+HLD|ZBLA|Hulunbuir Hailar Airport|119.822|49.209
+HLE|FHSH|Saint Helena International Airport|-5.646|-15.959
+HLN|KHLN|Helena Regional Airport|-111.983|46.607
+HLP|WIHH|Halim Perdanakusuma International Airport|106.89|-6.267
+HLZ|NZHN|Hamilton International Airport|175.332|-37.867
+HMA|USHH|Khanty Mansiysk Airport|69.086|61.029
+HMB|HESG|Suhaj International Airport|31.743|26.343
+HME|DAUH|Hassi Messaoud-Oued Irara Krim Belkacem Airport|6.14|31.673
+HMI|ZWHM|Hami Airport|93.669|42.841
+HMO|MMHO|General Ignacio L. Pesqueira International Airport|-111.053|29.093
+HNA|RJSI|Iwate Hanamaki Airport|141.135|39.429
+HND|RJTT|Tokyo Haneda International Airport|139.787|35.55
+HNL|PHNL|Daniel K. Inouye International Airport|-157.926|21.318
+HNM|PHHN|Hana Airport|-156.014|20.796
+HNS|PAHN|Haines Airport|-135.524|59.244
+HNY|ZGHY|Hengyang Nanyue Airport|112.618|26.722
+HOB|KHOB|Lea County Regional Airport|-103.217|32.688
+HOF|OEAH|Al-Ahsa International Airport|49.485|25.285
+HOG|MUHG|Frank Pais International Airport|-76.316|20.785
+HOI|NTTO|Hao Airport|-140.946|-18.075
+HOM|PAHO|Homer Airport|-151.479|59.644
+HOR|LPHR|Horta Airport|-28.716|38.52
+HOT|KHOT|Memorial Field Airport|-93.096|34.479
+HOU|KHOU|William P. Hobby Airport|-95.277|29.645
+HOV|ENOV|Ørsta-Volda Airport, Hovden|6.074|62.18
+HPA|NFTL|Lifuka Island Airport|-174.341|-19.777
+HPG|ZHSN|Shennongjia Hongping Airport|110.34|31.626
+HPH|VVCI|Cat Bi International Airport|106.724|20.817
+HPN|KHPN|Westchester County Airport|-73.708|41.067
+HQL|ZWTK|Tashikuergan Hongqilafu Airport|75.289|37.661
+HRB|ZYHB|Harbin Taiping International Airport|126.25|45.623
+HRE|FVRG|Robert Gabriel Mugabe International Airport|31.093|-17.932
+HRG|HEGN|Hurghada International Airport|33.797|27.177
+HRI|VCRI|Mattala Rajapaksa International Airport|81.124|6.284
+HRL|KHRL|Valley International Airport|-97.654|26.229
+HRO|KHRO|Boone County Airport|-93.155|36.262
+HSA|UAIT|Hazrat Sultan International Airport|68.55|43.311
+HSC|ZGSG|Shaoguan Danxia Airport|113.421|24.979
+HSG|RJFS|Kyushu Saga International Airport|130.302|33.15
+HSL|PAHL|Huslia Airport|-156.351|65.698
+HSN|ZSZS|Zhoushan Putuoshan International Airport|122.362|29.934
+HSR|VAHS|Rajkot International Airport|71.039|22.379
+HSS|VIHR|Maharaja Agrasen International Airport|75.741|29.186
+HSV|KHSV|Huntsville International Airport|-86.774|34.636
+HTA|UIAA|Chita-Kadala International Airport|113.305|52.026
+HTG|UOHH|Khatanga Airport|102.491|71.978
+HTI|YBHM|Hamilton Island Airport|148.952|-20.358
+HTN|ZWTN|Hotan Airport|79.865|37.039
+HTS|KHTS|Tri-State Airport / Milton J. Ferguson Field|-82.558|38.367
+HTT|ZLHX|Huatugou Airport|90.838|38.202
+HTY|LTDA|Hatay Airport|36.286|36.361
+HUH|NTTH|Huahine-Fare Airport|-151.022|-16.687
+HUI|VVPB|Phu Bai International Airport|107.704|16.401
+HUN|RCYU|Hualien Chiashan Airport|121.618|24.023
+HUO|ZBHZ|Holingol Huolinhe Airport|119.407|45.487
+HUU|SPNC|Alferez Fap David Figueroa Fernandini Airport|-76.205|-9.879
+HUX|MMBT|Bahías de Huatulco International Airport|-96.26|15.775
+HUY|EGNJ|Humberside Airport|-0.35|53.576
+HUZ|ZGHZ|Huizhou Pingtan Airport|114.6|23.05
+HVB|YHBA|Hervey Bay Airport|152.881|-25.32
+HVD|ZMKD|Khovd Airport|91.628|47.954
+HVG|ENHV|Honningsvåg Airport, Valan|25.984|71.01
+HVN|KHVN|Tweed New Haven Airport|-72.888|41.263
+HVR|KHVR|Havre City County Airport|-109.763|48.541
+HWR|VIHX|Halwara International Airport|75.63|30.749
+HXD|ZLDL|Haixi Delingha Airport|97.269|37.125
+HYA|KHYA|Cape Cod Gateway Airport|-70.28|41.669
+HYD|VOHS|Rajiv Gandhi International Airport|78.43|17.231
+HYN|ZSLQ|Taizhou Luqiao Airport|121.429|28.562
+HYS|KHYS|Hays Regional Airport|-99.273|38.845
+HZA|ZSHZ|Heze Mudan Airport|115.737|35.213
+HZG|ZLHZ|Hanzhong Chenggu Airport|107.204|33.134
+HZH|ZUNP|Liping Airport|109.15|26.322
+IAA|UOII|Igarka Airport|86.622|67.437
+IAD|KIAD|Washington Dulles International Airport|-77.456|38.944
+IAG|KIAG|Niagara Falls International Airport|-78.946|43.107
+IAH|KIAH|George Bush Intercontinental Airport|-95.341|29.984
+IAM|DAUZ|Zarzaitine - In Aménas Airport|9.643|28.052
+IAN|PAIK|Bob Baker Memorial Airport|-160.439|66.976
+IAR|UUDL|Golden Ring Yaroslavl International Airport|40.157|57.561
+IAS|LRIA|Iaşi International Airport|27.621|47.18
+IBA|DNIB|Ibadan Airport|3.978|7.362
+IBE|SKIB|Perales Airport|-75.133|4.422
+IBR|RJAH|Ibaraki Airport|140.414|36.181
+IBZ|LEIB|Ibiza Airport|1.373|38.873
+ICN|RKSI|Incheon International Airport|126.451|37.469
+ICT|KICT|Wichita Dwight D. Eisenhower National Airport|-97.429|37.65
+IDA|KIDA|Idaho Falls Regional Airport|-112.071|43.515
+IDR|VAID|Devi Ahilya Bai Holkar International Airport|75.801|22.721
+IEG|EPZG|Zielona Góra-Babimost Airport|15.799|52.139
+IFJ|BIIS|Ísafjörður Airport|-23.135|66.058
+IFN|OIFM|Isfahan Shahid Beheshti International Airport|51.884|32.755
+IGA|MYIG|Inagua Airport|-73.667|20.975
+IGD|LTCT|Iğdır Airport|43.877|39.977
+IGR|SARI|Cataratas Del Iguazú International Airport|-54.473|-25.737
+IGT|URMS|Magas Airport|45.013|43.323
+IGU|SBFI|Cataratas International Airport|-54.489|-25.594
+IJK|USII|Izhevsk Airport|53.462|56.835
+IKA|OIIE|Imam Khomeini International Airport|51.152|35.416
+IKG|UCFK|Karakol International Airport|78.408|42.508
+IKI|RJDB|Iki Airport|129.785|33.749
+IKS|UEST|Tiksi Airport|128.903|71.698
+IKT|UIII|Irkutsk International Airport|104.396|52.267
+IKU|UCFL|Issyk-Kul International Airport|76.701|42.586
+ILD|LEDA|Lleida-Alguaire Airport|0.535|41.728
+ILG|KILG|Wilmington Airport|-75.606|39.679
+ILI|PAIL|Iliamna Airport|-154.911|59.754
+ILM|KILM|Wilmington International Airport|-77.905|34.272
+ILO|RPVI|Iloilo International Airport|122.493|10.833
+ILP|NWWE|Île des Pins Airport|167.456|-22.589
+ILQ|SPLO|General Jorge Fernandez Maldon Airport|-71.344|-17.695
+ILR|DNIL|General Tunde Idiagbon International Airport|4.494|8.44
+ILS|MSSS|Ilopango International Airport|-89.12|13.7
+ILY|EGPI|Islay Airport|-6.258|55.683
+IMF|VEIM|Bir Tikendrajit International Airport|93.897|24.76
+IMP|SBIZ|Prefeito Renato Moreira Airport|-47.46|-5.531
+IMT|KIMT|Ford Airport|-88.115|45.819
+INC|ZLIC|Yinchuan Hedong International Airport|106.393|38.323
+IND|KIND|Indianapolis International Airport|-86.294|39.717
+INH|FQIN|Inhambane Airport|35.409|-23.876
+INI|LYNI|Niš Constantine the Great Airport|21.856|43.337
+INL|KINL|Falls International Airport|-93.403|48.566
+INN|LOWI|Innsbruck Airport|11.344|47.26
+INU|ANYN|Nauru International Airport|166.92|-0.548
+INV|EGPE|Inverness Airport|-4.048|57.542
+INZ|DAUI|In Salah Airport|2.512|27.251
+IOA|LGIO|Ioannina King Pyrrhus National Airport|20.823|39.696
+IOM|EGNS|Isle of Man Airport|-4.624|54.083
+IOS|SBIL|Bahia - Jorge Amado Airport|-39.033|-14.816
+IPC|SCIP|Mataveri International Airport|-109.421|-27.165
+IPH|WMKI|Sultan Azlan Shah Airport|101.092|4.567
+IPI|SKIP|San Luis Airport|-77.672|0.862
+IPL|KIPL|Imperial County Airport|-115.574|32.835
+IPN|SBIP|Usiminas Airport|-42.488|-19.471
+IPT|KIPT|Williamsport Regional Airport|-76.922|41.242
+IQM|ZWCM|Qiemo Yudu Airport|85.465|38.235
+IQN|ZLQY|Qingyang Xifeng Airport|107.599|35.803
+IQQ|SCDA|Diego Aracena International Airport|-70.181|-20.536
+IQT|SPQT|Coronel FAP Francisco Secada Vignetta International Airport|-73.309|-3.785
+IRG|YLHR|Lockhart River Airport|143.305|-12.787
+IRJ|SANL|Capitan V A Almonacid Airport|-66.796|-29.382
+IRK|KIRK|Kirksville Regional Airport|-92.545|40.093
+IRP|FZJH|Matari Airport|27.588|2.828
+ISA|YBMA|Mount Isa Airport|139.488|-20.666
+ISB|OPIS|Islamabad International Airport|72.826|33.549
+ISE|LTFC|Süleyman Demirel International Airport|30.368|37.855
+ISG|ROIG|New Ishigaki Airport|124.245|24.396
+ISK|VAOZ|Nashik International Airport|73.913|20.119
+ISP|KISP|Long Island MacArthur Airport|-73.102|40.796
+IST|LTFM|İstanbul Airport|28.732|41.275
+ISU|ORSJ|Jalal Talabani International Airport|45.315|35.56
+ITB|SBIH|Itaituba Airport|-56.001|-4.242
+ITH|KITH|Ithaca Tompkins Regional Airport|-76.458|42.491
+ITM|RJOO|Osaka Itami International Airport|135.441|34.781
+ITO|PHTO|Hilo International Airport|-155.045|19.721
+IUE|NIUE|Niue International Airport|-169.923|-19.08
+IVC|NZNV|Invercargill Airport|168.313|-46.412
+IVL|EFIV|Ivalo Airport|27.405|68.607
+IWA|UUBI|Ivanovo South Airport|40.941|56.939
+IWJ|RJOW|Iwami Airport|131.79|34.676
+IWK|RJOI|Iwakuni Kintaikyo Airport|132.247|34.146
+IXA|VEAT|Agartala - Maharaja Bir Bikram Airport|91.24|23.887
+IXB|VEBD|Bagdogra Airport|88.329|26.681
+IXC|VICG|Shaheed Bhagat Singh International Airport|76.788|30.674
+IXD|VEAB|Prayagraj Airport|81.734|25.44
+IXE|VOML|Mangaluru International Airport|74.887|12.955
+IXG|VOBM|Belagavi Airport|74.618|15.859
+IXI|VELR|Lilabari North Lakhimpur Airport|94.097|27.296
+IXJ|VIJU|Jammu Airport|74.838|32.689
+IXK|VAKS|Keshod Airport|70.27|21.317
+IXL|VILH|Leh Kushok Bakula Rimpochee Airport|77.547|34.136
+IXM|VOMD|Madurai Airport|78.093|9.835
+IXP|VIPK|Pathankot Airport|75.634|32.234
+IXR|VERC|Birsa Munda Airport|85.322|23.314
+IXS|VEKU|Silchar Airport|92.979|24.913
+IXU|VAAU|Aurangabad Airport|75.396|19.863
+IXY|VAKE|Kandla Airport|70.1|23.113
+IXZ|VOPB|Veer Savarkar International Airport / INS Utkrosh|92.729|11.64
+IZA|SBZM|Presidente Itamar Franco Airport|-43.173|-21.513
+IZO|RJOC|Izumo Enmusubi Airport|132.89|35.414
+IZT|MMIT|General Antonio Cárdenas Rodríguez National Airport / Ixtepec Air Base|-95.094|16.446
+JAC|KJAC|Jackson Hole Airport|-110.738|43.607
+JAE|SPJE|Shumba Airport|-78.774|-5.592
+JAF|VCCJ|Jaffna International Airport|80.07|9.792
+JAI|VIJP|Jaipur International Airport|75.812|26.824
+JAN|KJAN|Jackson-Medgar Wiley Evers International Airport|-90.076|32.311
+JAU|SPJJ|Francisco Carle Airport|-75.473|-11.783
+JAV|BGJN|Ilulissat Airport|-51.052|69.246
+JAX|KJAX|Jacksonville International Airport|-81.688|30.492
+JBQ|MDJB|La Isabela International Airport|-69.986|18.573
+JBR|KJBR|Jonesboro Municipal Airport|-90.646|35.832
+JCL|LKCS|České Budějovice South Bohemian Airport|14.428|48.948
+JDF|SBJF|Francisco de Assis Airport|-43.386|-21.791
+JDH|VIJO|Jodhpur Airport|73.049|26.251
+JDZ|ZSJD|Jingdezhen Luojia Airport|117.176|29.339
+JED|OEJN|King Abdulaziz International Airport|39.157|21.68
+JEE|MTJE|Jérémie Airport|-74.17|18.663
+JEG|BGAA|Aasiaat Airport|-52.785|68.722
+JER|EGJJ|Jersey Airport|-2.196|49.208
+JFK|KJFK|John F. Kennedy International Airport|-73.779|40.639
+JGA|VAJM|Jamnagar Airport|70.013|22.465
+JGD|ZYJD|Daxing'anling Elunchun Airport|124.118|50.371
+JGN|ZLJQ|Jiayuguan International Airport|98.339|39.859
+JGS|ZSGS|Jinggangshan Airport|114.737|26.857
+JHB|WMKJ|Senai International Airport|103.67|1.641
+JHG|ZPJH|Xishuangbanna Gasa International Airport|100.762|21.975
+JHM|PHJH|Kapalua Airport|-156.673|20.963
+JHS|BGSS|Sisimiut Airport|-53.729|66.951
+JIB|HDAM|Djibouti-Ambouli Airport|43.16|11.547
+JIC|ZLJC|Jinchang Jinchuan Airport|102.348|38.542
+JIJ|HAJJ|Gerad Wilwal International Airport|42.912|9.332
+JIM|HAJM|Jimma Airport|36.817|7.666
+JIQ|ZUQJ|Qianjiang Wulingshan Airport|108.831|29.513
+JJD|SBJE|Comandante Ariston Pessoa Airport|-40.357|-2.906
+JJN|ZSQZ|Quanzhou Jinjiang International Airport|118.589|24.796
+JJU|BGQO|Qaqortoq Airport|-46.065|60.764
+JKG|ESGJ|Jönköping Airport|14.069|57.758
+JKH|LGHI|Chios Island National Airport|26.141|38.343
+JKR|VNJP|Janakpur Airport|85.922|26.709
+JLN|KJLN|Joplin Regional Airport|-94.498|37.152
+JLR|VAJB|Jabalpur Airport|80.052|23.178
+JMJ|ZPJM|Lancang Jingmai Airport|99.784|22.418
+JMK|LGMK|Mykonos Island National Airport|25.348|37.435
+JMS|KJMS|Jamestown Regional Airport|-98.678|46.93
+JMU|ZYJM|Jiamusi Songjiang International Airport|130.464|46.843
+JNB|FAOR|O.R. Tambo International Airport|28.247|-26.14
+JNG|ZSJG|Jining Da'an Airport|116.743|35.647
+JNH|ZSJX|Jiaxing Nanhu Airport|120.663|30.698
+JNU|PAJN|Juneau International Airport|-134.574|58.355
+JNZ|ZYJZ|Jinzhou Bay Airport|121.277|40.936
+JOE|EFJO|Joensuu Airport|29.619|62.659
+JOG|WAHH|Adisutjipto International Airport|110.432|-7.788
+JOI|SBJV|Lauro Carneiro de Loyola Airport|-48.797|-26.225
+JOL|RPMJ|Jolo Airport|121.011|6.054
+JOS|DNJO|Yakubu Gowon Airport|8.869|9.64
+JPA|SBJP|Presidente Castro Pinto International Airport|-34.951|-7.149
+JRH|VEJT|Jorhat Airport|94.175|26.73
+JRO|HTKJ|Kilimanjaro International Airport|37.074|-3.427
+JSA|VIJR|Jaisalmer Airport|70.865|26.889
+JSH|LGST|Sitia Airport|26.101|35.216
+JSI|LGSK|Skiathos Island National Airport|23.504|39.177
+JSJ|ZYJS|Jiansanjiang Shidi Airport|132.658|47.108
+JSR|VGJR|Jessore Airport|89.161|23.184
+JST|KJST|John Murtha Johnstown Cambria County Airport|-78.834|40.316
+JTC|SBAE|Bauru/Arealva–Moussa Nakhal Tobias State Airport|-49.07|-22.161
+JTR|LGSR|Santorini International Airport|25.479|36.4
+JUB|HJJJ|Juba International Airport|31.601|4.872
+JUJ|SASJ|Gobernador Horacio Guzman International Airport|-65.098|-24.393
+JUL|SPJL|Inca Manco Capac International Airport|-70.157|-15.468
+JUZ|ZSJU|Quzhou Airport|118.899|28.966
+JXA|ZYJX|Jixi Xingkaihu Airport|131.193|45.293
+JYV|EFJY|Jyväskylä Airport|25.678|62.4
+JZH|ZUJZ|Jiuzhai Huanglong Airport|103.682|32.853
+KAB|FVKB|Kariba Airport|28.885|-16.52
+KAC|OSKL|Qamishli International Airport|41.191|37.021
+KAD|DNKA|Kaduna International Airport|7.32|10.696
+KAI|SYKA|Kaieteur Airport|-59.489|5.177
+KAJ|EFKI|Kajaani Airport|27.692|64.285
+KAN|DNKN|Mallam Aminu Kano International Airport|8.524|12.046
+KAO|EFKS|Kuusamo Airport|29.239|65.988
+KAT|NZKT|Kaitaia Airport|173.287|-35.07
+KAW|VYKT|Kawthoung Airport|98.538|10.049
+KBL|OAKB|Kabul International Airport|69.212|34.566
+KBR|WMKC|Sultan Ismail Petra Airport|102.293|6.167
+KBV|VTSG|Krabi International Airport|98.989|8.096
+KCH|WBGG|Kuching International Airport|110.353|1.487
+KCM|LTCN|Kahramanmaraş Airport|36.954|37.539
+KCT|VCCK|Koggala Airport|80.32|5.994
+KCY|UNKM|Krasnoyarsk Cheremshanka Airport|92.546|56.178
+KCZ|RJOK|Kochi Ryoma Airport|133.67|33.545
+KDH|OAKN|Ahmad Shah Baba International Airport|65.848|31.506
+KDL|EEKA|Kärdla Airport|22.831|58.991
+KDM|VRMT|Kaadedhdhoo Airport|72.997|0.488
+KDO|VRMK|Kadhdhoo Airport|73.522|1.859
+KDU|OPSD|Skardu International Airport|75.539|35.339
+KEF|BIKF|Keflavik International Airport|-22.606|63.985
+KEJ|UNEE|Alexei Leonov Kemerovo International Airport|86.107|55.27
+KEM|EFKE|Kemi-Tornio Airport|24.582|65.779
+KEP|VNNG|Nepalgunj Airport|81.667|28.104
+KER|OIKK|Ayatollah Hashemi Rafsanjani International Airport|56.95|30.271
+KET|VYKG|Kengtung Airport|99.636|21.302
+KFS|LTAL|Kastamonu Airport|33.796|41.314
+KGA|FZUA|Kananga Airport|22.469|-5.9
+KGC|YKSC|Kingscote Airport|137.521|-35.714
+KGD|UMKK|Khrabrovo Airport|20.599|54.892
+KGF|UAKK|Sary-Arka Airport|73.334|49.671
+KGI|YPKG|Kalgoorlie Boulder Airport|121.465|-30.792
+KGL|HRYR|Kigali International Airport|30.14|-1.969
+KGP|USRK|Kogalym International Airport|74.534|62.19
+KGS|LGKO|Kos International Airport "Ippokratis"|27.091|36.795
+KGT|ZUKD|Kangding Airport|101.739|30.142
+KHD|OICK|Khoram Abad Airport|48.283|33.435
+KHG|ZWSH|Kashgar Laining International Airport|76.02|39.542
+KHH|RCKH|Kaohsiung International Airport|120.35|22.577
+KHI|OPKC|Jinnah International Airport|67.161|24.907
+KHK|OIBQ|Khark Airport|50.322|29.261
+KHN|ZSCN|Nanchang Changbei International Airport|115.903|28.865
+KHS|OOKB|Khasab Airport|56.241|26.171
+KHT|OAKS|Khost International Airport|69.807|33.285
+KHV|UHHH|Khabarovsk Novy Airport|135.189|48.528
+KHX|UG-0002|Savannah Airstrip|29.7|-0.717
+KIH|OIBK|Kish International Airport|53.98|26.525
+KIJ|RJSN|Niigata Airport|139.112|37.954
+KIK|ORKK|Kirkuk International Airport|44.349|35.47
+KIM|FAKM|Kimberley Airport|24.765|-28.805
+KIN|MKJP|Norman Manley International Airport|-76.787|17.936
+KIR|EIKY|Kerry Airport|-9.524|52.181
+KIS|HKKI|Kisumu International Airport|34.729|-0.086
+KIX|RJBB|Kansai International Airport|135.244|34.427
+KJA|UNKL|Krasnoyarsk International Airport|92.486|56.176
+KJB|VOKU|Kurnool Airport|78.169|15.716
+KJH|ZUKJ|Kaili Huangping Airport|107.988|26.972
+KJI|ZWKN|Burqin Kanas Airport|86.996|48.222
+KJT|WICA|Kertajati International Airport|108.166|-6.647
+KKC|VTUK|Khon Kaen Airport|102.784|16.467
+KKE|NZKK|Kerikeri Airport|173.913|-35.259
+KKJ|RJFR|Kitakyushu Airport|131.035|33.846
+KKN|ENKR|Kirkenes Airport, Høybuktmoen|29.891|69.726
+KKR|NTGK|Kaukura Airport|-146.885|-15.663
+KKS|OIFK|Kashan Airport|51.577|33.895
+KKW|FZCA|Kikwit Airport|18.786|-5.036
+KKX|RJKI|Kikai Airport|129.928|28.321
+KLH|VAKP|Kolhapur Airport|74.289|16.665
+KLO|RPVK|Kalibo International Airport|122.376|11.679
+KLR|ESMQ|Kalmar Airport|16.288|56.686
+KLU|LOWK|Klagenfurt Airport|14.338|46.643
+KLV|LKKV|Karlovy Vary Airport|12.915|50.203
+KLW|PAKW|Klawock Airport|-133.076|55.579
+KLX|LGKL|Kalamata Airport|22.025|37.068
+KMA|AYKM|Kerema Airport|145.771|-7.964
+KMC|OEKK|King Khaled Military City Airport|45.528|27.901
+KME|HRZA|Kamembe Airport|28.908|-2.462
+KMG|ZPPP|Kunming Changshui International Airport|102.937|25.11
+KMI|RJFM|Miyazaki Airport|131.449|31.877
+KMJ|RJFT|Kumamoto Airport|130.855|32.837
+KMQ|RJNK|Komatsu Airport / JASDF Komatsu Air Base|136.407|36.393
+KMS|DGSI|Prempeh I International Airport|-1.591|6.715
+KMW|UUBA|Kostroma Sokerkino Airport|41.019|57.797
+KND|FZOA|Kindu Airport|25.915|-2.919
+KNG|WASK|Utarom Airport|133.695|-3.645
+KNH|RCBS|Kinmen Airport|118.359|24.428
+KNO|WIMM|Kualanamu International Airport|98.871|3.638
+KNQ|NWWD|Koné Airport|164.839|-21.054
+KNS|YKII|King Island Airport|143.878|-39.877
+KNU|VECX|Kanpur Airport|80.41|26.404
+KNX|YPKU|East Kimberley Regional (Kununurra) Airport|128.708|-15.778
+KOA|PHKO|Ellison Onizuka Kona International Airport at Keāhole|-156.046|19.739
+KOE|WATT|El Tari Airport|123.671|-10.172
+KOI|EGPA|Kirkwall Airport|-2.905|58.958
+KOJ|RJFK|Kagoshima Airport|130.719|31.803
+KOK|EFKK|Kokkola-Pietarsaari Airport|23.143|63.721
+KOP|VTUW|Nakhon Phanom Airport|104.643|17.384
+KOS|VDSV|Sihanouk International Airport|103.632|10.571
+KOV|UACK|Kokshetau International Airport|69.595|53.329
+KPO|RKTH|Pohang Airport (G-815/K-3)|129.42|35.988
+KPW|UHMK|Keperveem Airport|166.14|67.845
+KQH|VIKG|Kishangarh Airport Ajmer|74.813|26.591
+KQT|UTDT|Bokhtar International Airport|68.864|37.866
+KRF|ESNK|Kramfors-Sollefteå Höga Kusten Airport|17.769|63.049
+KRK|EPKK|Kraków John Paul II International Airport|19.785|50.078
+KRL|ZWKL|Korla Licheng Airport|86.141|41.615
+KRN|ESNQ|Kiruna Airport|20.337|67.822
+KRO|USUU|Kurgan Airport|65.416|55.475
+KRP|EKKA|Midtjyllands Airport / Air Base Karup|9.104|56.297
+KRR|URKK|Krasnodar Pashkovsky International Airport|39.174|45.034
+KRS|ENCN|Kristiansand Airport|8.085|58.204
+KRT|HSSK|Khartoum International Airport|32.553|15.589
+KRW|UTAK|Turkmenbaşy International Airport|53.005|40.063
+KSA|PTSA|Kosrae International Airport|162.958|5.357
+KSC|LZKZ|Košice International Airport|21.241|48.663
+KSD|ESOK|Karlstad Airport|13.337|59.445
+KSF|EDVK|Kassel Airport|9.392|51.418
+KSH|OICC|Shahid Ashrafi Esfahani Airport|47.158|34.346
+KSL|HSKA|Kassala Airport|36.329|15.387
+KSN|UAUU|Kostanay International Airport|63.55|53.207
+KSQ|UZSK|Karshi Airport|65.773|38.802
+KSU|ENKB|Kristiansund Airport, Kvernberget|7.825|63.112
+KSY|LTCF|Kars Airport|43.115|40.562
+KSZ|ULKK|Kotlas Airport|46.697|61.236
+KTA|YPKA|Karratha Airport|116.773|-20.712
+KTD|RORK|Kitadaito Airport|131.327|25.945
+KTG|WIOK|Rahadi Osman Airport|109.963|-1.817
+KTI|VDTI|Techo International Airport|104.921|11.36
+KTM|VNKT|Tribhuvan International Airport|85.359|27.697
+KTN|PAKT|Ketchikan International Airport|-131.714|55.356
+KTP|MKTP|Tinson Pen Airport|-76.824|17.989
+KTT|EFKT|Kittilä International Airport|24.847|67.701
+KTW|EPKT|Katowice Wojciech Korfanty International Airport|19.081|50.476
+KUA|WMKD|Kuantan Airport|103.209|3.775
+KUF|UWWW|Kurumoch International Airport|50.164|53.505
+KUH|RJCK|Kushiro Airport|144.193|43.041
+KUL|WMKK|Kuala Lumpur International Airport|101.71|2.746
+KUM|RJFC|Yakushima Airport|130.659|30.386
+KUN|EYKA|Kaunas International Airport|24.086|54.964
+KUO|EFKU|Kuopio Airport|27.798|63.007
+KUS|BGKK|Kulusuk Airport|-37.124|65.574
+KUT|UGKO|David the Builder Kutaisi International Airport|42.485|42.177
+KUU|VIBR|Kullu Manali Airport|77.154|31.877
+KUV|RKJK|Gunsan Airport / Gunsan Air Base|126.616|35.904
+KVA|LGKV|Kavala Alexander the Great International Airport|24.619|40.913
+KVG|AYKV|Kavieng Airport|150.808|-2.579
+KVO|LYKV|Morava Airport|20.587|43.818
+KVX|USKK|Pobedilovo Airport|49.348|58.504
+KWA|PKWA|Bucholz Army Air Field|167.732|8.72
+KWE|ZUGY|Guiyang Longdongbao International Airport|106.804|26.542
+KWI|OKKK|Kuwait International Airport|47.97|29.224
+KWJ|RKJJ|Gwangju Airport|126.805|35.123
+KWL|ZGKL|Guilin Liangjiang International Airport|110.04|25.22
+KWM|YKOW|Kowanyama Airport|141.753|-15.485
+KWZ|FZQM|Kolwezi Airport|25.506|-10.766
+KXB|WAWP|Sangia Nibandera Airport|121.524|-4.338
+KXK|UHKK|Komsomolsk-on-Amur Airport|136.934|50.409
+KYA|LTAN|Konya Airport|32.562|37.979
+KYD|RCLY|Lanyu Airport|121.535|22.027
+KYP|VYKP|Kyaukpyu Airport|93.535|19.426
+KYS|GAKD|Kayes Dag Dag Airport|-11.399|14.483
+KYZ|UNKY|Kyzyl Airport|94.401|51.669
+KZI|LGKZ|Kozani National Airport Filippos|21.841|40.286
+KZN|UWKD|Kazan International Airport|49.279|55.606
+KZO|UAOO|Korkyt Ata International Airport|65.592|44.707
+KZR|LTBZ|Zafer Airport|30.13|39.111
+LAE|AYNZ|Nadzab Tomodachi International Airport|146.727|-6.568
+LAF|KLAF|Purdue University Airport|-86.939|40.413
+LAJ|SBLJ|Lages Airport|-50.282|-27.782
+LAL|KLAL|Lakeland Linder International Airport|-82.021|27.989
+LAN|KLAN|Capital Region International Airport|-84.586|42.778
+LAO|RPLI|Laoag International Airport|120.531|18.175
+LAP|MMLP|Manuel Márquez de León International Airport|-110.363|24.072
+LAQ|HLLQ|Al Abraq International Airport|21.955|32.789
+LAR|KLAR|Laramie Regional Airport|-105.675|41.312
+LAS|KLAS|Harry Reid International Airport|-115.152|36.083
+LAU|HKLU|Manda Airport|40.913|-2.252
+LAW|KLAW|Lawton Fort Sill Regional Airport|-98.417|34.568
+LAX|KLAX|Los Angeles International Airport|-118.408|33.943
+LBA|EGNM|Leeds Bradford Airport|-1.661|53.866
+LBB|KLBB|Lubbock Preston Smith International Airport|-101.823|33.664
+LBC|EDHL|Lübeck Blankensee Airport|10.719|53.805
+LBD|UTDL|Khujand International Airport|69.695|40.215
+LBE|KLBE|Arnold Palmer Regional Airport|-79.405|40.276
+LBF|KLBF|North Platte Regional Airport Lee Bird Field|-100.684|41.126
+LBL|KLBL|Liberal Mid-America Regional Airport|-100.96|37.044
+LBS|NFNL|Labasa Airport|179.34|-16.467
+LBU|WBKL|Labuan Airport|115.248|5.302
+LBV|FOOL|Libreville Leon M'ba International Airport|9.412|0.459
+LCA|LCLK|Larnaca International Airport|33.625|34.875
+LCE|MHLC|Golosón International Airport|-86.853|15.742
+LCG|LECO|A Coruña Airport|-8.377|43.302
+LCH|KLCH|Lake Charles Regional Airport|-93.223|30.126
+LCJ|EPLL|Łódź Władysław Reymont Airport|19.398|51.722
+LCK|KLCK|Rickenbacker International Airport|-82.928|39.814
+LCX|ZSLO|Liancheng Guanzhishan Airport|116.746|25.676
+LCY|EGLC|London City Airport|0.055|51.505
+LDB|SBLO|Governor José Richa Airport|-51.128|-23.334
+LDE|LFBT|Tarbes-Lourdes-Pyrénées Airport|-0.006|43.179
+LDS|ZYLD|Yichun Lindu Airport|129.019|47.752
+LDU|WBKD|Lahad Datu Airport|118.324|5.032
+LDX|SOOM|Saint-Laurent-du-Maroni Airport|-54.035|5.482
+LDY|EGAE|City of Derry Airport|-7.161|55.043
+LEA|YPLM|Learmonth Airport|114.09|-22.235
+LEB|KLEB|Lebanon Municipal Airport|-72.304|43.626
+LED|ULLI|Pulkovo Airport|30.263|59.8
+LEI|LEAM|Almería Airport|-2.37|36.844
+LEJ|EDDP|Leipzig/Halle Airport|12.233|51.421
+LEN|LELN|León Airport|-5.653|42.591
+LER|YLST|Leinster Airport|120.703|-27.843
+LET|SKLT|Alfredo Vásquez Cobo International Airport|-69.942|-4.191
+LEU|LESU|Pirineus - la Seu d'Urgel Airport|1.409|42.339
+LEX|KLEX|Blue Grass Airport|-84.607|38.035
+LFM|OISR|Lamerd Airport|53.189|27.373
+LFQ|ZBLF|Linfen Yaodu Airport|111.641|36.133
+LFT|KLFT|Lafayette Regional Airport|-91.988|30.205
+LFW|DXXX|Lomé–Tokoin International Airport|1.255|6.166
+LGA|KLGA|LaGuardia Airport|-73.873|40.777
+LGB|KLGB|Long Beach International Airport|-118.15|33.817
+LGG|EBLG|Liège Airport|5.444|50.639
+LGI|MYLD|Deadman's Cay Airport|-75.094|23.179
+LGK|WMKL|Langkawi International Airport|99.729|6.33
+LGW|EGKK|London Gatwick Airport|-0.186|51.149
+LHE|OPLA|Allama Iqbal International Airport|74.404|31.522
+LHG|YLRD|Lightning Ridge Airport|147.977|-29.453
+LHL|UBLC|Lachin International Airport|46.363|39.884
+LHR|EGLL|London Heathrow Airport|-0.46|51.471
+LHS|SAVH|Las Heras Airport|-68.965|-46.539
+LHW|ZLLL|Lanzhou Zhongchuan International Airport|103.62|36.515
+LIF|NWWL|Lifou Airport|167.239|-20.775
+LIG|LFBL|Limoges Airport|1.179|45.863
+LIH|PHLI|Lihue Airport|-159.337|21.974
+LIL|LFQQ|Lille Airport|3.102|50.567
+LIM|SPJC|Jorge Chávez International Airport|-77.114|-12.022
+LIN|LIML|Milano Linate Airport|9.277|45.445
+LIO|MRLM|Limón International Airport|-83.022|9.958
+LIR|MRLB|Daniel Oduber Quirós International Airport|-85.544|10.593
+LIS|LPPT|Lisbon Humberto Delgado Airport|-9.136|38.781
+LIT|KLIT|Bill & Hillary Clinton National Airport/Adams Field|-92.224|34.729
+LIW|VYLK|Loikaw Airport|97.215|19.691
+LJG|ZPLJ|Lijiang Sanyi International Airport|100.245|26.677
+LJU|LJLJ|Ljubljana Jože Pučnik Airport|14.458|46.224
+LKL|ENNA|Lakselv Airport, Banak|24.973|70.069
+LKN|ENLK|Leknes Airport|13.609|68.152
+LKO|VILK|Chaudhary Charan Singh International Airport|80.889|26.761
+LLA|ESPA|Luleå Airport|22.122|65.544
+LLF|ZGLG|Yongzhou Lingling Airport|111.61|26.339
+LLV|ZBLL|Lüliang Dawu Airport|111.143|37.683
+LLW|FWKI|Kamuzu International Airport|33.781|-13.789
+LMM|MMLM|Valle del Fuerte International Airport|-109.081|25.686
+LMN|WBGJ|Limbang Airport|115.01|4.808
+LMP|LICD|Lampedusa Airport|12.618|35.498
+LNJ|ZPLC|Lincang Boshang Airport|100.025|23.738
+LNK|KLNK|Lincoln Airport|-96.762|40.845
+LNL|ZLLN|Longnan Chengzhou Airport|105.79|33.79
+LNO|YLEO|Leonora Airport|121.315|-28.878
+LNS|KLNS|Lancaster Airport|-76.296|40.122
+LNY|PHNY|Lanai Airport|-156.951|20.786
+LNZ|LOWL|Linz-Hörsching Airport|14.188|48.235
+LOE|VTUL|Loei Airport|101.722|17.439
+LOO|DAUL|Laghouat - Molay Ahmed Medeghri Airport|2.928|33.764
+LOP|WADL|Lombok International Airport|116.278|-8.76
+LOS|DNMM|Murtala Muhammed International Airport|3.321|6.577
+LPA|GCLP|Gran Canaria Airport|-15.387|27.932
+LPB|SLLP|El Alto International Airport|-68.189|-16.51
+LPF|ZUPS|Liupanshui Yuezhao Airport|104.979|26.609
+LPI|ESSL|Linköping City Airport|15.684|58.405
+LPL|EGGP|Liverpool John Lennon Airport|-2.85|53.335
+LPP|EFLP|Lappeenranta Airport|28.145|61.045
+LPQ|VLLB|Luang Phabang International Airport|102.167|19.904
+LPT|VTCL|Lampang Airport|99.504|18.271
+LRD|KLRD|Laredo International Airport|-99.462|27.544
+LRE|YLRE|Longreach Airport|144.277|-23.432
+LRH|LFBH|La Rochelle Île de Ré Airport|-1.195|46.179
+LRM|MDLR|Casa De Campo International Airport|-68.911|18.452
+LRR|OISL|Lar Airport|54.383|27.675
+LRU|KLRU|Las Cruces International Airport|-106.922|32.289
+LSC|SCSE|La Florida Airport|-71.2|-29.916
+LSE|KLSE|La Crosse Regional Airport|-91.257|43.879
+LSG|CN-0249|Leshan Airport|103.749|29.439
+LSH|VYLS|Lashio Airport|97.752|22.978
+LSI|EGPB|Sumburgh Airport|-1.296|59.879
+LSP|SVJC|Josefa Camejo International Airport|-70.151|11.781
+LSR|WIMU|Alas Leuser Airport|97.864|3.391
+LST|YMLT|Launceston Airport|147.211|-41.545
+LSY|YLIS|Lismore Airport|153.258|-28.831
+LTD|HLTD|Ghadames Airport|9.702|30.145
+LTI|ZMAT|Altai Airport|96.221|46.376
+LTJ|ZWLT|Bayingolin Luntai Airport|84.279|41.585
+LTM|SYLT|Lethem Airport|-59.789|3.373
+LTN|EGGW|London Luton Airport|-0.368|51.875
+LTO|MMLT|Loreto International Airport|-111.348|25.99
+LTU|VALT|Murod Kond Airport|76.465|18.412
+LTX|SELT|Cotopaxi International Airport|-78.616|-0.907
+LUA|VNLK|Tenzing-Hillary Airport|86.729|27.687
+LUD|FYLZ|Luderitz Airport|15.243|-26.687
+LUG|LSZA|Lugano Airport|8.911|46.004
+LUK|KLUK|Cincinnati Municipal Airport Lunken Field|-84.419|39.102
+LUM|ZPMS|Dehong Mangshi International Airport|98.532|24.401
+LUN|FLKK|Kenneth Kaunda International Airport|28.453|-15.331
+LUQ|SAOU|Brigadier Mayor D Cesar Raul Ojeda Airport|-66.356|-33.273
+LUR|PALU|Cape Lisburne LRRS Airport|-166.11|68.875
+LUV|WAPF|Karel Sadsuitubun Airport|132.759|-5.76
+LUX|ELLX|Luxembourg-Findel International Airport|6.212|49.627
+LUZ|EPLB|Lublin Airport|22.713|51.24
+LVI|FLHN|Harry Mwanga Nkumbula International Airport|25.82|-17.822
+LWB|KLWB|Greenbrier Valley Airport|-80.4|37.858
+LWN|UDSG|Shirak International Airport|43.859|40.75
+LWS|KLWS|Lewiston Nez Perce County Airport|-117.015|46.375
+LXA|ZULS|Lhasa Gonggar International Airport|90.912|29.298
+LXR|HELX|Luxor International Airport|32.706|25.671
+LYA|ZHLY|Luoyang Beijiao Airport|112.388|34.741
+LYC|ESNL|Lycksele Airport|18.716|64.548
+LYG|ZSLG|Lianyungang Huaguoshan International Airport|119.179|34.414
+LYH|KLYH|Lynchburg Regional Airport - Preston Glenn Field|-79.2|37.327
+LYI|ZSLY|Linyi Qiyang Airport|118.412|35.053
+LYP|OPFA|Faisalabad International Airport|72.995|31.365
+LYR|ENSB|Svalbard Airport, Longyear|15.466|78.246
+LYS|LFLL|Lyon Saint-Exupéry Airport|5.09|45.726
+LZG|ZULA|Langzhong Gucheng Airport|106.034|31.502
+LZH|ZGZH|Liuzhou Bailian Airport / Bailian Air Base|109.391|24.207
+LZN|RCFG|Matsu Nangan Airport|119.958|26.16
+LZO|ZULZ|Luzhou Yunlong Airport|105.468|29.03
+LZY|ZUNZ|Nyingchi Mainling Airport|94.335|29.303
+MAA|VOMM|Chennai International Airport|80.169|12.99
+MAB|SBMA|João Correa da Rocha Airport|-49.138|-5.369
+MAD|LEMD|Adolfo Suárez Madrid–Barajas Airport|-3.572|40.493
+MAF|KMAF|Midland International Air and Space Port|-102.202|31.942
+MAG|AYMD|Madang Airport|145.789|-5.207
+MAH|LEMH|Menorca Airport|4.219|39.863
+MAJ|PKMJ|Marshall Islands International Airport|171.272|7.065
+MAK|HSSM|Malakal International Airport|31.652|9.559
+MAM|MMMA|General Servando Canales International Airport|-97.525|25.77
+MAN|EGCC|Manchester Airport|-2.28|53.349
+MAO|SBEG|Eduardo Gomes International Airport|-60.05|-3.039
+MAQ|VTPM|Mae Sot Airport|98.545|16.7
+MAR|SVMC|La Chinita International Airport|-71.729|10.558
+MAS|AYMO|Momote Airport|147.424|-2.062
+MAU|NTTP|Maupiti Airport|-152.244|-16.427
+MAZ|TJMZ|Eugenio Maria De Hostos Airport|-67.148|18.256
+MBA|HKMO|Moi International Airport|39.594|-4.035
+MBD|FAMM|George Dick Montshioa Airport|25.548|-25.798
+MBE|RJEB|Monbetsu Airport|143.404|44.304
+MBI|HTGW|Songwe Airport|33.274|-8.92
+MBJ|MKJS|Sangster International Airport|-77.913|18.503
+MBS|KMBS|MBS International Airport|-84.083|43.533
+MBT|RPVJ|Moises R. Espinosa Airport|123.63|12.37
+MBW|YMMB|Melbourne Moorabbin Airport|145.1|-37.978
+MBX|LJMB|Maribor Edvard Rusjan Airport|15.686|46.48
+MCE|KMCE|Merced Regional Macready Field|-120.514|37.285
+MCG|PAMC|McGrath Airport|-155.606|62.953
+MCI|KMCI|Kansas City International Airport|-94.714|39.302
+MCK|KMCK|McCook Ben Nelson Regional Airport|-100.593|40.208
+MCN|KMCN|Middle Georgia Regional Airport|-83.649|32.693
+MCO|KMCO|Orlando International Airport|-81.309|28.429
+MCP|SBMQ|Macapá - Alberto Alcolumbre International Airport|-51.072|0.051
+MCT|OOMS|Muscat International Airport|58.285|23.6
+MCW|KMCW|Mason City Municipal Airport|-93.33|43.16
+MCX|URML|Makhachkala Uytash International Airport|47.652|42.817
+MCY|YBSU|Sunshine Coast Airport|153.083|-26.593
+MCZ|SBMO|Zumbi dos Palmares International Airport|-35.792|-9.513
+MDC|WAMM|Sam Ratulangi International Airport|124.926|1.549
+MDE|SKRG|Jose Maria Córdova International Airport|-75.423|6.165
+MDG|ZYMD|Mudanjiang Hailang International Airport|129.569|44.525
+MDI|DNMK|Makurdi Airport|8.614|7.704
+MDK|FZEA|Mbandaka Airport|18.289|0.023
+MDL|VYMD|Mandalay International Airport|95.978|21.702
+MDQ|SAZM|Ástor Piazzola International Airport|-57.573|-37.934
+MDT|KMDT|Harrisburg International Airport|-76.762|40.193
+MDU|AYMN|Mendi Airport|143.657|-6.148
+MDW|KMDW|Chicago Midway International Airport|-87.752|41.786
+MDZ|SAME|Governor Francisco Gabrielli International Airport|-68.793|-32.832
+MEB|YMEN|Melbourne Essendon Airport|144.902|-37.728
+MEC|SEMT|Eloy Alfaro International Airport|-80.679|-0.946
+MED|OEMA|Prince Mohammad Bin Abdulaziz Airport|39.705|24.553
+MEE|NWWR|Maré Airport|168.038|-21.482
+MEG|FNMA|Malanje Airport|16.312|-9.525
+MEH|ENMH|Mehamn Airport|27.827|71.03
+MEI|KMEI|Key Field / Meridian Regional Airport|-88.752|32.333
+MEL|YMML|Melbourne Airport|144.838|-37.671
+MEM|KMEM|Frederick W. Smith International Airport|-89.976|35.044
+MEQ|WITC|Cut Nyak Dhien Airport|96.253|4.041
+MEX|MMMX|Mexico City Benito Juárez International Airport|-99.07|19.436
+MFE|KMFE|McAllen Miller International Airport|-98.238|26.176
+MFK|RCMT|Matsu Beigan Airport|120.003|26.224
+MFM|VMMC|Macau International Airport|113.592|22.15
+MFR|KMFR|Rogue Valley International-Medford Airport|-122.873|42.374
+MFU|FLMF|Mfuwe International Airport|31.937|-13.259
+MGA|MNMG|Augusto C. Sandino (Managua) International Airport|-86.168|12.142
+MGB|YMTG|Mount Gambier Airport|140.781|-37.744
+MGC|KMGC|Michigan City Municipal Airport|-86.821|41.703
+MGF|SBMG|Regional de Maringá - Sílvio Name Júnior Airport|-52.016|-23.476
+MGH|FAMG|Margate Airport|30.343|-30.857
+MGM|KMGM|Montgomery Regional (Dannelly Field) Airport|-86.394|32.301
+MGQ|HCMM|Aden Adde International Airport|45.305|2.014
+MGW|KMGW|Morgantown Municipal Airport Walter L. (Bill) Hart Field|-79.918|39.643
+MGZ|VYME|Myeik Airport|98.621|12.44
+MHD|OIMM|Mashhad International Airport|59.643|36.235
+MHG|EDFM|Mannheim-City Airport|8.514|49.473
+MHH|MYAM|Leonard M. Thompson International Airport|-77.084|26.511
+MHK|KMHK|Manhattan Regional Airport|-96.671|39.141
+MHQ|EFMA|Mariehamn Airport|19.898|60.122
+MHT|KMHT|Manchester-Boston Regional Airport|-71.436|42.933
+MHU|YHOT|Mount Hotham Airport|147.334|-37.048
+MIA|KMIA|Miami International Airport|-80.29|25.796
+MID|MMMD|Manuel Crescencio Rejón International Airport|-89.645|20.93
+MIG|ZUMY|Mianyang Nanjiao Airport|104.741|31.428
+MII|SBML|Frank Miloye Milenkowichi–Marília State Airport|-49.926|-22.197
+MIM|YMER|Merimbula Airport|149.901|-36.909
+MIR|DTMB|Monastir Habib Bourguiba International Airport|10.755|35.758
+MIU|DNMA|Maiduguri International Airport|13.081|11.854
+MJF|ENMS|Mosjøen Airport, Kjærstad|13.215|65.784
+MJI|HLLM|Mitiga International Airport|13.288|32.892
+MJK|YSHK|Shark Bay Airport|113.576|-25.897
+MJM|FZWA|Mbuji Mayi Airport|23.569|-6.121
+MJN|FMNM|Amborovy Airport|46.351|-15.667
+MJT|LGMT|Mytilene International Airport|26.599|39.057
+MJZ|UERR|Mirny Airport|114.039|62.535
+MKE|KMKE|General Mitchell International Airport|-87.897|42.947
+MKG|KMKG|Muskegon County Airport|-86.238|43.169
+MKK|PHMK|Molokai Airport|-157.096|21.153
+MKL|KMKL|McKellar-Sipes Regional Airport|-88.916|35.6
+MKM|WBGK|Mukah Airport|112.043|2.882
+MKP|NTGM|Makemo Airport|-143.658|-16.584
+MKQ|WAKK|Mopah International Airport|140.42|-8.524
+MKR|YMEK|Meekatharra Airport|118.548|-26.612
+MKU|FOOK|Makokou Airport|12.891|0.579
+MKW|WAUU|Rendani Airport|134.049|-0.892
+MKY|YBMK|Mackay Airport|149.183|-21.171
+MKZ|WMKM|Malacca International Airport|102.253|2.266
+MLA|LMML|Malta International Airport|14.492|35.846
+MLB|KMLB|Melbourne Orlando International Airport|-80.641|28.102
+MLE|VRMM|Velana International Airport|73.529|4.192
+MLG|WARA|Abdul Rachman Saleh Airport|112.714|-7.929
+MLI|KMLI|Quad City International Airport|-90.507|41.449
+MLM|MMMM|General Francisco J. Mujica International Airport|-101.025|19.85
+MLN|GEML|Melilla Airport|-2.956|35.28
+MLU|KMLU|Monroe Regional Airport|-92.038|32.511
+MLW|GLMR|Spriggs Payne Airport|-10.759|6.289
+MLX|LTAT|Malatya Erhaç Airport|38.091|38.435
+MMB|RJCM|Memanbetsu Airport|144.164|43.881
+MMD|ROMD|Minamidaito Airport|131.263|25.846
+MME|EGNV|Teesside International Airport|-1.429|54.509
+MMG|YMOG|Mount Magnet Airport|117.842|-28.116
+MMH|KMMH|Mammoth Yosemite Airport|-118.843|37.625
+MMJ|RJAF|Shinshu-Matsumoto Airport|137.923|36.167
+MMK|ULMM|Emperor Nicholas II Murmansk Airport|32.751|68.782
+MMO|GVMA|Maio Airport|-23.214|15.156
+MMX|ESMS|Malmö Sturup Airport|13.376|55.536
+MMY|ROMY|Miyako Airport|125.295|24.783
+MNC|FQNC|Nacala International Airport|40.712|-14.488
+MNG|YMGD|Maningrida Airport|134.234|-12.056
+MNI|TRPG|John A. Osborne Airport|-62.193|16.792
+MNJ|FMSM|Mananjary Airport|48.358|-21.202
+MNL|RPLL|Ninoy Aquino International Airport|121.02|14.509
+MNX|SBMY|Manicoré Airport|-61.278|-5.811
+MOB|KMOB|Mobile Regional Airport|-88.243|30.691
+MOC|SBMK|Mário Ribeiro Airport|-43.819|-16.707
+MOG|VYMS|Mong Hsat Airport|99.257|20.517
+MOL|ENML|Molde Airport, Årø|7.263|62.745
+MOQ|FMMV|Morondava Airport|44.318|-20.285
+MOT|KMOT|Minot International Airport|-101.279|48.258
+MOV|YMRB|Moranbah Airport|148.077|-22.058
+MOZ|NTTM|Moorea Temae Airport|-149.762|-17.49
+MPA|FYKM|Katima Mulilo Airport|24.177|-17.634
+MPH|RPVE|Godofredo P. Ramos Airport|121.954|11.925
+MPL|LFMT|Montpellier-Méditerranée Airport|3.963|43.576
+MPM|FQMA|Maputo Airport|32.573|-25.921
+MPN|EGYP|Mount Pleasant Airport / RAF Mount Pleasant|-58.446|-51.823
+MPY|SOOA|Maripasoula Airport|-54.039|3.656
+MQF|USCM|Magnitogorsk International Airport|58.755|53.392
+MQJ|UEMA|Moma Airport|143.262|66.451
+MQL|YMIA|Mildura Airport|142.086|-34.229
+MQM|LTCR|Mardin Airport|40.632|37.223
+MQN|ENRA|Mo i Rana Airport, Røssvoll|14.301|66.364
+MQP|FAKN|Kruger Mpumalanga International Airport|31.105|-25.383
+MQS|TVSM|Mustique Airport|-61.18|12.888
+MQT|KSAW|Marquette Sawyer Regional Airport|-87.396|46.351
+MQX|HAMK|Mekele Alula Aba Nega Airport|39.534|13.467
+MRE|HKMS|Mara Serena Lodge Airstrip|35.008|-1.405
+MRI|PAMR|Merrill Field|-149.844|61.213
+MRS|LFML|Marseille Provence Airport|5.213|43.438
+MRU|FIMP|Sir Seewoosagur Ramgoolam International Airport|57.684|-20.43
+MRV|URMM|Mineralnye Vody Airport|43.082|44.225
+MRX|OIAM|Mahshahr Airport|49.152|30.556
+MRY|KMRY|Monterey Regional Airport|-121.844|36.587
+MRZ|YMOR|Moree Airport|149.845|-29.499
+MSJ|RJSM|Misawa Airport / Misawa Air Base|141.368|40.703
+MSL|KMSL|Northwest Alabama Regional Airport|-87.613|34.745
+MSN|KMSN|Dane County Regional Truax Field|-89.338|43.14
+MSO|KMSO|Missoula Montana Airport|-114.091|46.916
+MSP|KMSP|Minneapolis–Saint Paul International Airport / Wold–Chamberlain Field|-93.222|44.88
+MSQ|UMMS|Minsk National Airport|28.04|53.888
+MSR|LTCK|Muş Airport|41.661|38.748
+MSS|KMSS|Massena International Airport Richards Field|-74.844|44.936
+MST|EHBK|Maastricht Aachen Airport|5.769|50.911
+MSU|FXMM|Moshoeshoe I International Airport|27.554|-29.456
+MSY|KMSY|Louis Armstrong New Orleans International Airport|-90.265|29.993
+MSZ|FNMO|Welwitschia Mirabilis International Airport|12.147|-15.261
+MTJ|KMTJ|Montrose Regional Airport|-107.894|38.51
+MTR|SKMR|Los Garzones Airport|-75.826|8.824
+MTT|MMMT|Minatitlán/Coatzacoalcos International Airport|-94.581|18.103
+MTY|MMMY|Monterrey International Airport|-100.107|25.779
+MUA|AGGM|Munda Airport|157.263|-8.328
+MUB|FBMN|Maun International Airport|23.431|-19.97
+MUC|EDDM|Munich Airport|11.786|48.354
+MUE|PHMU|Waimea Kohala Airport|-155.668|20.001
+MUH|HEMM|Mersa Matruh International Airport|27.222|31.324
+MUN|SVMT|José Tadeo Monagas International Airport|-63.153|9.749
+MUR|WBGM|Marudi Airport|114.33|4.179
+MUX|OPMT|Multan International Airport|71.419|30.203
+MVB|FOON|M'Vengue El Hadj Omar Bongo Ondimba International Airport|13.438|-1.656
+MVD|SUMU|Carrasco General Cesáreo L. Berisso International Airport|-56.026|-34.836
+MVF|SBMS|Dix-Sept Rosado Airport|-37.364|-5.202
+MVP|SKMU|Fabio Alberto Leon Bentley Airport|-70.234|1.254
+MVQ|UMOO|Mogilev Airport|30.095|53.955
+MVR|FKKL|Salak Airport|14.257|10.451
+MVT|NTGV|Mataiva Airport|-148.714|-14.873
+MWA|KMWA|Veterans Airport of Southern Illinois|-89.017|37.751
+MWL|KMWL|Mineral Wells Regional Airport|-98.06|32.782
+MWX|RKJB|Muan International Airport|126.383|34.991
+MWZ|HTMW|Mwanza International Airport|32.936|-2.447
+MXL|MMML|General Rodolfo Sánchez Taboada International Airport|-115.243|32.631
+MXP|LIMC|Milan Malpensa International Airport|8.728|45.631
+MXV|ZMMN|Mörön Airport|100.1|49.664
+MXX|ESKM|Mora Airport|14.511|60.958
+MYA|YMRY|Moruya Airport|150.144|-35.898
+MYD|HKML|Malindi International Airport|40.102|-3.229
+MYE|RJTQ|Miyakejima Airport|139.56|34.074
+MYG|MYMM|Mayaguana Airport|-73.013|22.379
+MYJ|RJOM|Matsuyama Airport|132.7|33.827
+MYL|KMYL|McCall Municipal Airport|-116.101|44.889
+MYP|UTAM|Mary International Airport|61.896|37.624
+MYQ|VOMY|Mysore Airport|76.654|12.23
+MYR|KMYR|Myrtle Beach International Airport|-78.928|33.68
+MYT|VYMK|Myitkyina Airport|97.352|25.384
+MYU|PAMY|Mekoryuk Airport|-166.27|60.372
+MYW|HTMT|Mtwara Airport|40.182|-10.336
+MYY|WBGR|Miri Airport|113.987|4.322
+MZG|RCQC|Penghu Magong Airport|119.628|23.569
+MZH|LTAP|Amasya Merzifon Airport|35.522|40.829
+MZI|GAMB|Mopti Airport|-4.08|14.513
+MZL|SKMZ|La Nubia Airport|-75.465|5.03
+MZO|MUMZ|Sierra Maestra International Airport|-77.088|20.289
+MZQ|FAMU|Mkuze Airport|32.044|-27.626
+MZR|OAMS|Mazar-i-Sharif International Airport|67.21|36.704
+MZS|VIMB|Moradabad Airport|78.922|28.817
+MZT|MMMZ|General Rafael Buelna International Airport|-106.265|23.163
+MZV|WBMU|Mulu Airport|114.805|4.048
+MZW|DAAY|Mecheria Airport|-0.242|33.536
+NAA|YNBR|Narrabri Airport|149.827|-30.319
+NAG|VANP|Dr. Babasaheb Ambedkar International Airport|79.047|21.092
+NAH|WAMH|Naha Airport|125.527|3.685
+NAJ|UBBN|Nakhchivan International Airport|45.458|39.189
+NAL|URMN|Nalchik Airport|43.637|43.513
+NAM|WAPN|Namniwel Airport|126.976|-3.143
+NAN|NFFN|Nadi International Airport|177.438|-17.762
+NAP|LIRN|Naples International Airport|14.291|40.886
+NAQ|BGQQ|Qaanaaq Airport|-69.389|77.489
+NAS|MYNN|Lynden Pindling International Airport|-77.466|25.039
+NAT|SBSG|Rio Grande do Norte/São Gonçalo do Amarante–Governador Aluízio Alves International Airport|-35.367|-5.77
+NAV|LTAZ|Nevşehir Kapadokya Airport|34.535|38.772
+NAW|VTSC|Narathiwat Airport|101.743|6.52
+NBC|UWKE|Begishevo Airport|52.092|55.565
+NBE|DTNH|Enfidha - Hammamet International Airport|10.439|36.076
+NBJ|FNBJ|Dr. Antonio Agostinho Neto International Airport|13.499|-9.051
+NBO|HKJK|Jomo Kenyatta International Airport|36.928|-1.319
+NBS|ZYBS|Changbaishan Airport|127.602|42.067
+NCA|MBNC|North Caicos Airport|-71.943|21.916
+NCE|LFMN|Nice-Côte d'Azur Airport|7.216|43.658
+NCL|EGNT|Newcastle International Airport|-1.69|55.038
+NCU|UZNN|Nukus International Airport|59.623|42.488
+NCY|LFLP|Annecy Meythet airport|6.099|45.929
+NDB|GQPP|Nouadhibou International Airport|-17.03|20.932
+NDC|VAND|Nanded Airport|77.317|19.183
+NDG|ZYQQ|Qiqihar Sanjiazi Airport|123.914|47.23
+NDJ|FTTJ|N'Djamena International Airport|15.034|12.134
+NDR|GMMW|Nador Al Aaroui International Airport|-3.028|34.989
+NDU|FYRU|Rundu Airport|19.719|-17.956
+NEC|SAZO|Necochea Airport|-58.816|-38.491
+NER|UELL|Chulman Airport|124.914|56.914
+NEV|TKPN|Vance W. Amory International Airport|-62.59|17.206
+NGB|ZSNB|Ningbo Lishe International Airport|121.462|29.827
+NGE|FKKN|N'Gaoundéré Airport|13.559|7.357
+NGO|RJGG|Chubu Centrair International Airport|136.805|34.858
+NGQ|ZUAL|Ngari Gunsa Airport|80.054|32.098
+NGS|RJFU|Nagasaki Airport|129.914|32.917
+NHV|NTMD|Nuku Hiva Airport|-140.229|-8.796
+NIM|DRRN|Diori Hamani International Airport|2.184|13.482
+NJC|USNN|Nizhnevartovsk Airport|76.484|60.949
+NJF|ORNI|Al Najaf International Airport|44.405|31.991
+NKC|GQNO|Nouakchott–Oumtounsy International Airport|-15.97|18.31
+NKG|ZSNJ|Nanjing Lukou International Airport|118.866|31.735
+NKM|RJNA|Nagoya Airport / JASDF Komaki Air Base|136.924|35.256
+NKT|LTCV|Şırnak Şerafettin Elçi Airport|42.058|37.365
+NLA|FLSK|Simon Mwansa Kapwepwe International Airport|28.516|-12.965
+NLD|MMNL|Quetzalcóatl International Airport|-99.571|27.444
+NLH|ZPNL|Ninglang Luguhu Airport|100.759|27.54
+NLI|UHNN|Nikolayevsk-na-Amure Airport|140.65|53.155
+NLK|YSNF|Norfolk Island International Airport|167.939|-29.042
+NLT|ZWNL|Xinyuan Nalati Airport|83.379|43.432
+NLU|MMSM|Felipe Ángeles International Airport|-99.015|19.744
+NMA|UZFN|Namangan International Airport|71.558|40.985
+NMF|VRDA|Maafaru International Airport|73.468|5.817
+NMI|VANM|Navi Mumbai International Airport|73.065|18.985
+NNG|ZGNN|Nanning Wuxu International Airport|108.182|22.598
+NNM|ULAM|Naryan Mar Airport|53.122|67.64
+NNT|VTCN|Nan Airport|100.783|18.808
+NOB|MRNS|Nosara Airport|-85.653|9.976
+NOC|EIKN|Ireland West Airport Knock|-8.817|53.91
+NOJ|USRO|Noyabrsk Airport|75.27|63.183
+NOP|LTCM|Sinop Airport|35.072|42.018
+NOS|FMNN|Nosy Be International Airport|48.315|-13.312
+NOU|NWWW|La Tontouta International Airport|166.213|-22.015
+NOV|FNHU|Albano Machado Airport|15.761|-12.809
+NOZ|UNWW|Spichenkovo Airport|86.877|53.811
+NPE|NZNR|Hawke's Bay Airport|176.87|-39.466
+NPL|NZNP|New Plymouth Airport|174.179|-39.009
+NPO|WIOG|Nanga Pinoh Airport|111.746|-0.349
+NPT|KUUU|Newport State Airport|-71.281|41.532
+NQN|SAZN|Presidente Perón International Airport|-68.156|-38.949
+NQY|EGHQ|Cornwall Airport Newquay|-4.995|50.441
+NQZ|UACC|Nursultan Nazarbayev International Airport|71.467|51.027
+NRA|YNAR|Narrandera Airport|146.512|-34.702
+NRK|ESSP|Norrköping Airport|16.251|58.586
+NRN|EDLV|Weeze (Niederrhein) Airport|6.141|51.601
+NRR|TJRV|José Aponte de la Torre Airport|-65.64|18.247
+NRT|RJAA|Narita International Airport|140.389|35.769
+NSH|OINN|Nowshahr Airport|51.463|36.664
+NSI|FKYS|Yaoundé Nsimalen International Airport|11.553|3.723
+NSK|UOOO|Alykel International Airport|87.326|69.308
+NSN|NZNS|Nelson Airport|173.224|-41.297
+NST|VTSF|Nakhon Si Thammarat Airport|99.945|8.54
+NTE|LFRS|Nantes Atlantique Airport|-1.611|47.153
+NTG|ZSNT|Nantong Xingdong International Airport|120.98|32.074
+NTL|YWLM|Newcastle Airport|151.835|-32.796
+NTN|YNTN|Normanton Airport|141.07|-17.684
+NTQ|RJNW|Noto Satoyama Airport|136.962|37.293
+NTX|WIDO|Ranai Airport|108.388|3.909
+NUE|EDDN|Nuremberg Airport|11.078|49.499
+NUI|PAQT|Nuiqsut Airport|-151.006|70.21
+NUM|OENN|Neom Bay Airport|35.294|27.924
+NUX|USMU|Novy Urengoy Airport|76.52|66.069
+NVA|SKNV|Benito Salas Airport|-75.294|2.95
+NVI|UZSA|Navoi International Airport|65.173|40.118
+NVT|SBNF|Ministro Victor Konder International Airport|-48.651|-26.879
+NWI|EGSH|Norwich Airport|1.283|52.676
+NYA|USHN|Nyagan Airport|65.615|62.11
+NYI|DGSN|Sunyani Airport|-2.329|7.362
+NYK|HKNL|Nanyuki Civil Airport|37.041|-0.062
+NYM|USMM|Nadym Airport|72.699|65.481
+NYO|ESKN|Stockholm Skavsta Airport|16.911|58.79
+NYT|VYNT|Nay Pyi Taw International Airport|96.201|19.624
+NZC|SPZA|Maria Reiche Neuman Airport|-74.962|-14.854
+NZH|ZBMZ|Manzhouli Xijiao Airport|117.33|49.567
+NZL|ZBZL|Zhalantun Genghis Khan Airport|122.769|47.866
+OAJ|KOAJ|Albert J Ellis Airport|-77.612|34.829
+OAK|KOAK|Oakland San Francisco Bay Airport|-122.221|37.72
+OAX|MMOX|Xoxocotlán International Airport|-96.726|16.999
+OBO|RJCB|Tokachi-Obihiro Airport|143.217|42.733
+OCC|SECO|Francisco de Orellana Airport|-76.99|-0.457
+OCE|KOXB|Ocean City Municipal Airport|-75.124|38.31
+OCJ|MKBS|Ian Fleming International Airport|-76.97|18.404
+OCS|FGCO|Corisco International Airport|9.33|0.911
+ODB|LEBA|Córdoba Airport|-4.849|37.842
+ODE|EKOD|Odense Hans Christian Andersen Airport|10.327|55.475
+OEC|WPOC|Oecusse Route of the Sandalwood International Airport|124.338|-9.198
+OER|ESNO|Örnsköldsvik Airport|18.99|63.408
+OGD|KOGD|Ogden Hinckley Airport|-112.012|41.196
+OGG|PHOG|Kahului International Airport|-156.432|20.896
+OGL|SYEC|Eugene F. Correia International Airport|-58.108|6.806
+OGN|ROYN|Yonaguni Airport|122.98|24.467
+OGS|KOGS|Ogdensburg International Airport|-75.466|44.682
+OGU|LTCB|Ordu–Giresun Airport|38.086|40.967
+OGX|DAUU|Ain Beida Airport|5.413|31.917
+OGZ|URMO|Vladikavkaz Beslan International Airport|44.607|43.205
+OHD|LWOH|Ohrid St. Paul the Apostle Airport|20.742|41.18
+OHE|ZYMH|Mohe Gulian Airport|122.423|52.917
+OHO|UHOO|Okhotsk Airport|143.057|59.41
+OHS|OOSH|Suhar International Airport|56.625|24.386
+OIM|RJTO|Oshima Airport|139.36|34.782
+OIR|RJEO|Okushiri Airport|139.433|42.072
+OIT|RJFO|Oita Airport|131.737|33.479
+OKA|ROAH|Naha International Airport|127.64|26.192
+OKC|KOKC|OKC Will Rogers World Airport|-97.598|35.393
+OKD|RJCO|Sapporo Okadama Airport|141.381|43.117
+OKE|RJKB|Okinoerabu Airport|128.706|27.432
+OKI|RJNO|Oki Global Geopark Airport|133.324|36.178
+OKJ|RJOB|Okayama Momotaro Airport|133.855|34.757
+OKL|WAJO|Oksibil Airport|140.628|-4.907
+OKY|YBOK|Oakey Army Aviation Centre|151.737|-27.409
+OLA|ENOL|Ørland Airport|9.604|63.699
+OLB|LIEO|Olbia Costa Smeralda Airport|9.518|40.899
+OLF|KOLF|L M Clayton Airport|-105.575|48.095
+OLM|KOLM|Olympia Regional Airport|-122.903|46.969
+OLZ|UEMO|Olyokminsk Airport|120.476|60.402
+OMA|KOMA|Eppley Airfield|-95.894|41.303
+OMD|FYOG|Oranjemund Airport|16.446|-28.585
+OME|PAOM|Nome Airport|-165.445|64.512
+OMH|OITR|Urmia Airport|45.069|37.668
+OMN|UZTZ|Zomin Airport|68.411|40.014
+OMO|LQMO|Mostar International Airport|17.846|43.282
+OMR|LROD|Oradea International Airport|21.902|47.025
+OMS|UNOO|Omsk Central Airport|73.312|54.963
+OND|FYOA|Ondangwa Airport|15.953|-17.878
+ONJ|RJSR|Odate Noshiro Airport|140.371|40.192
+ONQ|LTAS|Zonguldak Çaycuma Airport|32.089|41.506
+ONT|KONT|Ontario International Airport|-117.601|34.056
+ONX|MPEJ|Enrique Adolfo Jimenez Airport|-79.867|9.357
+OOL|YBCG|Gold Coast Airport|153.507|-28.166
+OOM|YCOM|Cooma Snowy Mountains Airport|148.972|-36.3
+OPF|KOPF|Miami-Opa Locka Executive Airport|-80.278|25.907
+OPO|LPPR|Francisco de Sá Carneiro Airport|-8.681|41.248
+OPU|AYBM|Balimo Airport|142.933|-8.05
+ORB|ESOE|Örebro Airport|15.038|59.224
+ORD|KORD|Chicago O'Hare International Airport|-87.905|41.979
+ORF|KORF|Norfolk International Airport|-76.201|36.895
+ORH|KORH|Worcester Regional Airport|-71.876|42.267
+ORK|EICK|Cork International Airport|-8.491|51.841
+ORN|DAOO|Oran Es-Sénia (Ahmed Ben Bella) International Airport|-0.622|35.621
+ORT|PAOR|Northway Airport|-141.929|62.961
+ORU|SLOR|Juan Mendoza International Airport|-67.076|-17.956
+ORY|LFPO|Paris-Orly Airport|2.359|48.729
+OSD|ESNZ|Åre Östersund Airport|14.504|63.194
+OSI|LDOS|Osijek Airport|18.811|45.462
+OSL|ENGM|Oslo Airport|11.1|60.194
+OSR|LKMT|Leoš Janáček Airport Ostrava|18.111|49.696
+OSS|UCFO|Osh International Airport|72.793|40.609
+OST|EBOS|Ostend-Bruges International Airport|2.875|51.2
+OSW|UWOR|Orsk Airport|58.596|51.072
+OTH|KOTH|Southwest Oregon Regional Airport|-124.246|43.417
+OTP|LROP|Bucharest Henri Coandă International Airport|26.103|44.572
+OTZ|PAOT|Ralph Wien Memorial Airport|-162.599|66.885
+OUA|DFFD|Ouagadougou Thomas Sankara International Airport|-1.512|12.353
+OUD|GMFO|Oujda Angads Airport|-1.926|34.79
+OUL|EFOU|Oulu Airport|25.355|64.93
+OUZ|GQPZ|Tazadit Airport|-12.482|22.757
+OVB|UNNT|Novosibirsk Tolmachevo Airport|82.619|55.02
+OVD|LEAS|Asturias Airport|-6.035|43.564
+OVS|USHS|Sovetskiy Airport|63.602|61.327
+OWB|KOWB|Owensboro Daviess County Airport|-87.167|37.74
+OXB|GGOV|Osvaldo Vieira International Airport|-15.654|11.894
+OYE|FOGO|Oyem Airport|11.581|1.543
+OZC|RPMO|Labo Airport|123.842|8.179
+OZG|GMAZ|Zagora Airport|-5.861|30.266
+OZZ|GMMZ|Ouarzazate International Airport|-6.909|30.939
+PAB|VEBU|Bilaspur Airport|82.111|21.988
+PAC|MPMG|Marcos A. Gelabert International Airport|-79.556|8.973
+PAD|EDLP|Paderborn Lippstadt Airport|8.617|51.613
+PAE|KPAE|Seattle Paine Field International Airport|-122.282|47.906
+PAG|RPMP|Pagadian Airport|123.46|7.826
+PAH|KPAH|Barkley Regional Airport|-88.774|37.061
+PAP|MTPP|Toussaint Louverture International Airport|-72.293|18.58
+PAT|VEPT|Jay Prakash Narayan Airport|85.088|25.591
+PAV|SBUF|Paulo Afonso Airport|-38.251|-9.401
+PAZ|MMPA|El Tajín National Airport|-97.461|20.603
+PBC|MMPB|Hermanos Serdán International Airport|-98.372|19.158
+PBD|VAPR|Porbandar Airport|69.656|21.65
+PBG|KPBG|Plattsburgh International Airport|-73.468|44.651
+PBH|VQPR|Paro International Airport|89.425|27.403
+PBM|SMJP|Johan Adolf Pengel International Airport|-55.188|5.453
+PBO|YPBO|Paraburdoo Airport|117.745|-23.171
+PBR|MGPB|Puerto Barrios Airport|-88.584|15.731
+PBU|VYPT|Putao Airport|97.426|27.33
+PCL|SPCL|Cap FAP David Abenzur Rengifo International Airport|-74.574|-8.378
+PCP|FPPR|Principe Airport|7.411|1.661
+PCR|SKPC|German Olano Airport|-67.493|6.185
+PDA|SKPD|Obando Cesar Gaviria Trujillo Airport|-67.906|3.854
+PDG|WIEE|Minangkabau International Airport|100.28|-0.786
+PDK|KPDK|DeKalb Peachtree Airport|-84.302|33.876
+PDL|LPPD|João Paulo II Airport|-25.698|37.741
+PDO|WIPQ|Pendopo Airport|103.88|-3.286
+PDP|SULS|Capitan Corbeta CA Curbelo International Airport|-55.094|-34.855
+PDS|MMPG|Piedras Negras International Airport|-100.535|28.628
+PDT|KPDT|Eastern Oregon Regional Airport at Pendleton|-118.841|45.695
+PDV|LBPD|Plovdiv International Airport|24.851|42.068
+PDX|KPDX|Portland International Airport|-122.598|45.589
+PED|LKPD|Pardubice Airport|15.74|50.015
+PEE|USPP|Perm International Airport|56.021|57.915
+PEG|LIRZ|Perugia San Francesco d'Assisi – Umbria International Airport|12.513|43.096
+PEI|SKPE|Matecaña International Airport|-75.74|4.813
+PEK|ZBAA|Beijing Capital International Airport|116.597|40.077
+PEM|SPTU|Padre Aldamiz International Airport|-69.229|-12.614
+PEN|WMKP|Penang International Airport|100.276|5.296
+PER|YPPH|Perth International Airport|115.967|-31.94
+PES|ULPB|Petrozavodsk Airport|34.155|61.885
+PET|SBPK|João Simões Lopes Neto International Airport|-52.328|-31.717
+PEV|LHPP|Pécs-Pogány International Airport|18.242|45.989
+PEW|OPPS|Bacha Khan International Airport|71.515|33.994
+PEX|UUYP|Pechora Airport|57.131|65.121
+PEZ|UWPP|Penza Airport|45.021|53.111
+PFB|SBPF|Lauro Kurtz Airport|-52.328|-28.244
+PFO|LCPH|Paphos International Airport|32.486|34.718
+PGA|KPGA|Page Municipal Airport|-111.448|36.924
+PGD|KPGD|Punta Gorda Airport|-81.991|26.92
+PGF|LFMP|Perpignan-Rivesaltes (Llabanère) Airport|2.871|42.74
+PGH|VIPT|Pantnagar Airport|79.474|29.033
+PGK|WIKK|Depati Amir Airport|106.139|-2.162
+PGU|OIBP|Persian Gulf International Airport|52.738|27.38
+PGV|KPGV|Pitt-Greenville Airport|-77.384|35.636
+PGZ|SBPG|Ponta Grossa Airport - Comandante Antonio Amilton Beraldo|-50.144|-25.184
+PHB|SBPB|Parnaíba - Prefeito Doutor João Silva Filho International Airport|-41.732|-2.894
+PHC|DNPO|Port Harcourt International Airport|6.95|5.015
+PHE|YPPD|Port Hedland International Airport|118.63|-20.383
+PHF|KPHF|Newport News Williamsburg International Airport|-76.493|37.132
+PHG|DNPM|Port Harcourt City Airport / Port Harcourt Air Force Base|7.021|4.846
+PHH|VNPR|Pokhara International Airport|84.015|28.184
+PHL|KPHL|Philadelphia International Airport|-75.241|39.872
+PHS|VTPP|Phitsanulok Airport|100.279|16.783
+PHW|FAPH|Hendrik Van Eck Airport|31.155|-23.937
+PHX|KPHX|Phoenix Sky Harbor International Airport|-112.006|33.435
+PHY|VTPB|Phetchabun Airport|101.195|16.676
+PIA|KPIA|General Wayne A. Downing Peoria International Airport|-89.693|40.664
+PIB|KPIB|Hattiesburg Laurel Regional Airport|-89.337|31.467
+PIE|KPIE|St. Petersburg Clearwater International Airport|-82.687|27.91
+PIH|KPIH|Pocatello Regional Airport|-112.596|42.91
+PIK|EGPK|Glasgow Prestwick Airport|-4.577|55.501
+PIR|KPIR|Pierre Regional Airport|-100.286|44.383
+PIS|LFBI|Poitiers-Biard Airport|0.307|46.588
+PIT|KPIT|Pittsburgh International Airport|-80.233|40.492
+PIU|SPUR|PAF Captain Guillermo Concha Iberico International Airport|-80.616|-5.206
+PIX|LPPI|Pico Airport|-28.441|38.554
+PIZ|PPIZ|Point Lay LRRS Airport|-163.005|69.733
+PJM|MRPJ|Puerto Jimenez Airport|-83.3|8.533
+PKB|KPKB|Mid Ohio Valley Regional Airport|-81.439|39.345
+PKC|UHPP|Yelizovo Airport|158.451|53.169
+PKE|YPKS|Parkes Airport|148.239|-33.131
+PKR|VNPK|Pokhara Domestic Airport|83.981|28.201
+PKU|WIBB|Sultan Syarif Kasim II International Airport / Roesmin Nurjadin AFB|101.444|0.459
+PKV|ULOO|Princess Olga Pskov International Airport|28.394|57.781
+PKX|ZBAD|Beijing Daxing International Airport|116.414|39.501
+PKY|WAGG|Tjilik Riwut Airport|113.943|-2.227
+PKZ|VLPS|Pakse International Airport|105.78|15.134
+PLJ|MZPL|Placencia Airport|-88.362|16.537
+PLM|WIPP|Sultan Mahmud Badaruddin II Airport|104.698|-2.898
+PLN|KPLN|Pellston Regional Airport of Emmet County Airport|-84.797|45.571
+PLO|YPLC|Port Lincoln Airport|135.88|-34.605
+PLQ|EYPA|Palanga International Airport|21.094|55.973
+PLS|MBPV|Providenciales International Airport|-72.268|21.774
+PLW|WAFF|Mutiara - SIS Al-Jufrie Airport|119.909|-0.916
+PLX|UASS|Semei International Airport|80.234|50.351
+PLZ|FAPE|Chief Dawid Stuurman International Airport|25.617|-33.99
+PMC|SCTE|El Tepual International Airport|-73.094|-41.443
+PMF|LIMP|Parma Airport|10.297|44.826
+PMG|SBPP|Ponta Porã Airport|-55.703|-22.55
+PMI|LEPA|Palma de Mallorca Airport|2.739|39.552
+PMO|LICJ|Falcone–Borsellino Airport|13.091|38.176
+PMQ|SAWP|Perito Moreno Jalil Hamer Airport|-70.979|-46.538
+PMR|NZPM|Palmerston North Airport|175.617|-40.321
+PMV|SVMG|Del Caribe Santiago Mariño International Airport|-63.967|10.913
+PMW|SBPJ|Brigadeiro Lysias Rodrigues Airport|-48.357|-10.291
+PMY|SAVY|El Tehuelche Airport|-65.103|-42.759
+PNA|LEPP|Pamplona Airport|-1.646|42.77
+PNI|PTPN|Pohnpei International Airport|158.21|6.985
+PNK|WIOO|Supadio International Airport|109.404|-0.152
+PNL|LICG|Pantelleria Airport|11.969|36.817
+PNP|AYGR|Girua Airport|148.309|-8.805
+PNQ|VAPO|Pune International Airport|73.92|18.582
+PNR|FCPP|Antonio Agostinho-Neto International Airport|11.887|-4.816
+PNS|KPNS|Pensacola International Airport|-87.187|30.473
+PNT|SCNT|Lieutenant Julio Gallardo Airport|-72.529|-51.671
+PNY|VOPC|Pondicherry Airport|79.812|11.968
+PNZ|SBPL|Senador Nilo Coelho Airport|-40.569|-9.362
+POA|SBPA|Porto Alegre-Salgado Filho International Airport|-51.167|-29.994
+POG|FOOG|Port Gentil International Airport|8.754|-0.712
+POL|FQPB|Pemba Airport|40.525|-12.993
+POM|AYPY|Port Moresby Jacksons International Airport|147.22|-9.443
+POP|MDPP|Gregorio Luperon International Airport|-70.57|19.758
+POR|EFPO|Pori Airport|21.8|61.462
+POS|TTPP|Piarco International Airport|-61.338|10.595
+POZ|EPPO|Poznań-Ławica Airport|16.823|52.422
+PPB|SBDN|Presidente Prudente Airport|-51.425|-22.175
+PPG|NSTU|Pago Pago International Airport|-170.71|-14.331
+PPK|UACP|Petropavl International Airport|69.187|54.776
+PPN|SKPP|Guillermo León Valencia Airport|-76.609|2.454
+PPP|YBPN|Proserpine Whitsunday Coast Airport|148.554|-20.494
+PPS|RPVP|Puerto Princesa International Airport / PAF Antonio Bautista Air Base|118.759|9.742
+PPT|NTAA|Fa'a'ā International Airport|-149.607|-17.553
+PQC|VVPQ|Phú Quốc International Airport|103.994|10.17
+PQI|KPQI|Presque Isle International Airport|-68.045|46.689
+PQQ|YPMQ|Port Macquarie Airport|152.863|-31.436
+PRA|SAAP|General Urquiza Airport|-60.48|-31.795
+PRC|KPRC|Prescott Regional Airport - Ernest A. Love Field|-112.42|34.654
+PRG|LKPR|Václav Havel Airport Prague|14.26|50.101
+PRI|FSPP|Praslin Island Airport|55.692|-4.319
+PRM|LPPM|Portimão Airport|-8.584|37.149
+PRN|BKPR|Priština Adem Jashari International Airport|21.036|42.573
+PSA|LIRP|Pisa International Airport|10.393|43.684
+PSC|KPSC|Tri Cities Airport|-119.119|46.265
+PSD|HEPS|Port Said International Airport|32.241|31.279
+PSE|TJPS|Mercedita International Airport|-66.563|18.008
+PSG|PAPG|Petersburg James A Johnson Airport|-132.945|56.802
+PSM|KPSM|Portsmouth International Airport at Pease|-70.823|43.078
+PSO|SKPS|Antonio Nariño Airport|-77.291|1.397
+PSP|KPSP|Palm Springs International Airport|-116.507|33.83
+PSR|LIBP|Abruzzo Airport|14.183|42.431
+PSS|SARP|Libertador Gral D Jose De San Martin Airport|-55.971|-27.386
+PSU|WIOP|Pangsuma Airport|112.94|0.835
+PSZ|SLPS|Capitán Av. Salvador Ogaya G. airport|-57.821|-18.975
+PTG|FAPP|Polokwane International Airport|29.459|-23.845
+PTH|PAPH|Port Heiden Airport|-158.63|56.958
+PTJ|YPOD|Portland Airport|141.471|-38.318
+PTP|TFFR|Maryse Condé International Airport|-61.533|16.265
+PTU|PAPM|Platinum Airport|-161.828|59.018
+PTY|MPTO|Tocumen International Airport|-79.383|9.071
+PUB|KPUB|Pueblo Memorial Airport|-104.497|38.289
+PUD|SAWD|Puerto Deseado Airport|-65.904|-47.735
+PUF|LFBP|Pau Pyrénées Airport|-0.419|43.38
+PUG|YPAG|Port Augusta Airport|137.717|-32.507
+PUJ|MDPC|Punta Cana International Airport|-68.365|18.567
+PUQ|SCCI|President Carlos Ibáñez International Airport|-70.855|-53.003
+PUS|RKPK|Gimhae International Airport|128.938|35.18
+PUU|SKAS|Tres De Mayo Airport|-76.501|0.505
+PUW|KPUW|Pullman-Moscow Regional Airport|-117.112|46.742
+PUY|LDPL|Pula Airport|13.922|44.894
+PUZ|MNPC|Puerto Cabezas Airport|-83.387|14.047
+PVA|SKPV|El Embrujo Airport|-81.358|13.357
+PVD|KPVD|Rhode Island T. F. Green International Airport|-71.426|41.725
+PVG|ZSPD|Shanghai Pudong International Airport|121.805|31.143
+PVH|SBPV|Governador Jorge Teixeira de Oliveira International Airport|-63.902|-8.708
+PVK|LGPZ|Aktion National Airport|20.765|38.925
+PVR|MMPR|Puerto Vallarta International Airport|-105.254|20.68
+PVU|KPVU|Provo Municipal Airport|-111.722|40.219
+PWE|UHMP|Pevek Airport|170.597|69.783
+PWM|KPWM|Portland International Jetport|-70.309|43.646
+PWQ|UASP|Pavlodar International Airport|77.073|52.195
+PXM|MMPS|Puerto Escondido International Airport|-97.089|15.877
+PXO|LPPS|Porto Santo Airport|-16.35|33.073
+PXR|VTUJ|Surin Airport|103.498|14.868
+PXU|VVPK|Pleiku Airport|108.017|14.005
+PYJ|UERP|Polyarny Airport|112.03|66.4
+PYK|OIIP|Payam International Airport|50.827|35.776
+PZB|FAPM|Pietermaritzburg Airport|30.399|-29.649
+PZH|OPZB|Zhob Airport|69.464|31.358
+PZI|ZUZH|Panzhihua Bao'anying Airport|101.799|26.54
+PZO|SVPR|General Manuel Carlos Piar International Airport|-62.76|8.289
+PZU|HSPN|Port Sudan New International Airport|37.234|19.435
+QBC|CYBD|Bella Coola Airport|-126.596|52.388
+QOW|DNIM|Sam Mbakwe International Cargo Airport|7.206|5.427
+QRO|MMQT|Querétaro Intercontinental Airport|-100.186|20.619
+QRW|DNSU|Warri Airport|5.819|5.598
+QSF|DAAS|Ain Arnat Airport|5.33|36.178
+QSR|LIRI|Salerno Costa d'Amalfi Airport|14.911|40.62
+QSZ|ZWSC|Shache Airport|77.056|38.245
+QUO|DNAI|Akwa Ibom International Airport|8.093|4.872
+RAB|AYTK|Tokua Airport|152.38|-4.34
+RAE|OERR|Arar Domestic Airport|41.138|30.907
+RAH|OERF|Rafha Domestic Airport|43.491|29.626
+RAI|GVNP|Nelson Mandela International Airport|-23.485|14.941
+RAK|GMMX|Marrakesh Menara Airport|-8.036|31.605
+RAO|SBRP|Leite Lopes Airport|-47.774|-21.134
+RAP|KRAP|Rapid City Regional Airport|-103.057|44.045
+RAR|NCRG|Rarotonga International Airport|-159.806|-21.203
+RAS|OIGG|Sardar-e-Jangal Airport|49.618|37.323
+RBA|GMME|Rabat-Salé Airport|-6.752|34.051
+RBR|SBRB|Rio Branco-Plácido de Castro International Airport|-67.894|-9.869
+RBY|PARY|Ruby Airport|-155.47|64.727
+RCB|FARB|Richards Bay Airport|32.092|-28.741
+RCH|SKRH|Almirante Padilla Airport|-72.926|11.526
+RDD|KRDD|Redding Municipal Airport|-122.293|40.509
+RDM|KRDM|Roberts Field|-121.15|44.254
+RDO|EPRA|Warsaw Radom Airport|21.215|51.389
+RDP|VEDG|Kazi Nazrul Islam Airport|87.243|23.622
+RDU|KRDU|Raleigh-Durham International Airport|-78.787|35.879
+RDZ|LFCR|Rodez–Aveyron Airport|2.483|44.408
+REC|SBRF|Recife/Guararapes - Gilberto Freyre International Airport|-34.923|-8.127
+REG|LICR|Reggio Calabria Airport|15.652|38.071
+REL|SAVT|Almirante Marco Andres Zar Airport|-65.27|-43.211
+REN|UWOO|Orenburg Central Airport|55.457|51.793
+RER|MGRT|Retalhuleu Airport|-91.697|14.521
+RES|SARE|Resistencia International Airport|-59.056|-27.45
+REU|LERS|Reus Airport|1.168|41.148
+REW|VERW|Rewa Airport, Chorhata, REWA|81.22|24.503
+REX|MMRX|General Lucio Blanco International Airport|-98.228|26.009
+RFD|KRFD|Chicago Rockford International Airport|-89.097|42.195
+RFP|NTTR|Raiatea Airport|-151.466|-16.723
+RGA|SAWE|Gobernador Ramón Trejo Noel International Airport|-67.749|-53.778
+RGI|NTTG|Rangiroa Airport|-147.661|-14.954
+RGL|SAWG|Piloto Civil Norberto Fernández International Airport|-69.309|-51.609
+RGN|VYYY|Yangon International Airport|96.133|16.907
+RGO|ZKHM|Orang (Chongjin) Airport|129.648|41.429
+RHD|SANR|Termas de Río Hondo international Airport|-64.936|-27.497
+RHI|KRHI|Rhinelander Oneida County Airport|-89.467|45.631
+RHO|LGRP|Rhodes International Airport "Diagoras"|28.086|36.405
+RIA|SBSM|Santa Maria Airport|-53.688|-29.711
+RIB|SLRI|Capitán Av. Selin Zeitun Lopez Airport|-66.075|-11.009
+RIC|KRIC|Richmond International Airport|-77.32|37.505
+RIS|RJER|Rishiri Airport|141.186|45.242
+RIW|KRIW|Central Wyoming Regional Airport|-108.46|43.064
+RIX|EVRA|Riga International Airport|23.971|56.921
+RIY|OYRN|Riyan International Airport|49.375|14.662
+RIZ|ZSRZ|Rizhao Shanzihe Airport|119.324|35.405
+RJA|VORY|Rajahmundry Airport|81.813|17.106
+RJH|VGRJ|Shah Makhdum Airport|88.617|24.437
+RJK|LDRI|Rijeka Airport|14.571|45.216
+RJL|LERJ|Logroño-Agoncillo Airport|-2.322|42.461
+RJN|OIKR|Rafsanjan Airport|56.049|30.298
+RKD|KRKD|Knox County Regional Airport|-69.099|44.06
+RKE|EKRK|Copenhagen Roskilde Airport|12.131|55.586
+RKS|KRKS|Southwest Wyoming Regional Airport|-109.065|41.594
+RKT|OMRK|Ras Al Khaimah International Airport|55.939|25.614
+RKV|BIRK|Reykjavík Domestic Airport|-21.938|64.129
+RKZ|ZURK|Xigaze Peace Airport / Shigatse Air Base|89.299|29.351
+RLG|ETNL|Rostock-Laage Airport|12.278|53.918
+RLK|ZBYZ|Bayannur Tianjitai Airport|107.741|40.926
+RMA|YROM|Roma Airport|148.775|-26.545
+RMF|HEMA|Marsa Alam International Airport|34.592|25.556
+RMI|LIPR|Federico Fellini International Airport|12.612|44.02
+RML|VCCC|Colombo Ratmalana International Airport|79.886|6.822
+RMO|LUKK|Chişinău International Airport|28.932|46.928
+RMQ|RCMQ|Taichung International Airport / Ching Chuang Kang Air Base|120.621|24.265
+RMU|LEMI|Region of Murcia International Airport|-1.125|37.803
+RMZ|USTJ|Tobolsk Remezov Airport|68.348|58.06
+RNB|ESDF|Ronneby Airport|15.265|56.267
+RNJ|RORY|Yoron Airport|128.402|27.044
+RNN|EKRN|Bornholm Airport|14.76|55.063
+RNO|KRNO|Reno Tahoe International Airport|-119.768|39.499
+RNS|LFRN|Rennes-Saint-Jacques Airport|-1.735|48.069
+ROA|KROA|Roanoke–Blacksburg Regional Airport|-79.975|37.325
+ROB|GLRB|Roberts International Airport|-10.362|6.234
+ROC|KROC|Frederick Douglass Greater Rochester International Airport|-77.672|43.119
+ROI|VTUV|Roi Et Airport|103.774|16.117
+ROK|YBRK|Rockhampton Airport|150.475|-23.38
+ROO|SBRD|Maestro Marinho Franco Airport|-54.725|-16.584
+ROP|PGRO|Rota International Airport|145.241|14.173
+ROR|PTRO|Roman Tmetuchl International Airport|134.544|7.367
+ROS|SAAR|Rosario Islas Malvinas International Airport|-60.785|-32.904
+ROT|NZRO|Rotorua Regional Airport|176.317|-38.109
+ROW|KROW|Roswell Air Center Airport|-104.531|33.302
+RPR|VERP|Swami Vivekananda Airport|81.739|21.18
+RQA|ZWRQ|Ruoqiang Loulan Airport|88.008|38.975
+RRG|FIMR|Sir Charles Gaetan Duval Airport|63.361|-19.758
+RRS|ENRO|Røros Airport|11.342|62.578
+RSA|SAZR|Santa Rosa Airport|-64.276|-36.588
+RSD|MYER|Rock Sound International Airport|-76.178|24.892
+RSI|OERS|Red Sea International Airport|37.089|25.628
+RST|KRST|Rochester International Airport|-92.5|43.908
+RSU|RKJY|Yeosu Airport|127.617|34.842
+RSW|KRSW|Southwest Florida International Airport|-81.753|26.535
+RTB|MHRO|Juan Manuel Gálvez International Airport|-86.523|16.317
+RTM|EHRD|Rotterdam The Hague Airport|4.437|51.957
+RUA|HUAR|Arua Airport|30.912|3.049
+RUH|OERK|King Khalid International Airport|46.699|24.958
+RUN|FMEE|Roland Garros Airport|55.519|-20.89
+RUR|NTAR|Rurutu Airport|-151.361|-22.434
+RUT|KRUT|Rutland - Southern Vermont Regional Airport|-72.95|43.529
+RVK|ENRM|Rørvik Airport, Ryum|11.146|64.838
+RVN|EFRO|Rovaniemi Airport|25.83|66.563
+RVY|SURV|Pres. Gral. Óscar D. Gestido Binational Airport|-55.476|-30.975
+RXS|RPVR|Roxas Airport|122.752|11.598
+RYK|OPRK|Shaikh Zaid Airport|70.28|28.384
+RZE|EPRZ|Rzeszów-Jasionka Airport|22.024|50.11
+RZR|OINR|Ramsar Airport|50.687|36.907
+RZV|LTFO|Rize–Artvin Airport|40.849|41.18
+SAB|TNCS|Juancho E. Yrausquin Airport|-63.221|17.645
+SAF|KSAF|Santa Fe Municipal Airport|-106.089|35.617
+SAG|VASD|Shirdi International Airport|74.374|19.689
+SAH|OYSN|Sanaa International Airport|44.22|15.476
+SAI|VDSA|Siem Reap-Angkor International Airport|104.224|13.37
+SAL|MSLP|El Salvador International Airport Saint Óscar Arnulfo Romero y Galdámez|-89.056|13.444
+SAN|KSAN|San Diego International Airport|-117.19|32.734
+SAP|MHLM|Ramón Villeda Morales International Airport|-87.924|15.453
+SAQ|MYAN|San Andros Airport|-78.049|25.054
+SAT|KSAT|San Antonio International Airport|-98.47|29.534
+SAV|KSAV|Savannah Hilton Head International Airport|-81.2|32.127
+SAW|LTFJ|Istanbul Sabiha Gökçen International Airport|29.309|40.899
+SBA|KSBA|Santa Barbara Municipal Airport|-119.84|34.426
+SBD|KSBD|San Bernardino International Airport|-117.237|34.097
+SBH|TFFJ|St. Jean Airport|-62.843|17.904
+SBN|KSBN|South Bend International Airport|-86.317|41.708
+SBP|KSBP|San Luis County Regional Airport|-120.642|35.237
+SBT|USDA|Sabetta International Airport|72.052|71.219
+SBW|WBGS|Sibu Airport|111.985|2.262
+SBY|KSBY|Salisbury Ocean City Wicomico Regional Airport|-75.51|38.34
+SBZ|LRSB|Sibiu International Airport|24.087|45.786
+SCC|PASC|Deadhorse Airport|-148.465|70.195
+SCE|KUNV|State College Regional Airport|-77.849|40.849
+SCK|KSCK|Stockton Metropolitan Airport|-121.238|37.893
+SCL|SCEL|Comodoro Arturo Merino Benítez International Airport|-70.795|-33.39
+SCN|EDDR|Saarbrücken Airport|7.11|49.215
+SCO|UATE|Aktau International Airport|51.091|43.86
+SCQ|LEST|Santiago-Rosalía de Castro Airport|-8.415|42.896
+SCR|ESKS|Scandinavian Mountains Airport|12.834|61.165
+SCT|OYSQ|Socotra Airport|53.906|12.632
+SCU|MUCU|Antonio Maceo International Airport|-75.836|19.975
+SCV|LRSV|Suceava Ștefan cel Mare International Airport|26.354|47.688
+SCW|UUYY|Syktyvkar Airport|50.845|61.647
+SDD|FNUB|Lubango Mukanka International Airport|13.577|-14.925
+SDE|SANE|Vicecomodoro Angel D. La Paz Aragonés Airport|-64.31|-27.766
+SDF|KSDF|Louisville Muhammad Ali International Airport|-85.735|38.171
+SDG|OICS|Sanandaj Airport|47.009|35.246
+SDJ|RJSS|Sendai Airport|140.917|38.14
+SDK|WBKS|Sandakan Airport|118.059|5.901
+SDL|ESNN|Sundsvall-Härnösand Airport|17.444|62.528
+SDP|PASD|Sand Point Airport|-160.522|55.314
+SDQ|MDSD|Las Américas International Airport|-69.669|18.43
+SDR|LEXJ|Seve Ballesteros-Santander Airport|-3.82|43.427
+SDS|RJSD|Sado Airport|138.414|38.06
+SDU|SBRJ|Santos Dumont Airport|-43.163|-22.91
+SDW|VOSR|Sindhudurg Airport|73.53|16.003
+SDY|KSDY|Sidney - Richland Regional Airport|-104.194|47.705
+SEA|KSEA|Seattle–Tacoma International Airport|-122.31|47.448
+SEB|HLLS|Sabha Airport|14.466|26.992
+SEK|UESK|Srednekolymsk Airport|153.736|67.481
+SEN|EGMC|London Southend Airport|0.694|51.571
+SEZ|FSIA|Seychelles International Airport|55.522|-4.674
+SFA|DTTX|Sfax Thyna International Airport|10.691|34.718
+SFB|KSFB|Orlando Sanford International Airport|-81.235|28.774
+SFG|TFFG|Grand Case-l'Espérance Airport|-63.047|18.1
+SFJ|BGSF|Kangerlussuaq International Airport|-50.715|67.01
+SFN|SAAV|Sauce Viejo Airport|-60.812|-31.712
+SFO|KSFO|San Francisco International Airport|-122.375|37.62
+SFS|RPLB|Subic Bay International Airport / Naval Air Station Cubi Point|120.272|14.795
+SFT|ESNS|Skellefteå Airport|21.077|64.625
+SGC|USRR|Surgut International Airport|73.406|61.341
+SGD|EKSB|Sønderborg Airport|9.792|54.964
+SGF|KSGF|Springfield Branson National Airport|-93.389|37.245
+SGN|VVTS|Tan Son Nhat International Airport|106.652|10.819
+SGU|KSGU|St George Regional Airport|-113.51|37.036
+SHA|ZSSS|Shanghai Hongqiao International Airport|121.334|31.198
+SHB|RJCN|Nakashibetsu Airport|144.96|43.577
+SHD|KSHD|Shenandoah Valley Regional Airport|-78.896|38.264
+SHE|ZYTX|Shenyang Taoxian International Airport|123.484|41.64
+SHI|RORS|Shimojishima Airport|125.145|24.827
+SHJ|OMSJ|Sharjah International Airport|55.517|25.329
+SHL|VEBI|Shillong Airport|91.979|25.704
+SHM|RJBD|Nanki Shirahama Airport|135.364|33.662
+SHO|FDSK|King Mswati III International Airport|31.717|-26.359
+SHR|KSHR|Sheridan County Airport|-106.98|44.769
+SHS|ZHJZ|Jingzhou Shashi Airport|112.449|30.293
+SHV|KSHV|Shreveport Regional Airport|-93.827|32.445
+SHW|OESH|Sharurah Domestic Airport|47.121|17.467
+SID|GVAC|Amílcar Cabral International Airport|-22.949|16.741
+SIG|TJIG|Fernando Luis Ribas Dominicci Airport|-66.098|18.457
+SIN|WSSS|Singapore Changi Airport|103.994|1.35
+SIS|FASS|Sishen Airport|22.999|-27.649
+SIT|PASI|Sitka Rocky Gutierrez Airport|-135.362|57.047
+SJC|KSJC|Mineta San Jose International Airport|-121.929|37.362
+SJD|MMSD|Los Cabos International Airport|-109.721|23.152
+SJE|SKSJ|Jorge E. Gonzalez Torres Airport|-72.639|2.58
+SJI|RPUH|San Jose Airport|121.047|12.361
+SJJ|LQSA|Sarajevo International Airport|18.331|43.825
+SJK|SBSJ|Professor Urbano Ernesto Stumpf Airport|-45.861|-23.229
+SJL|SBUA|São Gabriel da Cachoeira Airport|-66.986|-0.148
+SJO|MROC|Juan Santamaría International Airport|-84.209|9.994
+SJP|SBSR|Prof. Eribelto Manoel Reino State Airport|-49.407|-20.817
+SJT|KSJT|San Angelo Regional Mathis Field|-100.496|31.358
+SJU|TJSJ|Luis Munoz Marin International Airport|-66.002|18.439
+SJW|ZBSJ|Shijiazhuang Zhengding International Airport|114.697|38.281
+SJZ|LPSJ|São Jorge Airport|-28.176|38.666
+SKB|TKPK|Robert L. Bradshaw International Airport|-62.719|17.311
+SKD|UZSS|Samarkand International Airport|66.981|39.702
+SKG|LGTS|Thessaloniki Macedonia International Airport|22.97|40.519
+SKN|ENSK|Stokmarknes Airport, Skagen|15.033|68.579
+SKO|DNSO|Sadiq Abubakar III International Airport|5.208|12.916
+SKP|LWSK|Skopje International Airport|21.623|41.958
+SKT|OPST|Sialkot International Airport|74.365|32.536
+SKX|UWPS|Saransk International Airport|45.212|54.125
+SKZ|OPSK|Begum Nusrat Bhutto International Airport Sukkur|68.792|27.722
+SLA|SASA|Martín Miguel de Güemes International Airport|-65.486|-24.856
+SLC|KSLC|Salt Lake City International Airport|-111.98|40.789
+SLD|LZSL|Sliač Airport|19.134|48.638
+SLE|KSLE|Salem-Willamette Valley Airport/McNary Field|-123.003|44.91
+SLK|KSLK|Adirondack Regional Airport|-74.205|44.387
+SLL|OOSA|Salalah International Airport|54.091|17.039
+SLM|LESA|Salamanca Airport|-5.502|40.952
+SLN|KSLN|Salina Municipal Airport|-97.652|38.791
+SLP|MMSP|Ponciano Arriaga International Airport|-100.936|22.262
+SLU|TLPC|George F. L. Charles Airport|-60.993|14.02
+SLW|MMIO|Plan de Guadalupe International Airport|-100.928|25.538
+SLY|USDD|Salekhard Airport|66.611|66.591
+SLZ|SBSL|Marechal Cunha Machado International Airport|-44.235|-2.586
+SMA|LPAZ|Santa Maria Airport|-25.171|36.971
+SMF|KSMF|Sacramento International Airport|-121.591|38.695
+SMI|LGSM|Samos Airport|26.912|37.69
+SML|MYLS|Stella Maris Airport|-75.269|23.583
+SMN|KSMN|Lemhi County Airport|-113.882|45.122
+SMR|SKSM|Simón Bolívar International Airport|-74.231|11.12
+SMS|FMMS|Sainte Marie Airport|49.816|-17.094
+SMW|GMMA|Smara Airport|-11.684|26.732
+SMX|KSMX|Santa Maria Public Airport Captain G Allan Hancock Field|-120.457|34.899
+SNA|KSNA|John Wayne Orange County International Airport|-117.869|33.675
+SNB|YSNK|Snake Bay Airport|130.648|-11.418
+SNC|SESA|General Ulpiano Paez International Airport|-80.985|-2.21
+SNE|GVSN|Preguiça Airport|-24.284|16.589
+SNN|EINN|Shannon Airport|-8.925|52.702
+SNO|VTUI|Sakon Nakhon Airport|104.119|17.195
+SNP|PASN|St Paul Island Airport|-170.223|57.166
+SNU|MUSC|Abel Santamaria International Airport|-79.943|22.492
+SNV|SVSE|Santa Elena de Uairén Airport|-61.145|4.555
+SNW|VYTD|Thandwe Airport|94.3|18.461
+SOB|LHSM|Hévíz–Balaton Airport|17.159|46.686
+SOC|WAHQ|Adisoemarmo International Airport|110.757|-7.516
+SOF|LBSF|Sofia Airport|23.418|42.696
+SOJ|ENSR|Sørkjosen Airport|20.959|69.787
+SOM|SVST|San Tomé Airport|-64.151|8.945
+SON|NVSS|Santo Pekoa International Airport|167.22|-15.505
+SOQ|WASS|Domine Eduard Osok Airport|131.287|-0.894
+SOU|EGHI|Southampton Airport|-1.357|50.95
+SOW|KSOW|Show Low Regional Airport|-110.007|34.264
+SPC|GCLA|La Palma Airport|-17.756|28.626
+SPD|VGSD|Saidpur Airport|88.909|25.759
+SPI|KSPI|Abraham Lincoln Capital Airport|-89.678|39.844
+SPN|PGSN|Saipan International Airport|145.729|15.119
+SPP|FNME|Menongue Airport|17.72|-14.658
+SPR|MZSP|John Greif II Airport|-87.971|17.914
+SPS|KSPS|Wichita Falls Municipal Airport / Sheppard Air Force Base|-98.492|33.989
+SPU|LDSP|Split Saint Jerome Airport|16.298|43.539
+SPX|HESX|Sphinx International Airport|30.896|30.108
+SPY|DISP|San Pedro Airport|-6.661|4.747
+SQD|ZSSR|Shangrao Sanqingshan Airport|117.964|28.38
+SQG|WIOS|Tebelian Airport|111.458|-0.045
+SQJ|ZSSM|Sanming Shaxian Airport|117.834|26.426
+SQL|KSQL|San Carlos Airport|-122.251|37.513
+SRE|SLAL|Alcantarí International Airport|-65.15|-19.247
+SRG|WAHS|Jenderal Ahmad Yani Airport|110.373|-6.971
+SRP|ENSO|Stord Airport, Sørstokken|5.341|59.792
+SRQ|KSRQ|Sarasota Bradenton International Airport|-82.554|27.395
+SRT|HUSO|Soroti Airport|33.623|1.728
+SRY|OINZ|Sari Dasht-e Naz International Airport|53.189|36.644
+SRZ|SLET|El Trompillo Airport|-63.172|-17.812
+SSA|SBSV|Deputado Luiz Eduardo Magalhães International Airport|-38.322|-12.909
+SSG|FGSL|Malabo International Airport|8.709|3.755
+SSH|HESH|Sharm El Sheikh International Airport|34.395|27.977
+SSJ|ENST|Sandnessjøen Airport, Stokka|12.469|65.957
+SST|SAZL|Santa Teresita Airport|-56.722|-36.542
+SSY|FNBC|Mbanza Congo Airport|14.247|-6.27
+STC|KSTC|Saint Cloud Regional Airport|-94.06|45.547
+STD|SVSO|Mayor Buenaventura Vivas International Airport|-72.035|7.565
+STG|PAPB|St George Airport|-169.664|56.577
+STI|MDST|Cibao International Airport|-70.604|19.404
+STL|KSTL|St. Louis Lambert International Airport|-90.37|38.749
+STM|SBSN|Santarém - Maestro Wilson Fonseca International Airport|-54.793|-2.422
+STN|EGSS|London Stansted Airport|0.235|51.885
+STR|EDDS|Stuttgart Airport|9.222|48.69
+STS|KSTS|Charles M. Schulz Sonoma County Airport|-122.813|38.509
+STT|TIST|Cyril E. King Airport|-64.973|18.337
+STV|VASU|Surat International Airport|72.743|21.116
+STW|URMT|Stavropol Shpakovskoye Airport|42.113|45.109
+STX|TISX|Henry E. Rohlsen Airport|-64.803|17.701
+SUB|WARR|Juanda International Airport|112.787|-7.38
+SUF|LICA|Lamezia Terme Sant'Eufemia International Airport|16.246|38.906
+SUG|RPMS|Surigao Airport|125.481|9.756
+SUI|UGSS|Vladislav Ardzinba Sukhum International Airport|41.128|42.858
+SUJ|LRSM|Satu Mare International Airport|22.886|47.703
+SUN|KSUN|Friedman Memorial Airport|-114.296|43.504
+SUV|NFNA|Nausori International Airport|178.561|-18.044
+SUX|KSUX|Sioux Gateway Airport / Brigadier General Bud Day Field|-96.382|42.398
+SVA|PASA|Savoonga Airport|-170.493|63.686
+SVB|FMNS|Sambava Airport|50.175|-14.279
+SVC|KSVC|Grant County Airport|-108.155|32.637
+SVD|TVSA|Argyle International Airport|-61.149|13.16
+SVG|ENZV|Stavanger Airport, Sola|5.638|58.877
+SVI|SKSV|Eduardo Falla Solano Airport|-74.766|2.152
+SVJ|ENSH|Svolvær Airport, Helle|14.669|68.243
+SVL|EFSA|Savonlinna Airport|28.945|61.943
+SVO|UUEE|Sheremetyevo International Airport|37.387|55.977
+SVQ|LEZL|Seville Airport|-5.893|37.418
+SVX|USSS|Koltsovo Airport|60.803|56.743
+SVZ|SVSA|Juan Vicente Gómez International Airport|-72.44|7.841
+SWA|ZGOW|Jieyang Chaoshan International Airport|116.503|23.552
+SWF|KSWF|New York Stewart International Airport|-74.109|41.504
+SWO|KSWO|Stillwater Regional Airport|-97.086|36.162
+SXB|LFST|Strasbourg Airport|7.628|48.538
+SXM|TNCM|Princess Juliana International Airport|-63.109|18.041
+SXR|VISR|Srinagar International Airport|74.774|33.987
+SYD|YSSY|Sydney Kingsford Smith International Airport|151.177|-33.946
+SYO|RJSY|Shonai Airport|139.787|38.812
+SYQ|MRPV|Tobías Bolaños International Airport|-84.14|9.957
+SYR|KSYR|Syracuse Hancock International Airport|-76.106|43.111
+SYS|UERS|Saskylakh Airport|114.08|71.928
+SYX|ZJSY|Sanya Phoenix International Airport|109.412|18.303
+SYY|EGPO|Stornoway Airport|-6.331|58.216
+SYZ|OISS|Shiraz Shahid Dastghaib International Airport|52.59|29.539
+SZA|FNSO|Soyo Airport|12.372|-6.141
+SZB|WMSA|Sultan Abdul Aziz Shah International Airport|101.549|3.131
+SZF|LTFH|Samsun-Çarşamba Airport|36.568|41.254
+SZG|LOWS|Salzburg Airport|13.004|47.793
+SZH|ZBSG|Shuozhou Zirun Airport|112.692|39.273
+SZK|FASZ|Skukuza Airport|31.589|-24.961
+SZX|ZGSZ|Shenzhen Bao'an International Airport|113.803|22.639
+SZY|EPSY|Olsztyn-Mazury Airport|20.938|53.482
+SZZ|EPSC|Solidarity Szczecin–Goleniów Airport|14.902|53.585
+TAB|TTCP|A.N.R. Robinson International Airport|-60.831|11.15
+TAC|RPVA|Daniel Z. Romualdez Airport|125.028|11.228
+TAE|RKTN|Daegu International Airport|128.657|35.894
+TAG|RPSP|Bohol-Panglao International Airport|123.77|9.573
+TAH|NVVW|Whitegrass Airport|169.224|-19.455
+TAI|OYTZ|Taiz International Airport|44.139|13.686
+TAK|RJOT|Takamatsu Airport|134.015|34.215
+TAM|MMTM|General Francisco Javier Mina International Airport|-97.867|22.293
+TAO|ZSQD|Qingdao Jiaodong International Airport|120.088|36.362
+TAP|MMTP|Tapachula International Airport|-92.37|14.795
+TAS|UZTT|Tashkent International Airport|69.281|41.258
+TAT|LZTT|Poprad-Tatry Airport|20.241|49.071
+TAY|EETU|Tartu Airport|26.686|58.307
+TAZ|UTAT|Dashoguz International Airport|59.836|41.76
+TBB|VVTH|Dong Tac Airport|109.334|13.05
+TBH|RPVU|Tugdan Airport|122.085|12.311
+TBI|MYCB|New Bight Airport|-75.452|24.315
+TBJ|DTKA|Tabarka-Aïn Draham International Airport|8.877|36.98
+TBN|KTBN|Waynesville-St. Robert Regional Airport-Forney Field|-92.141|37.742
+TBP|SPME|Captain Pedro Canga Rodríguez International Airport|-80.381|-3.552
+TBS|UGTB|Tbilisi International Airport|44.955|41.669
+TBT|SBTT|Tabatinga International Airport|-69.936|-4.256
+TBU|NFTF|Fua'amotu International Airport|-175.149|-21.241
+TBZ|OITT|Tabriz International Airport|46.235|38.134
+TCA|YTNK|Tennant Creek Airport|134.183|-19.634
+TCB|MYAT|Treasure Cay Airport|-77.391|26.745
+TCO|SKCO|La Florida Airport|-78.749|1.814
+TCP|HETB|Taba International Airport|34.776|29.594
+TCQ|SPTN|Coronel FAP Carlos Ciriani Santa Rosa International Airport|-70.276|-18.053
+TCZ|ZPTC|Tengchong Tuofeng Airport|98.486|24.938
+TDD|SLTR|Teniente Av. Jorge Henrich Arauz Airport|-64.918|-14.819
+TDK|UAAT|Taldykorgan Airport|78.443|45.123
+TDX|VTBO|Trat Airport|102.319|12.275
+TEB|KTEB|Teterboro Airport|-74.061|40.85
+TEE|DABS|Cheikh Larbi Tébessi Airport|8.121|35.432
+TEN|ZUTR|Tongren Fenghuang Airport|109.309|27.883
+TEQ|LTBU|Tekirdağ Çorlu Airport|27.919|41.138
+TER|LPLA|Lajes Airport|-27.091|38.762
+TET|FQTT|Tete Airport|33.64|-16.105
+TEX|KTEX|Telluride Regional Airport|-107.908|37.954
+TEZ|VETZ|Tezpur Airport|92.785|26.709
+TFF|SBTF|Tefé Airport|-64.724|-3.383
+TFN|GCXO|Tenerife Norte-Ciudad de La Laguna Airport|-16.342|28.483
+TFS|GCTS|Tenerife Sur Airport|-16.573|28.044
+TFU|ZUTF|Chengdu Tianfu International Airport|104.441|30.313
+TGD|LYPG|Podgorica Airport / Podgorica Golubovci Airbase|19.252|42.359
+TGG|WMKN|Sultan Mahmud Airport|103.103|5.383
+TGJ|NWWA|Tiga Airport|167.804|-21.096
+TGM|LRTM|Târgu Mureş Transilvania International Airport|24.413|46.468
+TGO|ZBTL|Tongliao Airport|122.2|43.557
+TGR|DAUK|Touggourt Sidi Madhi Airport|6.089|33.068
+TGT|HTTG|Tanga Airport|39.071|-5.092
+TGU|MHTG|Toncontín Airport|-87.217|14.061
+TGZ|MMTG|Angel Albino Corzo International Airport|-93.026|16.562
+THE|SBTE|Senador Petrônio Portela Airport|-42.824|-5.06
+THG|YTNG|Thangool Airport|150.578|-24.495
+THL|VYTL|Tachileik Airport|99.935|20.484
+THN|ESGT|Trollhättan-Vänersborg Airport|12.345|58.318
+THQ|ZLTS|Tianshui Maijishan Airport|105.86|34.56
+THR|OIII|Mehrabad International Airport|51.314|35.689
+THS|VTPO|Sukhothai Airport|99.818|17.238
+TIA|LATI|Tirana International Airport Mother Teresa|19.721|41.415
+TIF|OETF|Taif International Airport|40.544|21.485
+TIH|NTGC|Tikehau Airport|-148.231|-15.12
+TIJ|MMTJ|General Abelardo L. Rodriguez International Airport|-116.97|32.541
+TIM|WAYY|Mozes Kilangin Airport|136.887|-4.53
+TIN|DAOF|Tindouf Airport|-8.167|27.7
+TIQ|PGWT|Francisco Manglona Borja / Tinian International Airport|145.619|14.999
+TIR|VOTP|Tirupati International Airport|79.54|13.632
+TIU|NZTU|Timaru Airport|171.225|-44.303
+TIV|LYTV|Tivat Airport|18.723|42.405
+TIW|KTIW|Tacoma Narrows Airport|-122.577|47.267
+TJA|SLTJ|Capitan Oriel Lea Plaza Airport|-64.701|-21.556
+TJG|WAON|Warukin Airport|115.436|-2.217
+TJH|RJBT|Konotori Tajima Airport|134.787|35.513
+TJK|LTAW|Tokat Airport|36.391|40.325
+TJM|USTR|Roshchino International Airport|65.328|57.179
+TJU|UTDK|Kulob International Airport|69.805|37.988
+TKD|DGTK|Takoradi Airport|-1.775|4.896
+TKF|KTRK|Truckee Tahoe Airport|-120.141|39.319
+TKG|WILL|Radin Inten II International Airport|105.183|-5.247
+TKK|PTKK|Chuuk International Airport|151.843|7.462
+TKN|RJKN|Tokunoshima Airport|128.881|27.836
+TKP|NTGT|Takapoto Airport|-145.246|-14.71
+TKS|RJOS|Tokushima Awaodori Airport / JMSDF Tokushima Air Base|134.608|34.133
+TKU|EFTU|Turku Airport|22.263|60.514
+TKX|NTKR|Takaroa Airport|-145.025|-14.456
+TLC|MMTO|Adolfo López Mateos International Airport|-99.566|19.337
+TLE|FMST|Toliara Airport|43.728|-23.383
+TLH|KTLH|Tallahassee International Airport|-84.354|30.401
+TLL|EETN|Lennart Meri Tallinn Airport|24.833|59.413
+TLM|DAON|Zenata – Messali El Hadj Airport|-1.457|35.013
+TLN|LFTH|Toulon-Hyères Airport|6.146|43.097
+TLQ|ZWTL|Turpan Jiaohe Airport|89.099|43.031
+TLS|LFBO|Toulouse-Blagnac Airport|1.364|43.629
+TLV|LLBG|Ben Gurion International Airport|34.887|32.011
+TME|SKTM|Gustavo Vargas Airport|-71.76|6.451
+TMH|WAKT|Tanah Merah Airport|140.304|-6.097
+TMJ|UZST|Termez Airport|67.312|37.287
+TML|DGLE|Yakubu Tali International Airport|-0.866|9.554
+TMM|FMMT|Toamasina Ambalamanasy Airport|49.392|-18.114
+TMP|EFTP|Tampere-Pirkkala Airport|23.604|61.414
+TMR|DAAT|Aguenar – Hadj Bey Akhamok Airport|5.451|22.811
+TMS|FPST|São Tomé International Airport|6.712|0.378
+TMT|SBTB|Trombetas Airport|-56.397|-1.49
+TMW|YSTW|Tamworth Airport|150.845|-31.078
+TMX|DAUT|Timimoun Airport|0.276|29.237
+TNA|ZSJN|Jinan Yaoqiang International Airport|117.216|36.857
+TND|MUTD|Alberto Delgado Airport|-79.997|21.788
+TNE|RJFG|New Tanegashima Airport|130.991|30.605
+TNG|GMTT|Tangier Ibn Battuta Airport|-5.921|35.732
+TNH|ZYTN|Tonghua Sanyuanpu Airport|125.734|42.048
+TNJ|WIDN|Raja Haji Fisabilillah International Airport|104.533|0.924
+TNN|RCNN|Tainan International Airport / Tainan Air Base|120.206|22.95
+TNR|FMMI|Ivato International Airport|47.479|-18.797
+TOD|WMBT|Tioman Airport|104.16|2.818
+TOE|DTTZ|Tozeur Nefta International Airport|8.111|33.94
+TOF|UNTT|Tomsk Kamov Airport|85.208|56.38
+TOL|KTOL|Eugene F. Kranz Toledo Express Airport|-83.808|41.587
+TOM|GATB|Tombouktou Airport|-3.008|16.73
+TOS|ENTC|Tromsø Airport|18.919|69.683
+TOU|NWWU|Touho Airport|165.26|-20.79
+TOY|RJNT|Toyama Kitokito Airport|137.187|36.648
+TPA|KTPA|Tampa International Airport|-82.533|27.976
+TPE|RCTP|Taiwan Taoyuan International Airport|121.233|25.078
+TPJ|VNTJ|Taplejung Airport|87.695|27.351
+TPP|SPST|Cadete FAP Guillermo Del Castillo Paredes Airport|-76.373|-6.509
+TPQ|MMEP|Amado Nervo National Airport|-104.842|21.42
+TPS|LICT|Vincenzo Florio Airport Trapani-Birgi|12.488|37.911
+TQO|MMTL|Felipe Carrillo Puerto International Airport Tulum|-87.66|20.172
+TRA|RORT|Tarama Airport|124.675|24.654
+TRC|MMTC|Francisco Sarabia Tinoco International Airport|-103.405|25.562
+TRD|ENVA|Trondheim Airport, Værnes|10.924|63.458
+TRE|EGPU|Tiree Airport|-6.869|56.499
+TRF|ENTO|Sandefjord Airport, Torp|10.259|59.187
+TRG|NZTG|Tauranga Airport|176.196|-37.672
+TRI|KTRI|Tri-Cities Regional TN/VA Airport|-82.407|36.475
+TRK|WAQQ|Juwata International Airport / Suharnoko Harbani AFB|117.564|3.325
+TRN|LIMF|Turin Airport|7.65|45.201
+TRR|VCCT|China Bay Airport|81.181|8.539
+TRS|LIPQ|Trieste Airport|13.467|45.828
+TRT|WAFB|Toraja Airport|119.919|-3.184
+TRU|SPRU|Capitán FAP Carlos Martínez de Pinillos International Airport|-79.109|-8.082
+TRV|VOTV|Thiruvananthapuram International Airport|76.92|8.482
+TRW|NGTA|Bonriki International Airport|173.147|1.382
+TRZ|VOTR|Tiruchirappalli International Airport|78.718|10.763
+TSA|RCSS|Taipei Songshan International Airport|121.553|25.067
+TSF|LIPH|Treviso Airport|12.194|45.648
+TSJ|RJDT|Tsushima Airport|129.331|34.285
+TSM|KSKX|Taos Regional Airport|-105.677|36.452
+TSN|ZBTJ|Tianjin Binhai International Airport|117.346|39.124
+TSR|LRTR|Timișoara Traian Vuia International Airport|21.338|45.81
+TST|VTST|Trang Airport|99.617|7.509
+TSV|YBTL|Townsville Airport / RAAF Base Townsville|146.767|-19.253
+TTA|GMAT|Tan Tan Airport|-11.162|28.448
+TTE|WAEE|Sultan Babullah Airport|127.382|0.831
+TTJ|RJOR|Tottori Sand Dunes Conan Airport|134.165|35.53
+TTN|KTTN|Trenton Mercer Airport|-74.813|40.277
+TTT|RCFN|Taitung Airport|121.102|22.755
+TTU|GMTN|Sania Ramel Airport|-5.32|35.594
+TUA|SETU|Lieutenant Colonel Luis A. Mantilla International Airport|-77.708|0.81
+TUB|NTAT|Tubuai Airport|-149.524|-23.365
+TUC|SANT|Teniente Benjamín Matienzo International Airport|-65.104|-26.837
+TUF|LFOT|Tours Val de Loire Airport|0.728|47.432
+TUG|RPUT|Tuguegarao Airport|121.733|17.643
+TUI|OETR|Turaif Domestic Airport|38.732|31.692
+TUK|OPTU|Turbat International Airport|63.029|25.985
+TUL|KTUL|Tulsa International Airport|-95.886|36.197
+TUN|DTTA|Tunis Carthage International Airport|10.227|36.851
+TUO|NZAP|Taupo Airport|176.084|-38.74
+TUP|KTUP|Tupelo Regional Airport|-88.77|34.268
+TUR|SBTU|Tucuruí Airport|-49.72|-3.786
+TUS|KTUS|Tucson International Airport|-110.938|32.115
+TUU|OETB|Prince Sultan bin Abdulaziz International Airport|36.625|28.371
+TVC|KTVC|Cherry Capital Airport|-85.582|44.741
+TVF|KTVF|Thief River Falls Regional Airport|-96.185|48.066
+TVY|VYDW|Dawei Airport|98.204|14.104
+TWF|KTWF|Joslin Field Magic Valley Regional Airport|-114.488|42.482
+TWT|RPMN|Sanga Sanga Airport|119.743|5.048
+TWU|WBKW|Tawau Airport|118.122|4.313
+TXE|WITK|Rembele Airport|96.852|4.721
+TXK|KTXK|Texarkana Regional Airport (Webb Field)|-93.991|33.454
+TXN|ZSTX|Huangshan Tunxi International Airport|118.256|29.733
+TYF|ESST|Torsby Airport|12.991|60.158
+TYL|SPYL|Captain Victor Montes Arias International Airport|-81.254|-4.577
+TYN|ZBYN|Taiyuan Wusu International Airport|112.628|37.747
+TYR|KTYR|Tyler Pounds Regional Airport|-95.402|32.354
+TYS|KTYS|McGhee Tyson Airport|-83.994|35.811
+TZA|MZBE|Sir Barry Bowen Municipal Airport|-88.196|17.517
+TZL|LQTZ|Tuzla International Airport|18.724|44.46
+TZN|MYAK|Congo Town Airport|-77.59|24.159
+TZX|LTCG|Trabzon International Airport|39.79|40.995
+UAI|WPDB|Commander in Chief of FALINTIL, Kay Rala Xanana Gusmão, International Airport|125.286|-9.302
+UAQ|SANU|Domingo Faustino Sarmiento Airport|-68.418|-31.572
+UAR|GMFB|Bouarfa Airport|-1.983|32.514
+UBA|SBUR|Mário de Almeida Franco Airport|-47.965|-19.765
+UBJ|RJDC|Yamaguchi Ube Airport|131.279|33.93
+UBN|ZMCK|Ulaanbaatar Chinggis Khaan International Airport|106.82|47.647
+UBP|VTUU|Ubon Ratchathani Airport|104.87|15.251
+UCB|ZBUC|Ulanqab Jining Airport|113.107|41.13
+UCT|UUYH|Ukhta Airport|53.805|63.567
+UDI|SBUL|Ten. Cel. Aviador César Bombonato Airport|-48.226|-18.884
+UDR|VAUD|Maharana Pratap Airport|73.896|24.618
+UEL|FQQL|Quelimane Airport|36.869|-17.855
+UEO|ROKJ|Kumejima Airport|126.714|26.363
+UET|OPQT|Quetta International Airport|66.938|30.251
+UFA|UWUU|Ufa International Airport|55.874|54.557
+UGA|ZMBN|Bulgan Airport|103.476|48.855
+UGC|UZNU|Urgench International Airport|60.643|41.583
+UGU|ID-ZGP|Bilorai Airport|137.031|-3.74
+UIB|SKUI|El Caraño Airport|-76.641|5.691
+UIH|VVPC|Phu Cat Airport|109.042|13.955
+UIN|KUIN|Quincy Regional Airport Baldwin Field|-91.195|39.943
+UIO|SEQM|Mariscal Sucre International Airport|-78.354|-0.125
+UKB|RJBE|Kobe Airport|135.224|34.633
+UKE|VEUK|Utkela Airport|83.183|20.098
+UKK|UASK|Oskemen International Airport|82.496|50.035
+UKX|UITT|Ust-Kut Airport|105.73|56.857
+ULG|ZMUL|Ölgii Mongolei International Airport|89.923|48.993
+ULH|OEAO|Al-Ula International Airport|38.117|26.484
+ULK|UERL|Lensk Airport|114.825|60.724
+ULO|ZMUG|Ulaangom Airport|91.938|50.067
+ULP|YQLP|Quilpie Airport|144.254|-26.609
+ULU|HUGU|Gulu Airport|32.272|2.806
+ULV|UWLL|Ulyanovsk Baratayevka Airport|48.226|54.27
+ULY|UWLW|Ulyanovsk Vostochny Airport|48.803|54.401
+UME|ESNU|Umeå Airport|20.283|63.792
+UNI|TVSU|Union Island International Airport|-61.412|12.6
+UNK|PAUN|Unalakleet Airport|-160.799|63.888
+UNN|VTSR|Ranong Airport|98.586|9.778
+UPG|WAAA|Sultan Hasanuddin International Airport|119.554|-5.076
+UPN|MMPN|Uruapan - Licenciado y General Ignacio Lopez Rayon International Airport|-102.039|19.397
+URA|UARR|Manshuk Mametova International Airport|51.544|51.152
+URC|ZWWW|Ürümqi Tianshan International Airport|87.479|43.914
+URE|EEKE|Kuressaare Airport|22.51|58.23
+URG|SBUG|Rubem Berta Airport|-57.038|-29.782
+URJ|USHU|Uray Airport|64.827|60.103
+URT|VTSB|Surat Thani Airport|99.136|9.133
+URY|OEGT|Gurayat Domestic Airport|37.279|31.412
+USA|KJQF|Concord-Padgett Regional Airport|-80.709|35.388
+USH|SAWH|Ushuaia - Malvinas Argentinas International Airport|-68.296|-54.843
+USK|UUYS|Usinsk Airport|57.367|66.005
+USM|VTSM|Samui International Airport|100.062|9.548
+USN|RKPU|Ulsan Airport|129.352|35.593
+USR|UEMT|Ust-Nera Airport|143.115|64.55
+UST|KSGJ|Northeast Florida Regional Airport|-81.34|29.959
+USU|RPVV|Francisco B. Reyes (Busuanga) Airport|120.101|12.122
+UTH|VTUD|Udon Thani International Airport|102.789|17.386
+UTN|FAUP|Upington Airport|21.264|-28.4
+UTO|PAIM|Indian Mountain LRRS Airport|-153.704|65.993
+UTP|VTBU|U-Tapao–Rayong–Pattaya International Airport|101.005|12.68
+UTT|FAUT|K. D. Matanzima Airport|28.673|-31.546
+UUA|UWKB|Bugulma Airport|52.8|54.641
+UUD|UIUU|Baikal International Airport|107.44|51.809
+UUS|UHSS|Yuzhno-Sakhalinsk International Airport|142.717|46.885
+UVE|NWWV|Ouvéa Airport|166.573|-20.641
+UVF|TLPL|Hewanorra International Airport|-60.953|13.733
+UYL|HSNN|Nyala Airport|24.956|12.053
+UYN|ZLYL|Yulin Yuyang Airport|109.591|38.36
+UYU|SLUY|Joya Andina International Airport|-66.858|-20.441
+VAA|EFVA|Vaasa Airport|21.763|63.05
+VAI|AYVN|Vanimo Airport|141.303|-2.693
+VAM|VRMV|Villa International Airport Maamigili|72.833|3.472
+VAN|LTCI|Van Ferit Melen Airport|43.332|38.468
+VAQ|UNIW|Vanavara Airport|102.31|60.356
+VAR|LBWN|Varna Airport|27.825|43.232
+VAS|LTAR|Sivas Nuri Demirağ Airport|36.904|39.814
+VAV|NFTV|Vava'u International Airport|-173.962|-18.585
+VAW|ENSS|Vardø Airport, Svartnes|31.045|70.355
+VBS|LIPO|Brescia Gabriele d'Annunzio Airport|10.331|45.429
+VBY|ESSV|Visby Airport|18.346|57.663
+VCA|VVCT|Can Tho International Airport|105.709|10.083
+VCE|LIPZ|Venice Marco Polo Airport|12.352|45.505
+VCP|SBKP|Viracopos International Airport|-47.135|-23.007
+VCS|VVCS|Con Dao Airport|106.633|8.732
+VCT|KVCT|Victoria Regional Airport|-96.919|28.853
+VDC|SBVC|Glauber de Andrade Rocha Airport|-40.915|-14.908
+VDE|GCHI|El Hierro Airport|-17.887|27.815
+VDH|VVDH|Dong Hoi Airport|106.591|17.515
+VDM|SAVV|Gobernador Castello Airport|-63|-40.869
+VDO|VVVD|Van Don International Airport|107.415|21.121
+VDS|ENVD|Vadsø Airport|29.845|70.065
+VDZ|PAVD|Valdez Pioneer Field|-146.247|61.133
+VEL|KVEL|Vernal Regional Airport|-109.512|40.436
+VEO|UNIS|Severo-Yeniseysk Airport|93.012|60.373
+VER|MMVR|General Heriberto Jara International Airport|-96.189|19.14
+VFA|FVFA|Victoria Falls International Airport|25.837|-18.097
+VGA|VOBZ|Vijayawada International Airport|80.805|16.53
+VGO|LEVX|Vigo Airport|-8.627|42.232
+VHM|ESNV|Vilhelmina South Lapland Airport|16.834|64.579
+VIE|LOWW|Vienna International Airport|16.57|48.11
+VIG|SVVG|Juan Pablo Pérez Alfonso Airport|-71.673|8.624
+VII|VVVH|Vinh Airport|105.671|18.738
+VIJ|TUPW|Virgin Gorda Airport|-64.428|18.447
+VIL|GMMH|Dakhla Airport|-15.932|23.718
+VIT|LEVT|Vitoria Airport|-2.724|42.883
+VIX|SBVT|Eurico de Aguiar Salles International Airport|-40.285|-20.258
+VKG|VVRG|Rach Gia Airport|105.132|9.958
+VKO|UUWW|Vnukovo International Airport|37.262|55.591
+VKT|UUYW|Vorkuta Airport|63.993|67.489
+VLC|LEVC|Valencia Airport|-0.481|39.489
+VLD|KVLD|Valdosta Regional Airport|-83.277|30.782
+VLI|NVVV|Bauerfield International Airport|168.32|-17.699
+VLL|LEVD|Valladolid Airport|-4.852|41.706
+VLN|SVVA|Arturo Michelena International Airport|-67.928|10.15
+VLV|SVVL|Dr. Antonio Nicolás Briceño Airport|-70.584|9.34
+VMU|AYBA|Baimuru Airport|144.822|-7.497
+VNO|EYVI|Vilnius International Airport|25.286|54.634
+VNS|VEBN|Lal Bahadur Shastri International Airport|82.863|25.452
+VNX|FQVL|Vilankulo Airport|35.313|-22.018
+VOG|URWW|Volgograd International Airport|44.339|48.781
+VOL|LGBL|Nea Anchialos National Airport|22.794|39.22
+VOZ|UUOO|Voronezh International Airport|39.231|51.814
+VPE|FNGI|Ngjiva Pereira Airport|15.684|-17.044
+VPN|BIVO|Vopnafjörður Airport|-14.851|65.721
+VPS|KVPS|Destin-Fort Walton Beach Airport|-86.516|30.481
+VPY|FQCH|Chimoio Airport|33.429|-19.151
+VQS|TJVQ|Antonio Rivera Rodriguez Airport|-65.494|18.135
+VRA|MUVR|Juan Gualberto Gomez International Airport|-81.435|23.034
+VRB|KVRB|Vero Beach Regional Airport|-80.418|27.656
+VRC|RPUV|Virac Airport|124.206|13.576
+VRL|LPVR|Vila Real Airport|-7.72|41.274
+VRN|LIPX|Verona Villafranca Valerio Catullo Airport|10.887|45.395
+VSA|MMVA|Carlos Rovirosa Pérez International Airport|-92.818|17.994
+VSE|LPVZ|Aerodromo Goncalves Lobato (Viseu Airport)|-7.889|40.725
+VST|ESOW|Stockholm Västerås Airport|16.634|59.589
+VTE|VLVT|Wattay International Airport|102.567|17.985
+VTU|MUVT|Hermanos Ameijeiras Airport|-76.936|20.988
+VTZ|VOVI|Alluri Sitarama Raju International Airport (Vizag)|83.504|17.972
+VUP|SKVP|Alfonso López Pumarejo Airport|-73.249|10.435
+VUS|ULWU|Velikiy Ustyug Airport|46.26|60.788
+VVC|SKVV|Vanguardia Airport|-73.614|4.168
+VVI|SLVR|Viru Viru International Airport|-63.135|-17.645
+VVO|UHWW|Vladivostok International Airport|132.148|43.396
+VVZ|DAAP|Illizi Takhamalt Airport|8.623|26.723
+VXC|FQLC|Lichinga Airport|35.266|-13.274
+VXE|GVSV|Cesaria Evora International Airport|-25.055|16.833
+VXO|ESMX|Växjö Kronoberg Airport|14.728|56.929
+VYI|UENW|Vilyuisk Airport|121.693|63.757
+WAE|OEWD|Wadi Al Dawasir Domestic Airport|45.2|20.504
+WAG|NZWU|Wanganui Airport|175.024|-39.963
+WAW|EPWA|Warsaw Chopin Airport|20.967|52.166
+WBM|AYWD|Wapenamanda Airport|143.892|-5.635
+WDH|FYWH|Hosea Kutako International Airport|17.471|-22.48
+WDS|ZHSY|Shiyan Wudangshan Airport|110.906|32.593
+WEF|ZSWF|Weifang Nanyuan Airport|119.119|36.647
+WEH|ZSWH|Weihai Dashuibo Airport|122.229|37.187
+WEI|YBWP|Weipa Airport|141.923|-12.677
+WGA|YSWG|Wagga Wagga Airport|147.468|-35.163
+WGE|YWLG|Walgett Airport|148.126|-30.033
+WGN|ZGSY|Shaoyang Wugang Airport|110.641|26.806
+WHA|ZSWA|Wuhu Xuanzhou Airport|118.667|31.105
+WHK|NZWK|Whakatāne Airport|176.917|-37.922
+WIC|EGPC|Wick John O'Groats Airport|-3.093|58.459
+WIL|HKNW|Nairobi Wilson Airport|36.815|-1.322
+WIN|YWTN|Winton Airport|143.086|-22.364
+WJR|HKWJ|Wajir Airport|40.092|1.733
+WJU|RKNW|Wonju Airport / Hoengseong Air Base (K-38/K-46)|127.96|37.437
+WKA|NZWF|Wanaka Airport|169.246|-44.722
+WKJ|RJCW|Wakkanai Airport|141.801|45.404
+WKK|5A8|Aleknagik / New Airport|-158.618|59.283
+WLG|NZWN|Wellington International Airport|174.807|-41.327
+WLS|NLWW|Hihifo Airport|-176.199|-13.239
+WMI|EPMO|Warsaw Modlin Airport|20.652|52.451
+WMN|FMNR|Maroantsetra Airport|49.689|-15.438
+WMT|ZUMT|Zunyi Maotai Airport|106.435|27.962
+WMX|WAVV|Wamena Airport|138.952|-4.097
+WNI|WAWD|Matahora Airport|123.636|-5.292
+WNP|RPUN|Naga Airport|123.27|13.585
+WNR|YWDH|Windorah Airport|142.668|-25.411
+WNS|OPNH|Shaheed Benazirabad Airport|68.39|26.219
+WNZ|ZSWZ|Wenzhou Longwan International Airport|120.853|27.911
+WOS|ZKWS|Wonsan Kalma Airport|127.488|39.165
+WPU|SCGZ|Guardia Marina Zañartu Airport|-67.626|-54.931
+WRE|NZWR|Whangarei Airport|174.364|-35.769
+WRG|PAWG|Wrangell Airport|-132.37|56.484
+WRO|EPWR|Copernicus Wrocław Airport|16.882|51.104
+WSI|YSWS|Western Sydney International (Nancy-Bird Walton) Airport|150.713|-33.883
+WST|KWST|Westerly State Airport|-71.803|41.35
+WSZ|NZWS|Westport Airport|171.579|-41.737
+WTB|YBWW|Toowoomba Wellcamp Airport|151.793|-27.558
+WUA|ZBUH|Wuhai Airport|106.799|39.793
+WUH|ZHHH|Wuhan Tianhe International Airport|114.214|30.775
+WUN|YWLU|Wiluna Airport|120.222|-26.633
+WUS|ZSWY|Nanping Wuyishan Airport|118.001|27.702
+WUU|HSWW|Wau Airport|27.975|7.726
+WUX|ZSWX|Sunan Shuofang International Airport|120.43|31.497
+WUZ|ZGWZ|Wuzhou Xijiang Airport|111.093|23.403
+WVB|FYWB|Walvis Bay International Airport|14.647|-22.979
+WWK|AYWK|Wewak International Airport|143.669|-3.584
+WYA|YWHA|Whyalla Airport|137.514|-33.059
+WYS|KWYS|Yellowstone Airport|-111.118|44.688
+XAI|ZHXY|Xinyang Minggang Airport|114.079|32.541
+XAP|SBCH|Serafin Enoss Bertaso Airport|-52.657|-27.134
+XBJ|OIMB|Birjand International Airport|59.281|32.897
+XCH|YPXM|Christmas Island International Airport|105.691|-10.45
+XCR|LFOK|Chalons Vatry airport|4.206|48.773
+XFN|ZHXF|Xiangyang Liuji Airport|112.292|32.152
+XIC|ZUXC|Xichang Qingshan Airport|102.184|27.989
+XIL|ZBXH|Xilinhot Airport|115.964|43.916
+XIY|ZLXY|Xi'an Xianyang International Airport|108.762|34.442
+XKS|CYAQ|Kasabonika Airport|-88.643|53.525
+XMH|NTGI|Manihi Airport|-146.068|-14.435
+XMN|ZSAM|Xiamen Gaoqi International Airport|118.127|24.544
+XMS|SEMC|Coronel E Carvajal Airport|-78.121|-2.299
+XNA|KXNA|Northwest Arkansas National Airport|-94.307|36.282
+XNN|ZLXN|Xining Caojiabao International Airport|102.04|36.528
+XPL|MHPR|Palmerola International Airport|-87.621|14.382
+XQP|MRQP|Quepos Managua Airport|-84.13|9.443
+XQU|CAT4|Qualicum Beach Airport|-124.393|49.337
+XRY|LEJR|Jerez Airport|-6.06|36.745
+XSC|MBSC|South Caicos Airport|-71.529|21.516
+XSP|WSSL|Seletar Airport|103.867|1.416
+XTG|YTGM|Thargomindah Airport|143.812|-27.986
+XUZ|ZSXZ|Xuzhou Guanyin International Airport|117.555|34.059
+XWA|KXWA|Williston Basin International Airport|-103.751|48.261
+XXX|XXXX|North Pole Santa Airport|0|90
+YAA|CAJ4|Anahim Lake Airport|-125.304|52.452
+YAG|CYAG|Fort Frances Municipal Airport|-93.443|48.656
+YAK|PAYA|Yakutat Airport|-139.66|59.509
+YAM|CYAM|Sault Ste Marie Airport|-84.508|46.483
+YAP|PTYA|Yap International Airport|138.083|9.499
+YAY|CYAY|St. Anthony Airport|-56.083|51.392
+YAZ|CYAZ|Tofino / Long Beach Airport|-125.776|49.08
+YBC|CYBC|Baie-Comeau Airport|-68.204|49.133
+YBG|CYBG|Saguenay-Bagotville Airport|-70.992|48.33
+YBK|CYBK|Baker Lake Airport|-96.078|64.299
+YBL|CYBL|Campbell River Airport|-125.271|49.951
+YBP|ZUYB|Yibin Wuliangye Airport|104.526|28.858
+YBR|CYBR|Brandon Municipal Airport|-99.952|49.91
+YBX|CYBX|Lourdes-de-Blanc-Sablon Airport|-57.185|51.444
+YBY|CYBF|Bonnyville Airport|-110.744|54.304
+YCB|CYCB|Cambridge Bay Airport|-105.138|69.108
+YCD|CYCD|Nanaimo Airport|-123.87|49.055
+YCG|CYCG|Castlegar/West Kootenay Regional Airport|-117.632|49.296
+YCM|CYSN|Niagara District Airport|-79.172|43.192
+YCU|ZBYC|Yuncheng Yanhu International Airport|111.034|35.118
+YDA|CYDA|Dawson City Airport|-139.128|64.043
+YDF|CYDF|Deer Lake Airport|-57.396|49.208
+YDN|CYDN|Dauphin Barker Airport|-100.052|51.101
+YEG|CYEG|Edmonton International Airport|-113.58|53.31
+YEI|LTBR|Bursa Yenişehir Airport|29.563|40.255
+YEV|CYEV|Inuvik Mike Zubko Airport|-133.483|68.304
+YFB|CYFB|Iqaluit Airport|-68.556|63.756
+YFC|CYFC|Fredericton International Airport|-66.53|45.869
+YFS|CYFS|Fort Simpson Airport|-121.237|61.76
+YGJ|RJOH|Yonago Kitaro Airport / JASDF Miho Air Base|133.236|35.492
+YGL|CYGL|La Grande Rivière Airport|-77.704|53.625
+YGP|CYGP|Michel-Pouliot Gaspé Airport|-64.482|48.775
+YGR|CYGR|Îles-de-la-Madeleine Airport|-61.779|47.425
+YGV|CYGV|Havre-Saint-Pierre Airport|-63.611|50.282
+YGW|CYGW|Kuujjuarapik Airport|-77.765|55.282
+YHM|CYHM|John C. Munro Hamilton International Airport|-79.929|43.171
+YHU|CYHU|Montréal / Saint-Hubert Metropolitan Airport|-73.417|45.518
+YHY|CYHY|Hay River / Merlyn Carter Airport|-115.783|60.84
+YHZ|CYHZ|Halifax / Stanfield International Airport|-63.509|44.881
+YIA|WAHI|Yogyakarta International Airport|110.057|-7.905
+YIC|ZSYC|Yichun Mingyueshan Airport|114.306|27.802
+YIE|ZBES|Arxan Yi'ershi Airport|119.912|47.311
+YIF|CYIF|St Augustin Airport|-58.658|51.212
+YIH|ZHYC|Yichang Sanxia Airport|111.483|30.554
+YIN|ZWYN|Ili Yining International Airport|81.33|43.956
+YIV|CYIV|Island Lake Airport|-94.654|53.857
+YIW|ZSYW|Yiwu Airport|120.031|29.342
+YKA|CYKA|Kamloops John Moose Fulton Field Regional Airport|-120.449|50.703
+YKF|CYKF|Region of Waterloo International Airport|-80.379|43.461
+YKH|ZYYK|Yingkou Lanqi Airport|122.359|40.543
+YKL|CYKL|Schefferville Airport|-66.805|54.805
+YKM|KYKM|Yakima Air Terminal McAllister Field|-120.544|46.568
+YKO|LTCW|Hakkari Yüksekova Airport|44.238|37.55
+YKS|UEEE|Platon Oyunsky Yakutsk International Airport|129.771|62.093
+YLK|CYLS|Barrie-Lake Simcoe Regional Airport|-79.555|44.485
+YLL|CYLL|Lloydminster Airport|-110.073|53.309
+YLW|CYLW|Kelowna International Airport|-119.378|49.956
+YLX|ZGYL|Yulin Fumian Airport|110.12|22.433
+YMM|CYMM|Fort McMurray International Airport|-111.222|56.653
+YMO|CYMO|Moosonee Airport|-80.608|51.291
+YMS|SPMS|Moises Benzaquen Rengifo Airport|-76.118|-5.894
+YMT|CYMT|Chapais Airport|-74.528|49.772
+YMX|CYMX|Montreal Mirabel International Airport|-74.039|45.68
+YNA|CYNA|Natashquan Airport|-61.789|50.19
+YNB|OEYN|Prince Abdulmohsen Bin Abdulaziz International Airport|38.063|24.144
+YND|CYND|Ottawa / Gatineau Airport|-75.564|45.522
+YNJ|ZYYJ|Yanji Chaoyangchuan Airport|129.451|42.883
+YNL|CYNL|Points North Landing Airport|-104.082|58.277
+YNT|ZSYT|Yantai Penglai International Airport|120.978|37.66
+YNY|RKNY|Yangyang International Airport|128.67|38.06
+YNZ|ZSYN|Yancheng Nanyang International Airport|120.205|33.428
+YOJ|CYOJ|High Level Airport|-117.165|58.621
+YOL|DNYO|Yola Airport|12.43|9.258
+YOW|CYOW|Ottawa Macdonald-Cartier International Airport|-75.669|45.322
+YPA|CYPA|Prince Albert Glass Field|-105.673|53.214
+YPE|CYPE|Peace River Airport|-117.447|56.227
+YPL|CYPL|Pickle Lake Airport|-90.214|51.446
+YPN|CYPN|Port-Menier Airport|-64.289|49.836
+YPQ|CYPQ|Peterborough Regional Airport|-78.362|44.232
+YPR|CYPR|Prince Rupert Airport|-130.445|54.286
+YPW|CYPW|Powell River Airport|-124.5|49.834
+YPX|CYPX|Puvirnituq Airport|-77.287|60.051
+YPY|CYPY|Fort Chipewyan Airport|-111.117|58.767
+YPZ|CYPZ|Burns Lake Airport|-125.951|54.376
+YQA|CYQA|Muskoka Airport|-79.307|44.975
+YQB|CYQB|Quebec Jean Lesage International Airport|-71.393|46.791
+YQD|CYQD|The Pas Airport|-101.091|53.971
+YQG|CYQG|Windsor International Airport|-82.956|42.276
+YQH|CYQH|Watson Lake Airport|-128.822|60.117
+YQK|CYQK|Kenora Airport|-94.363|49.788
+YQL|CYQL|Lethbridge County Airport|-112.8|49.63
+YQM|CYQM|Greater Moncton Roméo LeBlanc International Airport|-64.677|46.113
+YQN|CYQN|Nakina Airport|-86.696|50.183
+YQQ|CYQQ|Comox Valley International Airport / CFB Comox|-124.887|49.711
+YQR|CYQR|Regina International Airport|-104.661|50.432
+YQT|CYQT|Thunder Bay International Airport|-89.324|48.372
+YQU|CYQU|Grande Prairie Airport|-118.885|55.18
+YQX|CYQX|Gander International Airport|-54.568|48.936
+YQY|CYQY|Sydney / J.A. Douglas McCurdy Airport|-60.05|46.161
+YQZ|CYQZ|Quesnel Airport|-122.51|53.026
+YRB|CYRB|Resolute Bay Airport|-94.969|74.717
+YRJ|CYRJ|Roberval Airport|-72.266|48.52
+YRL|CYRL|Red Lake Airport|-93.793|51.067
+YRT|CYRT|Rankin Inlet Airport|-92.116|62.811
+YSB|CYSB|Sudbury Airport|-80.799|46.625
+YSF|CYSF|Stony Rapids Airport|-105.841|59.25
+YSJ|CYSJ|Saint John Airport|-65.89|45.316
+YSM|CYSM|Fort Smith Airport|-111.962|60.02
+YSQ|ZYSQ|Songyuan Chaganhu Airport|124.552|44.931
+YTH|CYTH|Thompson Airport|-97.864|55.801
+YTS|CYTS|Timmins/Victor M. Power|-81.377|48.57
+YTY|ZSYA|Yangzhou Taizhou Airport|119.72|32.563
+YTZ|CYTZ|Billy Bishop Toronto City Airport|-79.396|43.628
+YUL|CYUL|Montreal / Pierre Elliott Trudeau International Airport|-73.742|45.468
+YUM|KNYL|Yuma International Airport / Marine Corps Air Station Yuma|-114.609|32.651
+YUS|ZLYS|Yushu Batang Airport|97.036|32.836
+YUX|CYUX|Hall Beach Airport|-81.243|68.776
+YUY|CYUY|Rouyn Noranda Airport|-78.836|48.206
+YVB|CYVB|Bonaventure Airport|-65.46|48.071
+YVC|CYVC|La Ronge Airport|-105.262|55.151
+YVO|CYVO|Val-d'Or Airport|-77.783|48.053
+YVP|CYVP|Kuujjuaq Airport|-68.427|58.096
+YVQ|CYVQ|Norman Wells Airport|-126.798|65.282
+YVR|CYVR|Vancouver International Airport|-123.184|49.194
+YVV|CYVV|Wiarton Airport|-81.107|44.746
+YWG|CYWG|Winnipeg / James Armstrong Richardson International Airport|-97.24|49.91
+YWK|CYWK|Wabush Airport|-66.864|52.922
+YWL|CYWL|Williams Lake Airport|-122.054|52.183
+YXC|CYXC|Cranbrook/Canadian Rockies International Airport|-115.782|49.611
+YXE|CYXE|Saskatoon John G. Diefenbaker International Airport|-106.701|52.171
+YXH|CYXH|Medicine Hat Regional Airport|-110.721|50.019
+YXJ|CYXJ|Fort St John / North Peace Regional Airport|-120.74|56.238
+YXL|CYXL|Sioux Lookout Airport|-91.905|50.114
+YXS|CYXS|Prince George (International) Airport|-122.667|53.884
+YXT|CYXT|Northwest Regional Airport Terrace-Kitimat|-128.576|54.468
+YXU|CYXU|London International Airport|-81.149|43.033
+YXX|CYXX|Abbotsford International Airport|-122.361|49.025
+YXY|CYXY|Whitehorse / Erik Nielsen International Airport|-135.066|60.709
+YYA|ZGYY|Yueyang Sanhe Airport|113.282|29.312
+YYB|CYYB|North Bay Jack Garland Airport|-79.423|46.364
+YYC|CYYC|Calgary International Airport|-114.01|51.119
+YYD|CYYD|Smithers Airport|-127.183|54.825
+YYE|CYYE|Fort Nelson Airport|-122.597|58.836
+YYF|CYYF|Penticton Regional Airport|-119.602|49.463
+YYG|CYYG|Charlottetown Airport|-63.125|46.289
+YYJ|CYYJ|Victoria International Airport|-123.428|48.647
+YYL|CYYL|Lynn Lake Airport|-101.076|56.864
+YYQ|CYYQ|Churchill Airport|-94.065|58.739
+YYR|CYYR|Goose Bay Airport|-60.426|53.319
+YYT|CYYT|St. John's International Airport|-52.752|47.619
+YYY|CYYY|Mont Joli Airport|-68.208|48.609
+YYZ|CYYZ|Toronto Pearson International Airport|-79.629|43.676
+YZF|CYZF|Yellowknife International Airport|-114.44|62.463
+YZP|CYZP|Sandspit Airport|-131.814|53.254
+YZS|CYZS|Coral Harbour Airport|-83.359|64.193
+YZT|CYZT|Port Hardy Airport|-127.367|50.681
+YZU|CYZU|Whitecourt Airport|-115.787|54.144
+YZV|CYZV|Sept-Îles Airport|-66.266|50.223
+YZY|ZLZY|Zhangye Ganzhou Airport|100.675|38.802
+ZAD|LDZD|Zadar Airport|15.354|44.097
+ZAG|LDZA|Zagreb Franjo Tuđman International Airport|16.069|45.743
+ZAH|OIZH|Zahedan International Airport|60.906|29.476
+ZAL|SCVD|Pichoy Airport|-73.086|-39.65
+ZAM|RPMZ|Zamboanga International Airport|122.06|6.922
+ZAT|ZPZT|Zhaotong Zhaoyang Airport|103.692|27.206
+ZAZ|LEZG|Zaragoza Airport|-1.042|41.666
+ZBF|CZBF|Bathurst Airport|-65.739|47.63
+ZBR|OIZC|Chabahar Konarak International Airport|60.382|25.443
+ZCL|MMZC|General Leobardo C. Ruiz International Airport|-102.687|22.895
+ZCO|SCQP|La Araucanía International Airport|-72.651|-38.926
+ZEL|CBBC|Bella Bella (Campbell Island) Airport|-128.157|52.185
+ZHA|ZGZJ|Zhanjiang Wuchuan International Airport|110.59|21.482
+ZHY|ZLZW|Zhongwei Shapotou Airport|105.154|37.573
+ZIA|UUBW|Zhukovsky International Airport|38.15|55.553
+ZIG|GOGG|Ziguinchor Airport|-16.283|12.556
+ZIH|MMZH|Ixtapa-Zihuatanejo International Airport|-101.461|17.602
+ZIX|UEVV|Zhigansk Airport|123.361|66.797
+ZKP|UESU|Zyryanka Airport|150.889|65.749
+ZLO|MMZO|Playa de Oro International Airport|-104.559|19.145
+ZMT|CZMT|Masset Airport|-132.125|54.028
+ZND|DRZR|Zinder Airport|8.984|13.779
+ZNE|YNWN|Newman Airport|119.803|-23.418
+ZNZ|HTZA|Abeid Amani Karume International Airport|39.225|-6.222
+ZOS|SCJO|Cañal Bajo Carlos Hott Siebert Airport|-73.061|-40.611
+ZQN|NZQN|Queenstown Airport|168.746|-45.019
+ZQZ|ZBZJ|Zhangjiakou Ningyuan Airport|114.933|40.739
+ZRH|LSZH|Zürich Airport|8.548|47.458
+ZSA|MYSM|San Salvador International Airport|-74.523|24.063
+ZSE|FMEP|Saint-Pierre Pierrefonds Airport|55.423|-21.319
+ZSJ|CZSJ|Sandy Lake Airport|-93.344|53.064
+ZTH|LGZA|Zakynthos International Airport "Dionysios Solomos"|20.884|37.751
+ZUH|ZGSD|Zhuhai Jinwan Airport|113.376|22.006
+ZYI|ZUZY|Zunyi Xinzhou Airport|107.247|27.811
+ZYL|VGSY|Osmany International Airport|91.865|24.964"#

@@ -14,6 +14,7 @@ pub struct Interval {
     pub months: Vec<Span>
     pub years: Vec<Span>
     pub offset_minutes: i64
+    pub zone: Option<window.Zone> = .None
 }
 
 @derive(Eq, Show)
@@ -53,7 +54,8 @@ pub fn Timing.covers(timing: Timing, now_ms: i64) -> bool {
 }
 
 pub fn Interval.covers(interval: Interval, now_ms: i64) -> bool {
-    let time = std.time.at_offset(std.time.Timestamp { ns: now_ms * 1_000_000 }, interval.offset_minutes * 60)
+    let zone = interval.zone ?? window.Zone.fixed(interval.offset_minutes)
+    let time = zone.civil_at(now_ms)
     let minute = time.time.hour.to_i64() * 60 + time.time.minute.to_i64()
     let last_day = std.time.days_in_month(time.date.year, time.date.month).to_i64()
     in_range(interval.minutes, minute)

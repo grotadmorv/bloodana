@@ -1,6 +1,7 @@
 namespace window
 
 priv const LONGEST_COUNT: u64 = 1_200
+priv const EARLIEST: i64 = -62_135_596_800_000
 priv const FARTHEST: i64 = 253_402_300_799_999
 
 @derive(Copy, Eq, Show)

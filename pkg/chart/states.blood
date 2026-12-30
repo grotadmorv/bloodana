@@ -74,7 +74,7 @@ priv fn lanes_from(panel: dashboard.Panel, tables: [frame.Table], view: dashboar
             if field.kind == .Time || lanes.len() >= 2_000 { continue }
             let settings = settings_for(panel, table, field)
             if hidden_in(settings, "viz") { continue }
-            let style = style_for(panel.style, settings)
+            let style = dashboard.restyled(panel.style, settings)
             let paint = paint_for(settings, field.name, lanes.len(), if field.kind == .Number { "thresholds" } else { "states" })
             let extent = extent_of(field.numbers())
             let moments = moments_of(times, field)

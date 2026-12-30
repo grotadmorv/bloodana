@@ -4,27 +4,8 @@ priv const MOST_STEPS: u64 = 50
 
 priv fn settings_for(panel: dashboard.Panel, table: frame.Table, field: frame.Field) -> Map<str, str> {
     let settings = panel.options.clone()
-    for rule in panel.overrides {
-        if covers(rule.when, table, field) {
-            for entry in rule.settings.entries() { settings.insert(entry.0.clone(), entry.1.clone()) }
-        }
-    }
+    for entry in panel.settings_for(table, field).entries() { settings.insert(entry.0.clone(), entry.1.clone()) }
     settings
-}
-
-priv fn covers(when: dashboard.FieldMatch, table: frame.Table, field: frame.Field) -> bool {
-    match when {
-        .Named { name } => field.name == name || field.title() == name
-        .Like { pattern: text } => matches_pattern(text, field.name) || matches_pattern(text, field.title())
-        .OfKind { kind } => field.kind == kind
-        .FromQuery { ref_id } => table.source == ref_id
-    }
-}
-
-priv fn matches_pattern(text: str, name: str) -> bool {
-    let trimmed = if text.len() > 1 && text.starts_with("/") && text.ends_with("/") { text[1..text.len() - 1].clone() } else { text.clone() }
-    let matcher = pattern.Pattern.compile(trimmed) catch { pattern.Invalid { .. } => return false }
-    matcher.is_match(name)
 }
 
 priv fn choice(settings: Map<str, str>, name: str, otherwise: str) -> str {
@@ -53,36 +34,3 @@ priv fn parse_number(text: str) -> Option<f64> {
 }
 
 priv fn parts_of(text: str) -> Vec<str> { [part.trim() for part in text.split(",") if !part.trim().is_empty()] }
-
-priv fn style_for(base: display.Style, settings: Map<str, str>) -> display.Style {
-    let style = base.clone()
-    style.unit = choice(settings, "unit", base.unit)
-    style.no_value = choice(settings, "no_value", base.no_value)
-    if number(settings, "decimals") is .Some(count) { style.decimals = .Some(std.f64.min(std.f64.max(count, 0.0), 15.0).to_u8()) }
-    if number(settings, "min") is .Some(low) { style.low = .Some(low) }
-    if number(settings, "max") is .Some(high) { style.high = .Some(high) }
-    let steps = choice(settings, "threshold_steps", "")
-    if !steps.is_empty() { style.thresholds = parse_steps(steps, base.thresholds.mode) }
-    match choice(settings, "threshold_mode", "") {
-        "absolute" => style.thresholds.mode = .Absolute
-        "percentage" => style.thresholds.mode = .Percentage
-        _ => {}
-    }
-    style
-}
-
-priv fn parse_steps(text: str, mode: display.ThresholdMode) -> display.Thresholds {
-    let thresholds = display.Thresholds.none()
-    thresholds.mode = mode
-    for part in parts_of(text) {
-        if thresholds.steps.len() >= MOST_STEPS { break }
-        let pieces = part.split(":")
-        let color = display.Color.from_name(pieces[pieces.len() - 1]) ?? .Green
-        if pieces.len() == 1 {
-            thresholds.base = color
-        } else if parse_number(pieces[0]) is .Some(start) {
-            thresholds.steps.push(display.Step { start, color })
-        }
-    }
-    thresholds
-}

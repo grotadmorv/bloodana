@@ -90,7 +90,7 @@ priv fn is_ascending(points: [Point]) -> bool {
 priv fn compare(a: f64, b: f64) -> std.Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
 
 priv fn line_from(panel: dashboard.Panel, field: frame.Field, settings: Map<str, str>, slot: u64, points: [Point]) -> Line {
-    let style = style_for(panel.style, settings)
+    let style = dashboard.restyled(panel.style, settings)
     let title = title_for(field, settings)
     let paint = paint_for(settings, title, slot, "palette")
     let values = [point.y for point in points]

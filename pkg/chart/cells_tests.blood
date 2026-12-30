@@ -131,3 +131,16 @@ test "an xy chart maps fields by hand or by itself" {
     assert count_of(page_of(.XyChart, [("tooltip", "hidden"), ("mapping", "manual"), ("series", "A:x:y")], table), "<circle") == 2
     assert page_of(.XyChart, [("show", "both")], table).contains("ch-line")
 }
+
+test "field overrides reach the style, the mappings and the marks" {
+    let panel = sample_panel(.StateTimeline, [])
+    let mappings: Vec<display.Mapping> = [display.Mapping { when: .Value { text: "1" }, text: .Some("running"), color: .Some(.Purple) }]
+    let settings: Map<str, str> = Map.new()
+    settings.insert("mappings", std.json.encode(mappings))
+    settings.insert("unit", "percent")
+    panel.overrides = [dashboard.Override { when: .Named { name: "job" }, settings }]
+    let found = draw(panel, [time_table(["job", "other"], [1.0, 2.0])], sample_view())
+    let .Some(page) = found else { assert false; return }
+    assert page.as_str().contains("running") && page.as_str().contains("c-purple")
+    assert !page.as_str().contains("2%")
+}

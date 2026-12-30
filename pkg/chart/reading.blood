@@ -52,9 +52,7 @@ priv fn is_wanted(panel: dashboard.Panel, table: frame.Table, field: frame.Field
     let wanted = choice(panel.options, "fields", "numeric")
     if wanted == "numeric" { return field.kind == .Number }
     if wanted == "all" { return true }
-    if wanted.len() > 1 && wanted.starts_with("/") && wanted.ends_with("/") {
-        return matches_pattern(wanted, field.name) || matches_pattern(wanted, field.title())
-    }
+    if wanted.len() > 1 && wanted.starts_with("/") && wanted.ends_with("/") { return dashboard.FieldMatch.Like { pattern: wanted }.covers(table, field) }
     field.name == wanted || field.title() == wanted
 }
 
@@ -80,7 +78,7 @@ priv fn reduced(field: frame.Field, settings: Map<str, str>) -> frame.Cell {
 }
 
 priv fn reading_from(panel: dashboard.Panel, field: frame.Field, settings: Map<str, str>, title: str, cell: frame.Cell, own: Extent, at: u64, scheme: str) -> Reading {
-    let style = style_for(panel.style, settings)
+    let style = dashboard.restyled(panel.style, settings)
     match choice(settings, "calculation", "") {
         "count" | "changeCount" | "distinctCount" | "allIsZero" | "allIsNull" => style.unit = "none"
         "diffperc" => style.unit = "percentunit"

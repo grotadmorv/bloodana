@@ -28,7 +28,7 @@ priv fn template_page(visit: Visit, status: u16, wording: watch.Wording, was: st
     page_with(visit, status, alert_frame("Templates"), html"${alert_tabs(visit, "/alerts/templates")}${error_box(reason)}$list<section class='section narrow'><h2>${if was.is_empty() { "New template" } else { "Edit $was" }}</h2>${post_form(visit, "/alerts/templates", form)}$shown</section>")
 }
 
-priv fn save_template(visit: Visit) -> http.Response needs { watch.Board, template.Zones } fails { Problem } {
+priv fn save_template(visit: Visit) -> http.Response needs { watch.Board, template.Zones } {
     let was = visit.sent("was")
     let wording = watch.Wording { name: visit.sent("name").trim(), text: visit.sent("text") }
     if visit.sent("step") != "save" { return template_page(visit, 200, wording, was, "") }

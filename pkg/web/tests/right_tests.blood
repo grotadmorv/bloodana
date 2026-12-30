@@ -59,7 +59,7 @@ test "a viewer looks but does not change" {
         for path in EDIT_PAGES { assert "$path ${see(eve, path).status}" == "$path 403" }
         for path in ADMIN_PAGES { assert "$path ${see(eve, path).status}" == "$path 403" }
         for way in WAYS {
-            if way.method != .Post || way.page == .Login || way.page == .Logout || way.page == .ChangePassword { continue }
+            if way.method != .Post || way.page == .Login || way.page == .Logout || way.page == .ChangePassword || way.page == .Star { continue }
             let answer = send(eve, filled_path(way.path), [("title", "x"), ("name", "x"), ("text", "{}")])
             assert "${way.path} ${answer.status}" == "${way.path} 403" || "${way.path} ${answer.status}" == "${way.path} 404"
         }

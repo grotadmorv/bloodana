@@ -8,9 +8,13 @@ priv fn notes_of(visit: Visit, board: dashboard.Dashboard, scene: dashboard.Scen
     let notes = filter.run(dashboard.Store.annotations(scene.range) ?? [], scene.range)
     for asked in board.annotations {
         if !asked.enabled { continue }
+        if asked.query.source_uid == grafana.OWN_SOURCE {
+            add_kept(visit, mut notes, asked.query, board, scene.range)
+            continue
+        }
         let filled = scene.queries_of(asking_tile(asked.query), source.Gateway.sources(), request_for(scene.range, 200))
         for answer in ask(visit, filled, request_for(scene.range, 200), Map.new()) {
-            for table in answer.tables { add_found(mut notes, asked.name, table) }
+            for table in answer.tables { add_found(mut notes, asked, table, scene.range) }
         }
     }
     notes.sort_by({ (a: dashboard.Annotation, b: dashboard.Annotation) -> std.Ordering => b.from_ms.cmp(a.from_ms) })
@@ -23,16 +27,17 @@ priv fn asking_tile(query: source.Query) -> dashboard.Tile {
     lone_tile(panel)
 }
 
-priv fn add_found(mut notes: Vec<dashboard.Annotation>, name: str, table: frame.Table) {
-    let .Some(times) = table.first_of(.Time) else { return }
-    let texts = table.first_of(.Text)
-    for row in 0..times.cells.len() {
-        if notes.len() >= MOST_NOTES { return }
-        let .Time { ms } = times.cell(row) else { continue }
-        let text = if texts is .Some(field) { cell_text(field.cell(row), display.Style.plain(), 0).text } else { name.clone() }
-        notes.push(dashboard.Annotation {
-            id: 0, dashboard_uid: "", panel_id: .None, from_ms: ms, to_ms: ms, text, tags: [name.clone()], author: ""
-        })
+priv fn add_kept(visit: Visit, mut notes: Vec<dashboard.Annotation>, query: source.Query, board: dashboard.Dashboard, range: window.TimeRange)
+    needs { dashboard.Store } {
+    let tags = words(query.option("tags", ""))
+    let most = std.num.clamp(std.num.parse_u64(query.option("limit", "")) ?? 100, 1, MOST_NOTES)
+    let filter = dashboard.AnnotationFilter {
+        dashboard_uid: if tags.is_empty() { .Some(board.uid.clone()) } else { .None }, tags, any_tag: query.option("match_any", "") == "true", most
+    }
+    let seen = [one.uid.clone() for one in visible_boards(visit) ?? []]
+    let known = [note.id for note in notes]
+    for note in filter.run([one.clone() for one in dashboard.Store.annotations(range) ?? [] if seen.contains(one.dashboard_uid)], range) {
+        if notes.len() < MOST_NOTES && !known.contains(note.id) { notes.push(dashboard.Annotation { panel_id: .None, ..note.clone() }) }
     }
 }
 

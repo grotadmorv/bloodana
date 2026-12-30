@@ -25,10 +25,6 @@ priv fn cell_text(cell: frame.Cell, style: display.Style, offset_minutes: i64) -
     style.show(cell, 0.0, 100.0)
 }
 
-priv fn panel_table(panel: dashboard.Panel, table: frame.Table, most: u64, offset_minutes: i64) -> html.Html {
-    table_with(table, [dashboard.restyled(panel.style, panel.settings_for(table, field)) for field in table.fields], most, offset_minutes)
-}
-
 priv fn table_of(table: frame.Table, style: display.Style, most: u64, offset_minutes: i64 = 0) -> html.Html {
     table_with(table, [style.clone() for _ in table.fields], most, offset_minutes)
 }

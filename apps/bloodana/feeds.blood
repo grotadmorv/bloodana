@@ -1,0 +1,34 @@
+namespace bloodana
+
+priv const FEED_LIFE_MS: i64 = 600_000
+priv const FAILURE_LIFE_MS: i64 = 60_000
+priv const MOST_FEEDS: u64 = 50
+
+pub struct KeptFeed {
+    until_ms: i64
+    answer: Result<str, source.Failure>
+}
+
+pub layer PublicFeeds: web.Feeds needs {
+    http.HostLookup, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots
+} {
+    let kept: std.sync.Shared<std.sync.Mutex<Map<str, KeptFeed>>> = no_feeds()
+
+    fn read(address: str) -> str fails { source.Failure } {
+        let now_ms = std.sys.Clock.wall().ns / 1_000_000
+        let known = std.sync.Shared.with_mutex(kept, { feeds => feeds.lookup(address) })
+        if known is .Some(feed) { if feed.until_ms > now_ms { return feed.answer.clone()? } }
+        let config = source.Config { url: address.clone(), ..source.Config.new("feed", "Feed", .Json) }
+        config.options.insert("timeout_seconds", "3")
+        config.options.insert("max_megabytes", "2")
+        let answer = provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true }) } { try upstream.download(config) }
+        let life = if answer.is_ok() { FEED_LIFE_MS } else { FAILURE_LIFE_MS }
+        std.sync.Shared.with_mutex(kept, { mut feeds =>
+            if feeds.len() >= MOST_FEEDS { feeds = Map.new() }
+            feeds.insert(address.clone(), KeptFeed { until_ms: now_ms + life, answer: answer.clone() })
+        })
+        answer?
+    }
+}
+
+priv fn no_feeds() -> std.sync.Shared<std.sync.Mutex<Map<str, KeptFeed>>> { std.sync.Shared.new_mutex<Map<str, KeptFeed>>(Map.new()) }

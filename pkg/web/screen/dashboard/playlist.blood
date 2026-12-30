@@ -17,7 +17,7 @@ priv fn playlists_page(visit: Visit) -> http.Response needs { dashboard.Store } 
             <div class="actions"><button class="button main">Create</button></div>
             """)}</section>"
     } else { html.Html.empty() }
-    page(visit, Frame.of(.Dashboards, "Playlists"), html"${dashboard_tabs("/playlists")}$list$form")
+    page(visit, Frame.of(.Dashboards, "Playlists"), html"${dashboard_tabs(visit, "/playlists")}$list$form")
 }
 
 priv fn save_playlist(visit: Visit) -> http.Response needs { dashboard.Store, std.sys.Clock } fails { Problem } {

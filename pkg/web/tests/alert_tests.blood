@@ -33,7 +33,7 @@ test "a contact point keeps its secret out of every page" {
 test "a test message says whether it left" {
     provide { House } {
         let boss = admin()?
-        for item in [(HOOK, "Test message sent"), ("https://broken.example.com/x", "Nobody answers")] {
+        for item in [(HOOK, "Test message sent"), ("https://broken.example.com/x", "nobody answers")] {
             let form = [if pair.0 == "step" { ("step", "test") } else { pair.clone() } for pair in slack("Team", item.0)]
             let answer = send(boss, "/alerts/contacts", form)
             assert answer.status == 200

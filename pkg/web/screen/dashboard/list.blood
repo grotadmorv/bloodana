@@ -1,7 +1,11 @@
 namespace web
 
-priv fn dashboard_tabs(current: str) -> html.Html {
-    tabs("Dashboards", [("All", "/dashboards"), ("Library panels", "/library"), ("Playlists", "/playlists"), ("Import", "/import")], current)
+priv fn dashboard_tabs(visit: Visit, current: str) -> html.Html needs { dashboard.Store } {
+    let items: Vec<(str, str)> = [("All", "/dashboards")]
+    if visit.can(.View, .LibraryPanels) { items.push(("Library panels", "/library")) }
+    if visit.can(.View, .Playlists) { items.push(("Playlists", "/playlists")) }
+    if may_make_boards(visit) { items.push(("Import", "/import")) }
+    tabs("Dashboards", items, current)
 }
 
 priv fn dashboards_page(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
@@ -24,7 +28,7 @@ priv fn dashboards_page(visit: Visit) -> http.Response needs { dashboard.Store }
     } else { grouped(visit, found, folders, is_search) }
     let actions = if can_create { link_button("New dashboard", "/dashboards/new", "main") } else { html.Html.empty() }
     let more = if can_create { folder_form(visit) } else { html.Html.empty() }
-    page(visit, Frame { actions, ..Frame.of(.Dashboards, "Dashboards") }, html"${dashboard_tabs("/dashboards")}${search_bar(visit, all, folders)}$body$more")
+    page(visit, Frame { actions, ..Frame.of(.Dashboards, "Dashboards") }, html"${dashboard_tabs(visit, "/dashboards")}${search_bar(visit, all, folders)}$body$more")
 }
 
 priv fn search_bar(visit: Visit, all: [dashboard.Dashboard], folders: [dashboard.Folder]) -> html.Html {
@@ -96,11 +100,12 @@ priv fn delete_folder(visit: Visit) -> http.Response needs { access.Store, dashb
     done("/dashboards", .Deleted)
 }
 
-priv fn new_dashboard(visit: Visit) -> http.Response needs { dashboard.Store } {
+priv fn new_dashboard(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
+    must(may_make_boards(visit))?
     let frame = Frame { trail: [("Dashboards", "/dashboards")], ..Frame.of(.Dashboards, "New dashboard") }
     page(visit, frame, post_form(visit, "/dashboards", html"""
         ${input("Title", "title", "", required: true)}
-        ${select("Folder", "folder", folder_choices(visit), "")}
+        ${select("Folder", "folder", writable_folders(visit), visit.asked("folder"))}
         ${input("Tags", "tags", "", help: "Separated by commas. Optional")}
         <div class="actions"><button class="button main">Create</button>${link_button("Import one instead", "/import")}</div>
         """, "stack narrow"))

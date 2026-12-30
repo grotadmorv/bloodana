@@ -1,0 +1,55 @@
+namespace web
+
+pub shareable service Feeds { fn read(address: str) -> str fails { source.Failure } }
+
+priv const MOST_ARTICLES: u64 = 100
+
+priv fn feed_table(text: str) -> frame.Table {
+    let mark = if text.contains("<item") { "item" } else { "entry" }
+    let rows: Vec<Vec<str>> = []
+    let at = text.find("<$mark") ?? text.len()
+    while at < text.len() && rows.len() < MOST_ARTICLES {
+        let end = text.find_from("</$mark>", at) ?? text.len()
+        rows.push(read_article(text[at..end].clone()))
+        at = text.find_from("<$mark", end) ?? text.len()
+    }
+    text_table("news", [(FEED_COLUMNS[at].clone(), [row[at].clone() for row in rows]) for at in 0..FEED_COLUMNS.len()])
+}
+
+priv const FEED_COLUMNS: [str; 4] = ["title", "link", "published", "summary"]
+
+priv fn read_article(text: str) -> Vec<str> {
+    let link = first_tag(text, ["link"])
+    [
+        first_tag(text, ["title"]), if link.is_empty() { attribute_in(text, "<link", "href") } else { link }
+        first_tag(text, ["pubDate", "published", "updated", "dc:date"]), first_tag(text, ["description", "summary", "content"])
+    ]
+}
+
+priv fn first_tag(text: str, names: [str]) -> str {
+    for name in names {
+        for opening in ["<$name>", "<$name "] {
+            let start = text.find(opening) ?? text.len()
+            let inside = text.find_from(">", start) ?? text.len()
+            let end = text.find_from("</$name>", inside) ?? text.len()
+            if end == text.len() { continue }
+            let held = text[inside + 1..end].trim().clone()
+            if held.starts_with("<![CDATA[") && held.ends_with("]]>") { return held[9..held.len() - 3].clone() }
+            return html.decode_entities(held)
+        }
+    }
+    ""
+}
+
+priv fn attribute_in(text: str, tag: str, name: str) -> str {
+    let start = text.find(tag) ?? text.len()
+    let close = text.find_from(">", start) ?? text.len()
+    for quote in ["\"", "'"] {
+        let opening = " $name=$quote"
+        let from = text.find_from(opening, start) ?? text.len()
+        if from >= close { continue }
+        let end = text.find_from(quote, from + opening.len()) ?? text.len()
+        return html.decode_entities(text[from + opening.len()..end].clone())
+    }
+    ""
+}

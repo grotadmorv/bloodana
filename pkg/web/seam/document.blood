@@ -2,22 +2,30 @@ namespace web
 
 priv const LONGEST_DOCUMENT: u64 = 2_097_152
 
-@derive(Eq, Show)
-pub struct Imported {
-    pub dashboard: dashboard.Dashboard
-    pub warnings: Vec<str>
-}
+priv fn write_board(board: dashboard.Dashboard) -> str { pretty(dashboard.encode(board)) }
 
-priv fn write_board(board: dashboard.Dashboard) -> str {
-    let compact = dashboard.encode(board)
-    std.json.format_pretty(compact) ?? compact
-}
+priv fn write_for_grafana(board: dashboard.Dashboard, configs: [source.Config]) -> str { pretty(grafana.export_with(board, configs)) }
+
+priv fn pretty(compact: str) -> str { std.json.format_pretty(compact) ?? compact.clone() }
 
 priv fn read_board(text: str) -> dashboard.Dashboard fails { dashboard.Unreadable } {
     dashboard.decode<dashboard.Dashboard>(text, LONGEST_DOCUMENT)?
 }
 
-priv fn read_foreign(text: str) -> Imported fails { dashboard.Unreadable } {
-    let _ = text
-    fail dashboard.Unreadable { reason: "importing from Grafana is not plugged in yet" }
+priv fn read_import(text: str) -> grafana.Imported fails { grafana.Invalid } {
+    if text.len() > LONGEST_DOCUMENT { fail grafana.Invalid { reason: "this file is too large" } }
+    if (try read_board(text)) is .Ok(board) {
+        return grafana.Imported { sources: sources_used(board), dashboard: board, library_panels: [], constants: [], notices: [] }
+    }
+    grafana.import(text)?
+}
+
+priv fn sources_used(board: dashboard.Dashboard) -> Vec<grafana.SourceNeed> {
+    let uids: Vec<str> = []
+    for panel in board.panels {
+        for query in panel.queries { if query.operation.is_none() && !uids.contains(query.source_uid) { uids.push(query.source_uid.clone()) } }
+    }
+    for item in board.variables { if item.kind == .Query && !uids.contains(item.source_uid) { uids.push(item.source_uid.clone()) } }
+    for asked in board.annotations { if !uids.contains(asked.query.source_uid) { uids.push(asked.query.source_uid.clone()) } }
+    [grafana.SourceNeed { uid: uid.clone(), label: "", plugin: "", kind: .None } for uid in uids if uid != grafana.OWN_SOURCE]
 }

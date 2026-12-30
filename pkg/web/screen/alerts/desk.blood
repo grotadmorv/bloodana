@@ -45,6 +45,20 @@ priv fn state_name(state: alerting.State) -> str {
     }
 }
 
+priv fn is_checked(view: watch.RuleView) -> bool { view.status.evaluated_ms > 0 }
+
+priv fn shown_state(view: watch.RuleView) -> str {
+    if view.rule.paused { return "Paused" }
+    if !is_checked(view) { return "Not checked yet" }
+    if view.rule.recording.is_some() { return "Recording" }
+    state_name(view.state)
+}
+
+priv fn view_badge(view: watch.RuleView) -> html.Html {
+    if view.rule.paused || !is_checked(view) || view.rule.recording.is_some() { return badge(shown_state(view), "") }
+    state_badge(view.state)
+}
+
 priv fn state_badge(state: alerting.State) -> html.Html {
     let tone = match state {
         .Normal => "good"

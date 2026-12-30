@@ -1,8 +1,9 @@
 namespace web
 
-priv fn dashboard_json(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
+priv fn dashboard_json(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway } fails { Problem } {
     let board = open_board(visit, .View)?
-    json_page(visit, 200, board, write_board(board), "")
+    if visit.asked("as") != "grafana" { return json_page(visit, 200, board, write_board(board), "") }
+    page(visit, board_frame(board, "JSON for Grafana"), html"${form_tabs(board)}${area("Copy this into Grafana, under Dashboards, Import", "json", write_for_grafana(board, source.Gateway.sources()), 32)}")
 }
 
 priv fn save_json(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
@@ -19,8 +20,12 @@ priv fn save_json(visit: Visit) -> http.Response needs { dashboard.Store } fails
     done("/d/${board.uid}", .Saved)
 }
 
+priv fn form_tabs(board: dashboard.Dashboard) -> html.Html {
+    html"<p class='actions'>${link_button("For Bloodana", "/d/${board.uid}/json")}${link_button("For Grafana", "/d/${board.uid}/json?as=grafana")}</p>"
+}
+
 priv fn json_page(visit: Visit, status: u16, board: dashboard.Dashboard, text: str, reason: str) -> http.Response {
     let can_edit = board.editable && visit.on_board(.Edit, board)
     let save = if can_edit { html"<div class='actions'>${submit("Save", "save", "main")}${link_button("Cancel", "/d/${board.uid}")}</div>" } else { html.Html.empty() }
-    page_with(visit, status, board_frame(board, "JSON"), html"${error_box(reason)}${post_form(visit, "/d/${board.uid}/json", html"${area("The whole dashboard", "json", text, 32)}$save")}")
+    page_with(visit, status, board_frame(board, "JSON"), html"${form_tabs(board)}${error_box(reason)}${post_form(visit, "/d/${board.uid}/json", html"${area("The whole dashboard", "json", text, 32)}$save")}")
 }

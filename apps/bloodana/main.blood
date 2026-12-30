@@ -28,7 +28,7 @@ priv fn start(options: Options) needs { std.sys.Host, std.tasks.Tasks } fails { 
             host.Disks.Df, host.Monitor.Live(host.KEPT_SAMPLES), RegistryOfConnections, gateway.Files(places.files), gateway.Router
             ZoneFiles(ZONE_DIR), contact.SystemZones, MailerOf(mail), contact.Sender.Live
             watch.AlertStore.Disk(places.data.clone()), watch.Board.Kept, TargetsOfConnections, watch.Recorder.RemoteWrite
-            web.Site(settings.clone())
+            PublicFeeds, web.Site(settings.clone())
         } {
             welcome()?
             host.Monitor.sample()

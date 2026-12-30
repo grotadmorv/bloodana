@@ -1,6 +1,6 @@
 namespace web
 
-priv const STATES: [str; 7] = ["", "Firing", "Pending", "Recovering", "Normal", "No data", "Error"]
+priv const STATES: [str; 9] = ["", "Firing", "Pending", "Recovering", "Normal", "No data", "Error", "Paused", "Not checked yet"]
 
 priv fn rules_page(visit: Visit) -> http.Response needs { watch.Board, dashboard.Store } {
     let rules = visible_rules(visit)
@@ -54,7 +54,7 @@ priv fn told_now(visit: Visit) -> html.Html needs { watch.Board } {
 }
 
 priv fn matches_rule(view: watch.RuleView, wanted: str, text: str) -> bool {
-    (wanted.is_empty() || state_name(view.state) == wanted)
+    (wanted.is_empty() || shown_state(view) == wanted)
         && (text.is_empty() || std.text.ascii_lower_str("${view.rule.name} ${view.group} ${label_text(view.rule.labels)}").contains(text))
 }
 
@@ -66,7 +66,7 @@ priv fn group_title(view: watch.RuleView, folders: [Choice]) -> str {
 
 priv fn rule_line(view: watch.RuleView, now_ms: i64) -> html.Html {
     let rule = view.rule
-    let mark = if rule.paused { badge("Paused", "") } else if rule.recording.is_some() { badge("Recording", "") } else { state_badge(view.state) }
+    let mark = view_badge(view)
     let firing: u64 = 0
     for instance in view.status.instances { if instance.state.is_firing() { firing += 1 } }
     let count = if firing > 1 { "$firing firing" } else { "" }

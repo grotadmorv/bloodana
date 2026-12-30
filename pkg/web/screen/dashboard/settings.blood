@@ -93,6 +93,12 @@ priv fn folder_choices(visit: Visit) -> Vec<Choice> needs { dashboard.Store } {
     choices
 }
 
+priv fn writable_folders(visit: Visit) -> Vec<Choice> needs { dashboard.Store } {
+    [item.clone() for item in folder_choices(visit) if visit.in_folder(.Create, item.value)]
+}
+
+priv fn may_make_boards(visit: Visit) -> bool needs { dashboard.Store } { !writable_folders(visit).is_empty() }
+
 priv fn general_fields(visit: Visit, board: dashboard.Dashboard) -> html.Html needs { dashboard.Store } {
     let refresh = if board.refresh_ms > 0 { window.show_duration(board.refresh_ms) } else { "" }
     html"""

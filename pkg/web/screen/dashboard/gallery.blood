@@ -54,5 +54,5 @@ priv fn library_page(visit: Visit) -> http.Response needs { dashboard.Store } fa
     let body = if panels.is_empty() {
         empty_state("The library is empty", "Save a panel here from its editor to use it on several dashboards.", link_button("See dashboards", "/dashboards"))
     } else { html"<ul class='list'>$items</ul>" }
-    page(visit, Frame.of(.Dashboards, "Library panels"), html"${dashboard_tabs("/library")}$body")
+    page(visit, Frame.of(.Dashboards, "Library panels"), html"${dashboard_tabs(visit, "/library")}$body")
 }

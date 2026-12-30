@@ -1,11 +1,11 @@
 namespace web
 
 bundle Reach = {
-    access.Store, Connections, contact.Sender, dashboard.Store, source.Gateway, template.Zones, watch.Board, window.Zones, std.sys.Clock, std.sys.Random
+    access.Store, Connections, contact.Sender, dashboard.Store, Feeds, source.Gateway, template.Zones, watch.Board, window.Zones, std.sys.Clock, std.sys.Random
 }
 
 pub layer Site(move settings: Settings): http.App needs {
-    access.Store, Connections, contact.Sender, dashboard.Store, source.Gateway, template.Zones, watch.Board, window.Zones, std.sys.Clock, std.sys.Random
+    access.Store, Connections, contact.Sender, dashboard.Store, Feeds, source.Gateway, template.Zones, watch.Board, window.Zones, std.sys.Clock, std.sys.Random
 } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_ways(mut b)? }
     fn handle(mut req: http.Request) -> http.Response { answer_safely(settings, req) }
@@ -41,7 +41,7 @@ priv fn begin_visit(settings: Settings, req: http.Request, name: str, nonce: str
         page: .Home, path: std.text.from_utf8_slice(req.path()) ?? "/", slots: [], query: [], form: []
         person: person_of(who), who, parents: Map.new(), token, nonce: nonce.clone(), session
         address: name.clone(), agent: req.header("user-agent") ?? "", now_ms
-        screen: if known_screen.is_empty() { 0 } else { screen_step(known_screen) }, offset_minutes: minutes_of(settings.zone, now_ms), zone: settings.zone.name.clone(), site_url: settings.url.clone()
+        stars: stars_in(cookie_of(req, STARS_COOKIE)), screen: if known_screen.is_empty() { 0 } else { screen_step(known_screen) }, offset_minutes: minutes_of(settings.zone, now_ms), zone: settings.zone.name.clone(), site_url: settings.url.clone()
     }
 }
 
@@ -73,5 +73,6 @@ priv fn serve(settings: Settings, req: http.Request, mut visit: Visit) -> http.R
     if RISKY.to_vec().contains(way.page) && needs_second_look(visit) { return ask_again(visit) }
     if way.page == .Logout { return sign_out(settings, visit)? }
     if way.page == .ChangePassword { return change_password(settings, visit)? }
+    if way.page == .Star { return star_board(settings, visit)? }
     show(mut visit)?
 }

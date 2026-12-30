@@ -15,8 +15,7 @@ priv const PIXELS: i64 = 1_280
 
 priv fn run_tile(visit: Visit, scene: dashboard.Scene, tile: dashboard.Tile) -> Drawn needs { Reach } {
     let time = scene.time_of(tile)
-    let points = std.num.clamp(width_in(visit, tile.panel.place).to_i64(), 100, PIXELS).to_u64()
-    let request = request_for(time.range, points)
+    let request = request_of(visit, tile.panel, time.range)
     let sent = scene.queries_of(tile, source.Gateway.sources(), request)
     let raw: Vec<frame.Table> = []
     let troubles: Vec<str> = []
@@ -28,7 +27,8 @@ priv fn run_tile(visit: Visit, scene: dashboard.Scene, tile: dashboard.Tile) -> 
         troubles.push("Transformation: $reason")
         raw.clone()
     } }
-    tables.append_move(local_tables(visit, tile.panel))
+    tables.append_move(local_tables(visit, tile.panel, time.range))
+    if tile.panel.visual == .News { add_news(mut tables, mut troubles, tile.panel.option("feed_url", "").trim()) }
     Drawn { panel: tile.panel.clone(), sent, raw, tables, troubles, note: time.note, range: time.range, offset_minutes: scene.offset_minutes }
 }
 
@@ -71,4 +71,24 @@ priv fn ask(visit: Visit, queries: [source.Query], request: source.Request, pane
 
 priv fn request_for(range: window.TimeRange, points: u64) -> source.Request {
     source.Request { range, interval_ms: std.num.max(range.interval_ms(points, window.SECOND), 1), max_points: points }
+}
+
+priv const MOST_POINTS: u64 = 5_000
+
+priv fn request_of(visit: Visit, panel: dashboard.Panel, range: window.TimeRange) -> source.Request {
+    let points = std.num.clamp(width_in(visit, panel.place).to_i64(), 100, PIXELS).to_u64()
+    let wanted = std.num.parse_u64(panel.option("max_points", "").trim()) ?? points
+    let request = request_for(range, std.num.clamp(wanted, 1, MOST_POINTS))
+    let least_ms = window.parse_duration(panel.option("min_interval", "").replace(">", "").trim()) ?? 0
+    request.interval_ms = std.num.max(request.interval_ms, least_ms)
+    request
+}
+
+priv fn add_news(mut tables: Vec<frame.Table>, mut troubles: Vec<str>, address: str) needs { Feeds } {
+    if address.is_empty() { return }
+    let text = Feeds.read(address) catch { source.Failure { reason } => {
+        troubles.push("Feed: ${reason.replace("data source", "feed")}")
+        return
+    } }
+    tables.push(feed_table(text))
 }

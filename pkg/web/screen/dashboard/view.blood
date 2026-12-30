@@ -46,7 +46,8 @@ priv fn board_links(visit: Visit, board: dashboard.Dashboard, scene: dashboard.S
 priv fn board_actions(visit: Visit, board: dashboard.Dashboard, site: Spot) -> html.Html {
     let path = site.path
     let share = link_button("Share", site.lens.address("$path/share", []))
-    let kiosk = html"<li><a href='${site.lens.address(path, [("kiosk", "1")])}'>Full screen</a></li><li><a href='$path/json'>JSON</a></li>"
+    let star = post_button(visit, "$path/star", if visit.stars.contains(board.uid) { "Remove the star" } else { "Star" }, "plain", [])
+    let kiosk = html"<li>$star</li><li><a href='${site.lens.address(path, [("kiosk", "1")])}'>Full screen</a></li><li><a href='$path/json'>JSON</a></li>"
     if !visit.on_board(.Edit, board) { return html"$share<details class='menu'><summary class='button'>More</summary><div><ul>$kiosk</ul></div></details>" }
     let edits = if site.can_edit {
         link_button("Arrange", "$path/arrange")

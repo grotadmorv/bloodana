@@ -1,0 +1,19 @@
+namespace web
+
+priv const STARS_COOKIE: str = "bloodana_stars"
+priv const MOST_STARS: u64 = 60
+
+priv fn stars_in(text: str) -> Vec<str> {
+    if text.len() > 4_000 { return [] }
+    [uid.clone() for uid in text.split(".") if !uid.is_empty()]
+}
+
+priv fn star_board(settings: Settings, visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .View)?
+    let stars = [uid.clone() for uid in visit.stars if uid != board.uid]
+    if stars.len() == visit.stars.len() {
+        if stars.len() >= MOST_STARS { stars = stars[1..stars.len()].to_vec() }
+        stars.push(board.uid.clone())
+    }
+    redirect("/d/${board.uid}").with_header("Set-Cookie", cookie_line(settings, STARS_COOKIE, std.text.join(stars, "."), SESSION_SECONDS))
+}

@@ -14,7 +14,7 @@ pub enum Page {
     People, SavePerson, RemovePerson, Teams, SaveTeam, RemoveTeam, Robots, SaveRobot, RemoveRobot, AddKey, RemoveKey
     ImportForm, ReviewImport, SaveImport
     Organization, SaveOrganization, Trail, Profile, ChangePassword, BoardRules, SaveBoardRules, FolderRules, SaveFolderRules
-    ChangePublicLink, PublicBoard, Screen, Templates, SaveTemplate, DeleteTemplate, RuleLink, RulesLink, SilenceLink
+    ChangePublicLink, PublicBoard, Screen, Templates, SaveTemplate, DeleteTemplate, RuleLink, RulesLink, SilenceLink, Star
 }
 
 pub struct Way {
@@ -24,7 +24,7 @@ pub struct Way {
     gate: Gate
 }
 
-priv const WAYS: [Way; 101] = [
+priv const WAYS: [Way; 102] = [
     Way { method: .Get, path: "/app.css", page: .Stylesheet, gate: .Open }
     Way { method: .Get, path: "/icon.svg", page: .Icon, gate: .Open }
     Way { method: .Get, path: "/screen/{width}", page: .Screen, gate: .Open }
@@ -68,6 +68,7 @@ priv const WAYS: [Way; 101] = [
     Way { method: .Get, path: "/snapshots/{key}", page: .ViewSnapshot, gate: .SeesSnapshots }
     Way { method: .Post, path: "/d/{uid}/annotations", page: .Annotate, gate: .Known }
     Way { method: .Post, path: "/d/{uid}/annotations/{id}/remove", page: .RemoveAnnotation, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/star", page: .Star, gate: .Known }
     Way { method: .Post, path: "/d/{uid}/copy", page: .CopyDashboard, gate: .Known }
     Way { method: .Get, path: "/d/{uid}/delete", page: .ConfirmDelete, gate: .Known }
     Way { method: .Post, path: "/d/{uid}/delete", page: .DeleteDashboard, gate: .Known }

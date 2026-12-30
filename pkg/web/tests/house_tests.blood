@@ -34,7 +34,7 @@ priv fn sample_config() -> source.Config {
 pub layer House = {
     std.sys.Clock.Live, std.sys.Random.Live, access.Store.Memory, ConnectionsInMemory, watch.AlertStore.Memory, watch.Board.Kept
     window.Zones.Missing, NoOutsideZones, Sent
-    dashboard.Store.Memory, source.Gateway.Sample, LocalSite
+    NoFeeds, dashboard.Store.Memory, source.Gateway.Sample, LocalSite
 }
 
 pub layer LocalSite: http.App needs { Reach } {
@@ -125,6 +125,15 @@ priv fn agree(caller: Caller, path: str) -> http.Response needs { http.App } {
 }
 
 pub layer NoOutsideZones: template.Zones { fn offset(_zone: str, _at_ms: i64) -> Option<template.Offset> { .None } }
+
+pub layer NoFeeds: Feeds {
+    fn read(address: str) -> str fails { source.Failure } {
+        if address != "https://news.example.com/feed" { fail source.Failure { reason: "private addresses are not allowed here" } }
+        SAMPLE_FEED.clone()
+    }
+}
+
+priv const SAMPLE_FEED: str = "<rss><channel><title>All</title><item><title>First &amp;amp; best</title><link>https://example.com/1</link><pubDate>Mon</pubDate><description><![CDATA[<b>Hi</b>]]></description></item></channel></rss>"
 
 pub layer Sent: contact.Sender {
     fn send(delivery: contact.Delivery) fails { contact.Failure } {

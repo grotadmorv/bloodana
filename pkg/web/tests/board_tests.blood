@@ -53,10 +53,11 @@ test "hostile text is escaped wherever it shows" {
         let _ = dashboard.Store.save(board, 0)?
         let boss = admin()?
         for path in ["/", "/dashboards", "/d/one", "/d/one/panels/1", "/d/one/panels/2", "/d/one/panels/2/inspect", "/d/one/settings", "/d/one/panels/1/edit", "/d/one/json"] {
-            assert "$path ${body_of(see(boss, path)).contains("<b>")}" == "$path false"
+            let shown = body_of(see(boss, path))
+            assert "$path ${shown.contains(EVIL)}" == "$path false"
         }
-        let text = body_of(see(boss, "/explore?source=main&q=%3Cb%3E&from=%3Cb%3E"))
-        assert !text.contains("<b>")
+        let text = body_of(see(boss, "/explore?source=main&q=%3Cevil%3E&from=%3Cevil%3E"))
+        assert !text.contains("<evil")
     }
 }
 
@@ -136,7 +137,7 @@ test "a snapshot and a public link show the board without its queries" {
         assert place.starts_with("/snapshots/")
         let copy = body_of(see(boss, place))
         assert copy.contains("Board one")
-        assert send(boss, "/d/one/public", [("step", "create"), ("do", "create")]).status == 303
+        assert send(boss, "/d/one/public", [("step", "start")]).status == 303
         let token = access.Store.directory()?.links[0].token
         let open = see(stranger(), "/public/$token")
         assert open.status == 200

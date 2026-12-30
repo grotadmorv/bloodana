@@ -16,7 +16,7 @@ test "the clock tells the range, the plot area and whether time still runs" {
     assert !page.contains("data-now")
     let view = dashboard.View { now_ms: NOW + window.HOUR, ..sample_view() }
     let .Some(live) = draw(sample_panel(.TimeSeries, []), [time_table(["web"], [1.0, 2.0])], view) else { assert false; return }
-    assert live.as_str().contains("data-now=\"1\"") && live.as_str().contains("ch-spare")
+    assert live.as_str().contains("data-now=\"1\"")
     assert page_of(.StateTimeline, [], time_table(["web"], [1.0, 2.0])).contains("class=\"ch-time\"")
 }
 
@@ -63,4 +63,16 @@ test "an even base takes two points" {
 test "steps are written short and still read apart" {
     let spots: Vec<Spot> = [Spot { x: 0.0, y: 0.0 }, Spot { x: 2.4, y: 0.7 }, Spot { x: 4.8, y: 0.2 }, Spot { x: 6.8, y: 0.5 }, Spot { x: 7.1, y: 0.5 }]
     assert line_path(spots, .Linear) == "M0 0l2.4.7 2.4-.5 2 .3.3 0"
+}
+
+test "a time label waits outside the plot until it fits whole" {
+    let hour = floor_to(NOW, window.HOUR) + window.HOUR
+    let label = ">${tick_text(hour, 0, 600_000)}</text>"
+    for ahead in [1i64, 4] {
+        let end = hour - ahead * window.MINUTE
+        let range = window.TimeRange { from_ms: end - window.HOUR, to_ms: end }
+        let view = dashboard.View { range, now_ms: end, offset_minutes: 0, ..sample_view() }
+        let .Some(page) = draw(sample_panel(.TimeSeries, []), [time_table(["web"], [1.0, 2.0])], view) else { assert false; return }
+        assert page.as_str().contains("ch-middle ch-spare\"$label") == (ahead == 1)
+    }
 }

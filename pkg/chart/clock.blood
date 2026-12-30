@@ -41,13 +41,14 @@ priv fn write_gliding_axis(mut out: str, room: Area, area: Area, view: dashboard
         close_glide(mut out)
     }
     open(mut out, "g", [("class", "ch-axis")])
-    open_glide(mut out, Area { x: room.x, y: bottom_of(area), w: right_of(area) + 26.0 - room.x, h: std.f64.max(bottom_of(room) - bottom_of(area), 1.0) })
+    let edge = right_of(area) + 26.0
+    open_glide(mut out, Area { x: room.x, y: bottom_of(area), w: edge - room.x, h: std.f64.max(bottom_of(room) - bottom_of(area), 1.0) })
     for row in 0..rows.len() {
         for tick in rows[row] {
             let x = x_in(area, scale, tick.at_ms.to_f64())
-            let class = spare_class("ch-middle", area, x)
-            if class == "ch-middle" && x - text_width(tick.text, TICK_SIZE) / 2.0 < 0.0 { continue }
-            text_at(mut out, x, bottom_of(area) + 15.0 + row.to_f64() * 14.0, class, tick.text)
+            let half = text_width(tick.text, TICK_SIZE) / 2.0
+            if x - half < room.x || (x > right_of(area) && x + half > edge) { continue }
+            text_at(mut out, x, bottom_of(area) + 15.0 + row.to_f64() * 14.0, spare_class("ch-middle", area, x), tick.text)
         }
     }
     close_glide(mut out)

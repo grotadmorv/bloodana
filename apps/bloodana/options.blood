@@ -3,12 +3,14 @@ namespace bloodana
 @derive(cli.Command)
 @cli.Command(name: "bloodana", about: "Dashboards, alerts and data exploration in one program")
 priv struct Options {
-    @cli.Command(short: "p", help: "port to listen on", default: "3000")
+    @cli.Command(short: "p", help: "port to listen on", default: "3300")
     port: u16
     @cli.Command(help: "IPv4 address to listen on, this machine only by default", default: "127.0.0.1")
     address: str
     @cli.Command(help: "folder that keeps the data, ~/.local/share/bloodana by default")
     data: Option<str>
+    @cli.Command(help: "give this user a new password, print it and stop")
+    reset_password: Option<str>
     @cli.Command(help: "folder of dashboards to load as read-only")
     provisioning: Option<str>
     @cli.Command(help: "host name that browsers may use, several times if needed")

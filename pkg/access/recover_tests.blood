@@ -1,0 +1,48 @@
+namespace access
+
+test "an attacker without a cookie cannot try more, nor keep the owner out" {
+    let throttle = Throttle.new()
+    assert throttle.begin("user 1", "home", 0) == .Go
+    throttle.finish("user 1", "home", true)
+    let let_in: u64 = 0
+    for at in 0..50 {
+        if throttle.begin("user 1", "fresh $at", 1_000) == .Go {
+            let_in += 1
+            throttle.finish("user 1", "fresh $at", false)
+        }
+    }
+    assert let_in == MOST_TRIES_PER_USER
+    assert throttle.begin("user 1", "home", 2_000) == .Go
+    throttle.finish("user 1", "home", true)
+    assert throttle.begin("user 1", "elsewhere", 1_000 + WINDOW_MS) == .Go
+}
+
+test "a known browser is limited too" {
+    let throttle = Throttle.new()
+    assert throttle.begin("user 1", "home", 0) == .Go
+    throttle.finish("user 1", "home", true)
+    for _ in 0..MOST_TRIES_PER_USER {
+        assert throttle.begin("user 1", "home", 1) == .Go
+        throttle.finish("user 1", "home", false)
+    }
+    assert throttle.begin("user 1", "home", 2) == .TooMany
+}
+
+test "a flood of new names does not make the count of an account forgotten" {
+    let tries: Vec<Tries> = [Tries { key: "user 1", count: 5, since_ms: 0 }, Tries { key: "a", count: 1, since_ms: 0 }, Tries { key: "b", count: 1, since_ms: 0 }]
+    forget_least(mut tries)
+    forget_least(mut tries)
+    assert tries.len() == 1
+    assert tries[0].key == "user 1"
+}
+
+test "the password of an account can be reset on the machine" {
+    provide { Store.Memory, std.sys.Clock.Live, std.sys.Random.Live } {
+        let .Some(first) = first_start()? else { assert false; return }
+        let next = recover("ADMIN")?
+        assert next != first
+        assert (try sign_in(Credentials { login: "admin", password: first, address: "a", agent: "", previous_session: "" })).is_err()
+        assert (try sign_in(Credentials { login: "admin", password: next, address: "a", agent: "", previous_session: "" })).is_ok()
+        assert (try recover("nobody")) is .Err(.Missing)
+    }
+}

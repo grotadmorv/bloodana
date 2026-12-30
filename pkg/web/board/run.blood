@@ -13,6 +13,12 @@ pub struct Drawn {
 
 priv const PIXELS: i64 = 1_280
 
+priv const TILES_AT_ONCE: u64 = 8
+
+priv fn run_tiles(visit: Visit, scene: dashboard.Scene, tiles: [dashboard.Tile]) -> Vec<Option<Drawn>> needs { Reach } {
+    std.tasks.for_n_bounded(tiles.len(), TILES_AT_ONCE, { at => if tiles[at].panel.visual == .Row { .None } else { .Some(run_tile(visit, scene, tiles[at])) } })
+}
+
 priv fn run_tile(visit: Visit, scene: dashboard.Scene, tile: dashboard.Tile) -> Drawn needs { Reach } {
     let time = scene.time_of(tile)
     let request = request_of(visit, tile.panel, time.range)

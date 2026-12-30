@@ -1,18 +1,25 @@
 namespace web
 
 bundle Reach = {
+    std.tasks.Tasks,
     access.Store, Connections, contact.Sender, dashboard.Store, Feeds, source.Gateway, template.Zones, watch.Board, window.Zones, std.sys.Clock, std.sys.Random
 }
 
 pub layer Site(move settings: Settings): http.App needs {
-    access.Store, Connections, contact.Sender, dashboard.Store, Feeds, source.Gateway, template.Zones, watch.Board, window.Zones, std.sys.Clock, std.sys.Random
+    std.tasks.Tasks, access.Store, Connections, contact.Sender, dashboard.Store, Feeds, source.Gateway, template.Zones, watch.Board, window.Zones, std.sys.Clock, std.sys.Random
 } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_ways(mut b)? }
     fn handle(mut req: http.Request) -> http.Response { answer_safely(settings, req) }
 }
 
+pub layer SiteAtWork(move settings: Settings): http.WorkerHandler needs {
+    std.tasks.Tasks, access.Store, Connections, contact.Sender, dashboard.Store, Feeds, source.Gateway, template.Zones, watch.Board, window.Zones, std.sys.Clock, std.sys.Random
+} {
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { .Reply(answer_safely(settings, req)) }
+}
+
 priv fn add_ways(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-    for at in 0..WAYS.len() { b.add(WAYS[at].method, WAYS[at].path, at.to_u32())? }
+    for at in 0..WAYS.len() { b.add_with_plan(WAYS[at].method, WAYS[at].path, at.to_u32(), .Worker {})? }
 }
 
 priv fn answer_safely(settings: Settings, req: http.Request) -> http.Response needs { Reach } {

@@ -1,6 +1,6 @@
 namespace access
 
-pub service Store {
+pub shareable service Store {
     fn directory() -> Directory fails { Refusal }
     fn save(directory: Directory, based_on: u64) fails { Refusal }
     fn open_session(session: Session) fails { Refusal }

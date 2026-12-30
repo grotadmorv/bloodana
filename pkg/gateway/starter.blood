@@ -7,7 +7,7 @@ pub fn starter() -> dashboard.Dashboard {
     board.description = "Live metrics of the machine that runs Bloodana"
     board.tags = ["host"]
     board.from = "now-15m"
-    board.refresh_ms = 5_000
+    board.refresh_ms = 30_000
     let share = percent_style(70.0, 90.0)
     board.panels = [
         gauge(1, "CPU", at(0, 0, 4, 6), "cpu_usage_percent{cpu=\"total\"}", share)

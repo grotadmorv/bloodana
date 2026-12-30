@@ -1,18 +1,22 @@
 namespace watch
 
-pub fn tick(external_url: str) needs { Board, source.Gateway, Recorder, contact.Sender, std.sys.Clock } {
+priv const GROUPS_AT_ONCE: u64 = 8
+
+pub fn tick(external_url: str) needs { Board, source.Gateway, Recorder, contact.Sender, std.sys.Clock, std.tasks.Tasks } {
     evaluate(external_url)
     deliver(external_url)
 }
 
-pub fn evaluate(external_url: str) needs { Board, source.Gateway, Recorder, std.sys.Clock } {
+pub fn evaluate(external_url: str) needs { Board, source.Gateway, Recorder, std.sys.Clock, std.tasks.Tasks } {
     let now_ms = wall_ms()
     let toolbox = template.Toolbox { now_ms, external_url: external_url.clone() }
-    for job in Board.start_round(now_ms) {
-        let findings: Vec<Finding> = []
-        for i in 0..job.rules.len() { findings.push(examine(job.rules[i], job.known[i], toolbox)) }
+    let jobs = Board.start_round(now_ms)
+    let _ = std.tasks.for_n_bounded(jobs.len(), GROUPS_AT_ONCE, { at =>
+        let job = jobs[at]
+        let findings = [examine(job.rules[i], job.known[i], toolbox) for i in 0..job.rules.len()]
         Board.end_round(job.key, findings, now_ms)
-    }
+        true
+    })
 }
 
 pub fn deliver(external_url: str) needs { Board, contact.Sender, std.sys.Clock } {

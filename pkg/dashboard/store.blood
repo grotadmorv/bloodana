@@ -8,7 +8,7 @@ pub enum StoreFailure {
     Broken { reason: str }
 }
 
-pub service Store {
+pub shareable service Store {
     fn dashboards() -> Vec<Dashboard> fails { StoreFailure }
     fn dashboard(uid: str) -> Dashboard fails { StoreFailure }
     fn save(dashboard: Dashboard, based_on: u64) -> Dashboard fails { StoreFailure }

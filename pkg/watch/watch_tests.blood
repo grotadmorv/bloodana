@@ -85,7 +85,7 @@ priv fn furnish() needs { Board } fails { alerting.Invalid } {
 }
 
 priv fn tick_at(seconds: u64) needs { Board, source.Gateway, Recorder, contact.Sender } {
-    provide { StoppedClock(START + seconds.to_i64() * SECOND) } { tick("https://b.test") }
+    provide { std.tasks.Tasks.Deterministic, StoppedClock(START + seconds.to_i64() * SECOND) } { tick("https://b.test") }
 }
 
 priv fn state_now() -> alerting.State needs { Board } { Board.read().rule_views()[0].state }

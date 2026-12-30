@@ -32,7 +32,7 @@ priv fn sample_config() -> source.Config {
 }
 
 pub layer House = {
-    std.sys.Clock.Live, std.sys.Random.Live, access.Store.Memory, ConnectionsInMemory, watch.AlertStore.Memory, watch.Board.Kept
+    std.tasks.Tasks.Deterministic, std.sys.Clock.Live, std.sys.Random.Live, access.Store.Memory, ConnectionsInMemory, watch.AlertStore.Memory, watch.Board.Kept
     window.Zones.Missing, NoOutsideZones, Sent
     NoFeeds, dashboard.Store.Memory, source.Gateway.Sample, LocalSite
 }

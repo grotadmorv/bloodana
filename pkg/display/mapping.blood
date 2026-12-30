@@ -29,7 +29,7 @@ priv fn replaced_text(mapping: Mapping, cell: frame.Cell) -> Option<str> {
     let .Some(text) = mapping.text else { return .None }
     if mapping.when is .Regex { expression } {
         if cell is .Text { value } {
-            let matcher = pattern.Pattern.compile(expression) catch { _ => return .Some(text.clone()) }
+            let matcher = pattern.Pattern.compile(expression) catch { pattern.Invalid { .. } => return .Some(text.clone()) }
             return .Some(matcher.replace(value, text))
         }
     }
@@ -45,7 +45,7 @@ priv fn covers(when: Match, cell: frame.Cell) -> bool {
         }
         .Regex { expression } => {
             let .Text { value } = cell else { return false }
-            let matcher = pattern.Pattern.compile(expression) catch { _ => return false }
+            let matcher = pattern.Pattern.compile(expression) catch { pattern.Invalid { .. } => return false }
             matcher.is_match(value)
         }
         .Special { kind } => is_special(kind, cell)
@@ -66,7 +66,7 @@ priv fn to_number(cell: frame.Cell) -> Option<f64> {
     match cell {
         .Number { value } => if std.f64.is_nan(value) { .None } else { .Some(value) }
         .Text { value } => {
-            let number = std.num.parse_f64(value) catch { _ => return .None }
+            let number = std.num.parse_f64(value) catch { std.Malformed { .. } => return .None }
             .Some(number)
         }
         .Time { ms } => .Some(ms.to_f64())

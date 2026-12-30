@@ -25,12 +25,12 @@ pub fn percent_encode(text: str) -> str {
     let out = ""
     let digits = "0123456789ABCDEF"
     for byte in std.bytes.of_str(text) {
-        if is_unreserved(byte) {
+        if byte < 128 && is_unreserved(byte) {
             out.push_byte(byte)
         } else {
-            out.push("%")
-            out.push_byte(digits.byte((byte / 16).to_u64()))
-            out.push_byte(digits.byte((byte % 16).to_u64()))
+            let high = (byte / 16).to_u64()
+            let low = (byte % 16).to_u64()
+            out.push("%${digits[high..high + 1]}${digits[low..low + 1]}")
         }
     }
     out

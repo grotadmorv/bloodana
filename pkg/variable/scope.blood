@@ -137,7 +137,7 @@ priv fn braced(text: str, at: u64) -> Option<Reference> {
     let name = text[at + 2..end].clone()
     if text.byte(end) == 125 { return .Some(Reference { name, option: "", end: end + 1 }) }
     if text.byte(end) != 58 { return .None }
-    let close = text.find_from("}", end) catch { _ => return .None }
+    let close = text.find_from("}", end) catch { std.NotFound { .. } => return .None }
     .Some(Reference { name, option: text[end + 1..close].clone(), end: close + 1 })
 }
 

@@ -5,13 +5,14 @@ priv fn login_page(visit: Visit, reason: str) -> http.Response {
     let next = if visit.has_sent("next") { visit.sent("next") } else { visit.asked("next") }
     let fields = html"""
         ${hidden("next", local_path(next))}
-        ${input("Email or username", "login", visit.sent("login"), required: true)}
-        ${input("Password", "password", "", kind: "password", required: true)}
+        ${input("Email or username", "login", visit.sent("login"), required: true, fill: "username")}
+        ${input("Password", "password", "", kind: "password", required: true, fill: "current-password")}
         <button class="button main">Sign in</button>
         """
     page_with(visit, if reason.is_empty() { 200 } else { 401 }, frame, html"""
+        ${sign_scene()}
         <div class="login">
-        <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c4 5.500 7 9 7 13a7 7 0 0 1-14 0c0-4 3-7.500 7-13z"/></svg><h1>Bloodana</h1></div>
+        <h1>Bloodana</h1><p class="quiet">Dashboards and alerts for your machines.</p>
         ${error_box(reason)}
         ${post_form(visit, "/login", fields)}
         </div>
@@ -37,9 +38,9 @@ priv fn profile_page(visit: Visit, status: u16, reason: str) -> http.Response {
         return page(visit, Frame.of(.Nowhere, "Your account"), empty_state("No account", "You are not signed in with a personal account.", link_button("Sign in", "/login", "main")))
     }
     let form = html"""
-        ${input("Password now", "old", "", kind: "password", required: true)}
-        ${input("New password", "new", "", kind: "password", required: true, help: "At least 8 characters")}
-        ${input("New password again", "again", "", kind: "password", required: true)}
+        ${input("Password now", "old", "", kind: "password", required: true, fill: "current-password")}
+        ${input("New password", "new", "", kind: "password", required: true, fill: "new-password", help: "At least 8 characters")}
+        ${input("New password again", "again", "", kind: "password", required: true, fill: "new-password")}
         <div class="actions"><button class="button main">Change the password</button></div>
         """
     page_with(visit, status, Frame.of(.Nowhere, "Your account"), html"""

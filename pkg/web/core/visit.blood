@@ -23,6 +23,7 @@ pub struct Visit {
     now_ms: i64
     screen: i64
     stars: Vec<str>
+    firing: u64
     offset_minutes: i64
     zone: str
     site_url: str

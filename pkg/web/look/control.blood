@@ -9,6 +9,7 @@ pub struct Extra {
     help: str = ""
     kind: str = "text"
     required: bool = false
+    fill: str = ""
 }
 
 priv fn choice(value: str, label: str) -> Choice { Choice { value: value.clone(), label: label.clone() } }
@@ -21,7 +22,7 @@ priv fn wrapped(label: str, name: str, help: str, control: html.Html) -> html.Ht
 }
 
 priv fn input(label: str, name: str, value: str, extra: Extra = Extra {}) -> html.Html {
-    wrapped(label, name, extra.help, html"<input id='${slug(name)}' type='${extra.kind}' name='$name' value='$value' ${html.flag("required", extra.required)}>")
+    wrapped(label, name, extra.help, html"<input id='${slug(name)}' type='${extra.kind}' name='$name' value='$value' ${html.flag("required", extra.required)} ${html.attr_if("autocomplete", extra.fill, !extra.fill.is_empty())}>")
 }
 
 priv fn number(label: str, name: str, value: str, extra: Extra = Extra {}) -> html.Html {

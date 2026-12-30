@@ -1,14 +1,17 @@
 namespace web
 
-priv fn stylesheet() -> str { "$BASE_STYLE$FORM_STYLE$PARTS_STYLE${drawing_style()}${screen_rules()}" }
+priv fn stylesheet() -> str { "${font_rules()}$BASE_STYLE$FORM_STYLE$PARTS_STYLE${drawing_style()}${screen_rules()}" }
 
 priv fn style_address() -> str {
-    let hash = std.enc.hex_32(std.hash.blake3(std.bytes.of_str(stylesheet())))
-    address("/app.css", [("v", hash[0..12].clone())])
+    address("/app.css", [("v", short_hash(stylesheet()))])
 }
 
-priv const ICON: str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#ff2a1a" d="M12 2c4 5.500 7 9 7 13a7 7 0 0 1-14 0c0-4 3-7.500 7-13z"/></svg>"##
+priv fn short_hash(text: str) -> str { std.enc.hex_32(std.hash.blake3(std.bytes.of_str(text)))[0..12].clone() }
+
+priv const FOREVER: str = "public, max-age=31536000, immutable"
+
+priv const ICON: str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" shape-rendering="crispEdges"><path fill="#ff2a1a" d="M4 0h1v2h1v2h1v3h-1v1h-3v-1h-1v-3h1v-2h1z"/></svg>"##
 
 priv fn asset(kind: str, move text: str) -> http.Response {
-    http.Response.ok(move text).with_content_type(kind).with_header("Cache-Control", "public, max-age=31536000, immutable")
+    http.Response.ok(move text).with_content_type(kind).with_header("Cache-Control", FOREVER)
 }

@@ -49,7 +49,7 @@ priv fn begin_visit(settings: Settings, req: http.Request, name: str, nonce: str
         page: .Home, path: std.text.from_utf8_slice(req.path()) ?? "/", slots: [], query: [], form: []
         person: person_of(who), who, parents: Map.new(), token: masked(token), nonce: nonce.clone(), session
         address: name.clone(), agent: req.header("user-agent") ?? "", now_ms
-        stars: stars_in(cookie_of(req, STARS_COOKIE)), screen: if known_screen.is_empty() { 0 } else { screen_step(known_screen) }, offset_minutes: minutes_of(settings.zone, now_ms), zone: settings.zone.name.clone(), site_url: settings.url.clone()
+        stars: stars_in(cookie_of(req, STARS_COOKIE)), firing: 0, screen: if known_screen.is_empty() { 0 } else { screen_step(known_screen) }, offset_minutes: minutes_of(settings.zone, now_ms), zone: settings.zone.name.clone(), site_url: settings.url.clone()
     }
 }
 
@@ -77,6 +77,7 @@ priv fn serve(settings: Settings, req: http.Request, mut visit: Visit) -> http.R
         if !visit.is_known() && way.method == .Get { return redirect(address("/login", [("next", visit.path.clone())])) }
         fail .Forbidden
     }
+    if way.method == .Get && visit.is_known() { visit.firing = firing_rules(visit).len() }
     if way.method == .Post && !visit.who.accepts_form(unmasked(visit.sent("token"))) { fail .Expired }
     if RISKY.to_vec().contains(way.page) && needs_second_look(visit) { return ask_again(visit) }
     if way.page == .Logout { return sign_out(settings, visit)? }

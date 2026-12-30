@@ -8,7 +8,7 @@ priv fn ask_again(visit: Visit) -> http.Response {
     let kept = [hidden(pair.0, pair.1) for pair in visit.form if pair.0 != "token" && pair.0 != "sure"]
     let answer = html"""
         $kept${hidden("sure", "yes")}
-        <div class="actions"><button class="button main">Yes, remove it</button>${link_button("Keep it", section_of(visit.path))}</div>
+        <div class="actions"><button class="button risk">Yes, remove it</button>${link_button("Keep it", section_of(visit.path))}</div>
         """
     page(visit, Frame.of(.Nowhere, "Are you sure?"), html"""
         <section class="empty"><p>This cannot be undone.</p>

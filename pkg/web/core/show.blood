@@ -3,6 +3,7 @@ namespace web
 priv fn show(mut visit: Visit) -> http.Response needs { Reach } fails { Problem } {
     match visit.page {
         .Stylesheet => asset("text/css; charset=utf-8", stylesheet())
+        .Font => font_file(visit.slot(0))?
         .Icon => asset("image/svg+xml", ICON.clone())
         .LoginForm => login_page(visit, "")
         .Login | .Logout | .ChangePassword | .Screen | .Star => redirect("/")

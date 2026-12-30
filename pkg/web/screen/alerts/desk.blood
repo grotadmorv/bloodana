@@ -12,6 +12,10 @@ priv fn visible_rules(visit: Visit) -> Vec<watch.RuleView> needs { watch.Board }
     views
 }
 
+priv fn is_firing(view: watch.RuleView) -> bool { !view.rule.paused && is_checked(view) && view.state == .Alerting }
+
+priv fn firing_rules(visit: Visit) -> Vec<watch.RuleView> needs { watch.Board } { [view.clone() for view in visible_rules(visit) if is_firing(view)] }
+
 priv fn find_rule(visit: Visit, uid: str) -> watch.RuleView needs { watch.Board } fails { Problem } {
     for view in watch.Board.read().rule_views() {
         if view.rule.uid != uid { continue }

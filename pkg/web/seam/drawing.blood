@@ -22,8 +22,7 @@ priv fn drawing_style() -> str { "${chart.stylesheet()}${widget.stylesheet()}" }
 priv fn draw(visit: Visit, drawn: Drawn, notes: [dashboard.Annotation], at: Placing) -> html.Html {
     let panel = with_state(visit, drawn.panel, at)
     let view = dashboard.View { width: at.width, height: at.height, range: drawn.range, offset_minutes: drawn.offset_minutes, now_ms: visit.now_ms }
-    let css = html.Css.raw_trusted("#v${panel.id}{height:${at.height.to_i64()}px}")
-    html"<style nonce='${visit.nonce}'>$css</style><div class='canvas' id='v${panel.id}'>${draw_visual(panel, drawn.tables, notes, view)}</div>${pages(visit, panel, drawn.tables, at.path)}"
+    html"<div class='canvas' id='v${panel.id}'>${draw_visual(panel, drawn.tables, notes, view)}</div>${pages(visit, panel, drawn.tables, at.path)}"
 }
 
 priv fn with_state(visit: Visit, panel: dashboard.Panel, at: Placing) -> dashboard.Panel {

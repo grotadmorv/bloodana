@@ -1,18 +1,26 @@
 namespace web
 
 @derive(Copy, Eq, Show)
-priv enum Sign { Back, Forward, ZoomOut, Refresh }
+priv enum Sign { Down, Back, Forward, ZoomOut, Refresh }
 
 priv fn icon(sign: Sign) -> html.Html {
     let line = match sign {
-        .Back => "M15 5l-7 7 7 7"
-        .Forward => "M9 5l7 7-7 7"
-        .ZoomOut => "M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500L20 20M7.500 10.500h6"
-        .Refresh => "M20 11a8 8 0 1 0-2.300 6.300M20 5v6h-6"
+        .Down => "M4 6l4 4 4-4"
+        .Back => "M10 3L5 8l5 5"
+        .Forward => "M6 3l5 5-5 5"
+        .ZoomOut => "M3 8h10"
+        .Refresh => "M13 8a5 5 0 1 1-2-4M13 2v3h-3"
     }
-    html"<svg class='icon' viewBox='0 0 24 24' aria-hidden='true'><path d='$line'/></svg>"
+    html"<svg class='i' viewBox='0 0 16 16' aria-hidden='true'><path d='$line'/></svg>"
 }
 
-priv fn icon_link(sign: Sign, label: str, target: str) -> html.Html {
-    html"<a class='button icon-only' href='$target' aria-label='$label' title='$label'>${icon(sign)}</a>"
+priv fn icon_link(sign: Sign, label: str, target: str, look: str = "") -> html.Html {
+    html"<a class='button $look' href='$target' aria-label='$label' title='$label'>${icon(sign)}</a>"
+}
+
+priv const FULL_DROP: str = "M2 0h1v2h1v2h1v3h-1v1h-3v-1h-1v-3h1v-2h1z"
+priv const OPEN_DROP: str = "M2 0h1v2h-1zM1 2h1v2h-1zM3 2h1v2h-1zM0 4h1v3h-1zM4 4h1v3h-1zM1 7h3v1h-3z"
+
+priv fn drop(is_full: bool) -> html.Html {
+    html"<svg class='px' viewBox='0 0 5 8' aria-hidden='true'><path d='${if is_full { FULL_DROP } else { OPEN_DROP }}'/></svg>"
 }

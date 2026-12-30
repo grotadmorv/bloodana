@@ -9,11 +9,12 @@ pub struct Frame {
     trail: Vec<(str, str)>
     actions: html.Html
     head: html.Html
+    note: str
     bare: bool
 }
 
 pub fn Frame.of(section: Section, title: str) -> Frame {
-    Frame { section, title: title.clone(), trail: [], actions: html.Html.empty(), head: html.Html.empty(), bare: false }
+    Frame { section, title: title.clone(), trail: [], actions: html.Html.empty(), head: html.Html.empty(), note: "", bare: false }
 }
 
 pub struct Entry {
@@ -25,12 +26,12 @@ pub struct Entry {
 }
 
 priv const ENTRIES: [Entry; 6] = [
-    Entry { section: .Home, label: "Home", path: "/", icon: "M3 11 12 4l9 7v9h-6v-6H9v6H3z", gate: .Known }
-    Entry { section: .Dashboards, label: "Dashboards", path: "/dashboards", icon: "M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z", gate: .Known }
-    Entry { section: .Explore, label: "Explore", path: "/explore", icon: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.5 8.5l-2 5-5 2 2-5z", gate: .Explores }
-    Entry { section: .Alerts, label: "Alerts", path: "/alerts", icon: "M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4", gate: .SeesAlerts }
-    Entry { section: .Connections, label: "Connections", path: "/connections", icon: "M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3", gate: .Explores }
-    Entry { section: .Admin, label: "Admin", path: "/admin", icon: "M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM4 21c0-4 3.500-6 8-6s8 2 8 6", gate: .ManagesUsers }
+    Entry { section: .Home, label: "Home", path: "/", icon: "M2 8l6-5 6 5M4 8v6h8V8", gate: .Known }
+    Entry { section: .Dashboards, label: "Dashboards", path: "/dashboards", icon: "M2 2h5v6H2zM9 2h5v3H9zM9 8h5v6H9zM2 11h5v3H2z", gate: .Known }
+    Entry { section: .Explore, label: "Explore", path: "/explore", icon: "M7 2a5 5 0 1 0 0 10A5 5 0 0 0 7 2M11 11l3 3", gate: .Explores }
+    Entry { section: .Alerts, label: "Alerts", path: "/alerts", icon: "", gate: .SeesAlerts }
+    Entry { section: .Connections, label: "Connections", path: "/connections", icon: "", gate: .Explores }
+    Entry { section: .Admin, label: "Admin", path: "/admin", icon: "", gate: .ManagesUsers }
 ]
 
 priv fn page(visit: Visit, frame: Frame, body: html.Html) -> http.Response { page_with(visit, 200, frame, body) }
@@ -67,35 +68,44 @@ priv fn heading(frame: Frame) -> html.Html {
     if frame.bare { return html.Html.empty() }
     let crumbs = [html"<li><a href='${step.1}'>${step.0}</a></li>" for step in frame.trail]
     let trail = if crumbs.is_empty() { html.Html.empty() } else { html"<nav class='trail' aria-label='Breadcrumb'><ol>$crumbs</ol></nav>" }
+    let note = if frame.note.is_empty() { html.Html.empty() } else { html"<span class='freshness'>${frame.note}</span>" }
     html"""
         <header class="top">
-        <div class="top-title">$trail<h1>${frame.title}</h1></div>
+        <div class="top-title">$trail<h1>${frame.title}</h1>$note</div>
         <div class="actions">${frame.actions}</div>
         </header>
         """
 }
 
 priv fn navigation(visit: Visit, current: Section) -> html.Html {
-    let entries = [entry_link(entry, entry.section == current) for entry in ENTRIES if entry.gate.admits(visit)]
-    let who = if visit.person.login.is_empty() {
-        html"<a class='quiet' href='/login'>Sign in</a>"
+    let entries = [entry_link(entry, current, visit.firing) for entry in ENTRIES if entry.gate.admits(visit)]
+    let hidden = [entry_link(entry, current, 0) for entry in ENTRIES if is_tucked(entry.section) && entry.gate.admits(visit)]
+    let account = if visit.person.login.is_empty() {
+        html"<li><a href='/login'>Sign in</a></li>"
     } else {
-        html"<a class='who' href='/profile'>${visit.person.name}</a>${post_button(visit, "/logout", "Sign out", "plain", [])}"
+        html"<li><a href='/profile'>Your account</a></li><li>${post_button(visit, "/logout", "Sign out", "plain", [])}</li>"
     }
+    let name = if visit.person.login.is_empty() { "Visitor" } else { visit.person.name.clone() }
     html"""
-        <aside class="side">
-        <a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c4 5.500 7 9 7 13a7 7 0 0 1-14 0c0-4 3-7.500 7-13z"/></svg><span>Bloodana</span></a>
-        <nav aria-label="Main"><ul>$entries</ul></nav>
-        <div class="side-end">$who</div>
-        </aside>
+        <nav class="nav" aria-label="Main">
+        <a class="brand" href="/">${drop(true)}<span>Bloodana</span></a>
+        <ul>$entries</ul>
+        <details class="menu"><summary><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/></svg><span class="more">More</span><span class="name">$name</span></summary>
+        <div><ul>$hidden$account</ul></div></details>
+        </nav>
         """
 }
 
-priv fn entry_link(entry: Entry, is_current: bool) -> html.Html {
-    let current = html.attr_if("aria-current", "page", is_current)
-    html"""
-        <li><a href="${entry.path}" $current><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${entry.icon}"/></svg><span>${entry.label}</span></a></li>
-        """
+priv fn is_tucked(section: Section) -> bool { section is .Connections | .Admin }
+
+priv fn entry_link(entry: Entry, section: Section, firing: u64) -> html.Html {
+    let current = html.attr_if("aria-current", "page", entry.section == section)
+    let away = if is_tucked(entry.section) { "away" } else { "" }
+    if entry.section == .Alerts {
+        let count = if firing > 0 { html"${drop(true)}<span>Alerts $firing<span class='quiet-word'> firing</span></span>" } else { html"<svg class='i' viewBox='0 0 5 8' aria-hidden='true'><path fill='currentColor' stroke='none' d='$FULL_DROP'/></svg><span>Alerts</span>" }
+        return html"<li><a href='${entry.path}' $current>$count</a></li>"
+    }
+    html"<li class='$away'><a href='${entry.path}' $current><svg class='i' viewBox='0 0 16 16' aria-hidden='true'><path d='${entry.icon}'/></svg><span>${entry.label}</span></a></li>"
 }
 
 priv fn notice_box(visit: Visit) -> html.Html {

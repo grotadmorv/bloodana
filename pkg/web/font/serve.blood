@@ -1,0 +1,25 @@
+namespace web
+
+priv fn font_text(name: str) -> str {
+    match name {
+        "geist-mono.woff2" => GEIST_MONO
+        "geist-pixel.woff2" => GEIST_PIXEL
+        "departure-mono.woff2" => DEPARTURE_MONO
+        _ => ""
+    }
+}
+
+priv fn font_file(name: str) -> http.Response fails { Problem } {
+    let text = font_text(name)
+    if text.is_empty() { fail .Missing { what: "This font" } }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch { _ => fail .Broken { reason: "the font could not be read" } }
+    http.Response.bytes(200, bytes).with_content_type("font/woff2").with_header("Cache-Control", FOREVER)
+}
+
+priv fn font_rules() -> str {
+    let rules = ""
+    for face in [("Geist Mono", "geist-mono.woff2", "100 900"), ("Geist Pixel", "geist-pixel.woff2", "400"), ("Departure Mono", "departure-mono.woff2", "400")] {
+        rules.push("@font-face{font-family:\"${face.0}\";src:url(/font/${face.1}?v=${short_hash(font_text(face.1))}) format(\"woff2\");font-weight:${face.2};font-display:swap}\n")
+    }
+    rules
+}

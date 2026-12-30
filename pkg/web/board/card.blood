@@ -19,7 +19,7 @@ priv fn panel_card(visit: Visit, drawn: Drawn, scene: dashboard.Scene, site: Spo
     let troubles = [html"<p class='panel-note' role='alert'>$reason</p>" for reason in drawn.troubles]
     html"""
         <section class="panel $look $low" id="$mark" aria-label="${panel.title}">
-        <header><h2 title="${panel.title}">$title</h2>$time$about$menu</header>
+        <header><h2 title="${panel.title}">$title</h2>$time<span class="end">$about$menu</span></header>
         $troubles
         <div class="panel-body">$body</div>
         ${panel_links(visit, panel, scene)}
@@ -29,7 +29,7 @@ priv fn panel_card(visit: Visit, drawn: Drawn, scene: dashboard.Scene, site: Spo
 
 priv fn about_panel(text: str) -> html.Html {
     html"""
-        <details class="menu"><summary aria-label="About this panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1.200 15h-2.400v-6.500h2.400zm0-8.600h-2.400V6h2.400z"/></svg></summary>
+        <details class="menu about"><summary aria-label="About this panel"></summary>
         <div><p>$text</p></div></details>
         """
 }
@@ -46,7 +46,7 @@ priv fn panel_menu(visit: Visit, panel: dashboard.Panel, site: Spot, key: str) -
             """
     } else { html.Html.empty() }
     html"""
-        <details class="menu"><summary aria-label="Menu of ${panel.title}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></summary>
+        <details class="menu"><summary aria-label="Menu of ${panel.title}"></summary>
         <div><ul><li><a href="${site.lens.address("${site.path}/panels/$key", [])}">Enlarge</a></li>
         <li><a href="${site.lens.address("${site.path}/panels/$key/inspect", [])}">Inspect data</a></li>
         $explore$watch_it$edits</ul></div></details>

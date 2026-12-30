@@ -120,6 +120,6 @@ test "inline styles are allowed only on a page that needs them" {
 priv fn blank_visit() -> Visit {
     Visit {
         page: .Home, path: "/", slots: [], query: [], form: [], who: nobody(), person: Person { id: 0, login: "", name: "" }, parents: Map.new(), token: "", nonce: ""
-        session: "", address: "", agent: "", now_ms: 0, screen: 0, stars: [], offset_minutes: 0, zone: "UTC", site_url: ""
+        session: "", address: "", agent: "", now_ms: 0, screen: 0, stars: [], firing: 0, offset_minutes: 0, zone: "UTC", site_url: ""
     }
 }

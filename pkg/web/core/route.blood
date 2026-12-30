@@ -2,7 +2,7 @@ namespace web
 
 @derive(Copy, Eq, Show)
 pub enum Page {
-    Stylesheet, Icon, Home, LoginForm, Login, Logout
+    Stylesheet, Font, Icon, Home, LoginForm, Login, Logout
     Dashboards, NewDashboard, CreateDashboard, SaveFolder, DeleteFolder, Playlists, SavePlaylist, Play, Library
     ViewDashboard, ViewPanel, InspectPanel, PanelCsv, EditPanel, ChangePanel, Gallery, AddPanel, DuplicatePanel, RemovePanel
     Arrange, SaveArrangement, DashboardSettings, SaveSettings, DashboardJson, SaveJson, Versions, CompareVersions, RestoreVersion
@@ -24,8 +24,9 @@ pub struct Way {
     gate: Gate
 }
 
-priv const WAYS: [Way; 102] = [
+priv const WAYS: [Way; 103] = [
     Way { method: .Get, path: "/app.css", page: .Stylesheet, gate: .Open }
+    Way { method: .Get, path: "/font/{name}", page: .Font, gate: .Open }
     Way { method: .Get, path: "/icon.svg", page: .Icon, gate: .Open }
     Way { method: .Get, path: "/screen/{width}", page: .Screen, gate: .Open }
     Way { method: .Get, path: "/login", page: .LoginForm, gate: .Open }

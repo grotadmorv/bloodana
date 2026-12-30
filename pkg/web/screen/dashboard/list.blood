@@ -129,7 +129,7 @@ priv fn copy_dashboard(visit: Visit) -> http.Response needs { access.Store, dash
 
 priv fn confirm_delete(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
     let board = open_board(visit, .Delete)?
-    let form = html"<div class='actions'><button class='button main'>Delete this dashboard</button>${link_button("Keep it", "/d/${board.uid}")}</div>"
+    let form = html"<div class='actions'><button class='button risk'>Delete this dashboard</button>${link_button("Keep it", "/d/${board.uid}")}</div>"
     page(visit, board_frame(board, "Delete ${board.title}?"), html"<div class='stack narrow'><p>Its ${board.panels.len()} panels and every version will be gone. This cannot be undone.</p>${post_form(visit, "/d/${board.uid}/delete", form)}</div>")
 }
 

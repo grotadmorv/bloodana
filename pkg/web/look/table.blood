@@ -8,6 +8,8 @@ priv fn moment(ms: i64, offset_minutes: i64) -> str {
     std.time.format_civil(std.time.at_offset(std.time.Timestamp { ns: kept * 1_000_000 }, shift * 60), "%Y-%m-%d %H:%M:%S")
 }
 
+priv fn clock(ms: i64, offset_minutes: i64) -> str { moment(ms, offset_minutes)[11..19].clone() }
+
 priv fn ago(ms: i64, now_ms: i64) -> str {
     if ms <= 0 { return "never" }
     let past = std.num.max(now_ms - std.num.min(ms, now_ms), 0)

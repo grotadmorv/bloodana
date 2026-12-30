@@ -1,0 +1,83 @@
+namespace chart
+
+@derive(Copy, Eq, Show)
+priv struct Spot {
+    x: f64
+    y: f64
+}
+
+@derive(Copy, Eq, Show)
+priv enum Joint { Linear, Smooth, StepBefore, StepAfter }
+
+priv fn joint_from(name: str) -> Joint {
+    match name {
+        "smooth" => .Smooth
+        "step_before" => .StepBefore
+        "step_after" => .StepAfter
+        _ => .Linear
+    }
+}
+
+priv fn line_path(spots: [Spot], joint: Joint) -> str {
+    if spots.is_empty() { return "" }
+    let path = "M${px(spots[0].x)} ${px(spots[0].y)}"
+    push_joints(mut path, spots, joint)
+    path
+}
+
+priv fn area_path(top: [Spot], base: [Spot], joint: Joint) -> str {
+    if top.is_empty() || base.is_empty() { return "" }
+    let path = line_path(top, joint)
+    let back = [base[base.len() - 1 - i] for i in 0..base.len()]
+    path.push("L${px(back[0].x)} ${px(back[0].y)}")
+    let returning: Joint = match joint {
+        .StepBefore => .StepAfter
+        .StepAfter => .StepBefore
+        .Linear | .Smooth => joint
+    }
+    push_joints(mut path, back, returning)
+    path.push("Z")
+    path
+}
+
+priv fn push_joints(mut path: str, spots: [Spot], joint: Joint) {
+    if joint == .Smooth && spots.len() > 2 {
+        push_smooth(mut path, spots)
+        return
+    }
+    for i in 1..spots.len() {
+        match joint {
+            .StepBefore => path.push("V${px(spots[i].y)}H${px(spots[i].x)}")
+            .StepAfter => path.push("H${px(spots[i].x)}V${px(spots[i].y)}")
+            .Linear | .Smooth => path.push("L${px(spots[i].x)} ${px(spots[i].y)}")
+        }
+    }
+}
+
+priv fn push_smooth(mut path: str, spots: [Spot]) {
+    let slopes = tangents(spots)
+    for i in 1..spots.len() {
+        let from = spots[i - 1]
+        let to = spots[i]
+        let third = (to.x - from.x) / 3.0
+        path.push("C${px(from.x + third)} ${px(from.y + third * slopes[i - 1])} ${px(to.x - third)} ${px(to.y - third * slopes[i])} ${px(to.x)} ${px(to.y)}")
+    }
+}
+
+priv fn tangents(spots: [Spot]) -> Vec<f64> {
+    let last = spots.len() - 1
+    let secants = [secant(spots[i], spots[i + 1]) for i in 0..last]
+    let slopes: Vec<f64> = [secants[0]]
+    for i in 1..last {
+        let before = secants[i - 1]
+        let after = secants[i]
+        slopes.push(if before * after <= 0.0 { 0.0 } else { 2.0 * before * after / (before + after) })
+    }
+    slopes.push(secants[last - 1])
+    slopes
+}
+
+priv fn secant(from: Spot, to: Spot) -> f64 {
+    let run = to.x - from.x
+    if std.f64.abs(run) < 0.000001 { 0.0 } else { (to.y - from.y) / run }
+}

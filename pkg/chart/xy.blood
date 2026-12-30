@@ -1,0 +1,207 @@
+namespace chart
+
+priv const MOST_DOTS: u64 = 20_000
+
+priv struct Cloud {
+    line: Line
+    sizes: Vec<f64>
+    x_name: str
+}
+
+priv struct Pick {
+    table: u64
+    x: str
+    y: str
+    size: str
+    color: str
+}
+
+priv fn draw_xy(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> html.Html {
+    let options = panel.options
+    let clouds: Vec<Cloud> = []
+    for pick in picks_for(options, tables) {
+        if clouds.len() >= MOST_LINES { break }
+        if cloud_from(panel, tables[pick.table], pick, clouds.len()) is .Some(cloud) { clouds.push(cloud) }
+    }
+    if clouds.is_empty() { return notice(panel, if no_rows(tables) { "No data" } else { "The data needs an x field and a y field" }) }
+    let whole = view_area(view)
+    let lines = [cloud.line.clone() for cloud in clouds]
+    let entries = [Entry { mark: .Block, ..entry.clone() } for entry in line_entries(lines, options)]
+    let legend = legend_for(options, entries, legend_headings(options), whole, "list")
+    let room = drawing_room(legend, whole)
+    let tracks = [Track { line: i, xs: lines[i].xs.clone(), tops: lines[i].drawn.clone(), bases: [.None for _ in lines[i].xs], percent: false } for i in 0..lines.len()]
+    let measured = value_axes(lines, tracks, room.h - 40.0, false)
+    let is_time = clouds[0].line.unit_key == "time"
+    let extent = no_extent()
+    for line in lines { for i in 0..line.xs.len() { if line.values[i].is_some() { extent = widened(extent, line.xs[i]) } } }
+    let left: f64 = 6.0
+    let right: f64 = 20.0
+    for axis in measured.axes { if axis.side == "left" { left = left + axis.width } else { right = right + axis.width } }
+    let area = inset(room, std.f64.min(left, room.w * 0.45), 12.0, std.f64.min(right, room.w * 0.45), 24.0)
+    let count = std.f64.min(std.f64.max(std.f64.floor(area.w / 80.0), 2.0), 20.0).to_u64()
+    let limits = Limits { low: number(options, "x_min"), high: number(options, "x_max"), soft_low: .None, soft_high: .None, centered: false, from_zero: false }
+    let across = if is_time { exact_scale(extent, .None, .None) } else { scale_for(extent, limits, .Linear, count, false) }
+    let scene = Scene { room, area, across, lines, tracks, axes: measured.axes.clone(), axis_of: measured.axis_of.clone() }
+    let out = sheet(panel, legend, room, "${counted(clouds.len(), "series", "series")} against ${shortened(clouds[0].x_name, 60)}")
+    open(mut out, "defs", [])
+    write_blends(mut out, [line.paint.clone() for line in scene.lines])
+    close(mut out, "defs")
+    write_grid(mut out, area, scene.axes)
+    if is_time {
+        write_time_axis(mut out, area, window.TimeRange { from_ms: across.low.to_i64(), to_ms: across.high.to_i64() }, across, [view.offset_minutes], true)
+    } else {
+        let style = display.Style.plain()
+        style.unit = choice(options, "x_unit", "none")
+        let axis = axis_from("", "hidden", options, style, across, ticks_of(across, count, false), slot_tint(0))
+        for tick in axis.ticks { line_at(mut out, x_in(area, across, tick), area.y, x_in(area, across, tick), bottom_of(area), "ch-grid") }
+        write_number_axis(mut out, area, axis)
+    }
+    write_axes(mut out, area, scene.axes)
+    let total: u64 = 0
+    for line in scene.lines { total += line.xs.len() }
+    for i in 0..clouds.len() { write_cloud_line(mut out, scene, i) }
+    for i in 0..clouds.len() { write_dots(mut out, scene, clouds[i], i) }
+    let hits: Vec<Hit> = []
+    if total <= 4_000 { for i in 0..clouds.len() { add_dot_hits(mut hits, scene, clouds[i], i, options, if is_time { .Some(view.offset_minutes) } else { .None }) } }
+    write_hits(mut out, room, hits, "ch-band", options)
+    sealed(move out, legend)
+}
+
+priv fn picks_for(options: Map<str, str>, tables: [frame.Table]) -> Vec<Pick> {
+    let picks: Vec<Pick> = []
+    if choice(options, "mapping", "auto") == "manual" {
+        for part in parts_of(choice(options, "series", "")) {
+            let names = part.split(":")
+            if names.len() < 3 { continue }
+            for at in 0..tables.len() {
+                if tables[at].source != names[0] && tables[at].name != names[0] { continue }
+                picks.push(Pick { table: at, x: names[1].clone(), y: names[2].clone(), size: if names.len() > 3 { names[3].clone() } else { "" }, color: if names.len() > 4 { names[4].clone() } else { "" } })
+                break
+            }
+        }
+        return picks
+    }
+    let only = choice(options, "frame", "")
+    let size = choice(options, "size_field", "")
+    let color = choice(options, "color_field", "")
+    let wanted = parts_of(choice(options, "y_field", ""))
+    for at in 0..tables.len() {
+        if !only.is_empty() && tables[at].source != only && tables[at].name != only { continue }
+        let x = choice(options, "x_field", "")
+        for field in tables[at].fields { if x.is_empty() && (field.kind == .Number || field.kind == .Time) { x = field.name.clone() } }
+        for field in tables[at].fields {
+            if field.kind != .Number || field.name == x || field.name == size || field.name == color { continue }
+            if !wanted.is_empty() && !wanted.contains(field.name) && !wanted.contains(field.title()) { continue }
+            picks.push(Pick { table: at, x: x.clone(), y: field.title(), size: size.clone(), color: color.clone() })
+        }
+    }
+    picks
+}
+
+priv fn cloud_from(panel: dashboard.Panel, table: frame.Table, pick: Pick, slot: u64) -> Option<Cloud> {
+    let .Some(across) = table.field(pick.x) else { return .None }
+    let .Some(field) = table.field(pick.y) else { return .None }
+    let settings = settings_for(panel, table, field)
+    if hidden_in(settings, "viz") { return .None }
+    let size_field: Option<frame.Field> = if pick.size.is_empty() { .None } else { table.field(pick.size) }
+    let color_field: Option<frame.Field> = if pick.color.is_empty() { .None } else { table.field(pick.color) }
+    let points: Vec<Point> = []
+    let sizes: Vec<Option<f64>> = []
+    let shades: Vec<Option<f64>> = []
+    for row in 0..std.num.min(std.num.min(across.cells.len(), field.cells.len()), MOST_DOTS) {
+        let .Some(x) = finite(across.cells[row].as_number()) else { continue }
+        points.push(Point { x, y: finite(field.cells[row].as_number()) })
+        if size_field is .Some(known) { sizes.push(finite(known.cell(row).as_number())) }
+        if color_field is .Some(known) { shades.push(finite(known.cell(row).as_number())) }
+    }
+    if points.is_empty() { return .None }
+    if color_field.is_some() && choice(settings, "color_scheme", "").is_empty() { settings.insert("color_scheme", "thresholds") }
+    let line = line_from(panel, field, settings, slot, points)
+    line.unit_key = if across.kind == .Time { "time" } else { "" }
+    if color_field.is_some() {
+        line.extent = extent_of(shades)
+        line.shades = shades
+    }
+    .Some(Cloud { sizes: dot_sizes(settings, sizes, points.len()), line, x_name: across.title() })
+}
+
+priv fn dot_sizes(settings: Map<str, str>, values: [Option<f64>], count: u64) -> Vec<f64> {
+    if values.is_empty() { return Vec.filled(count, number_in(settings, "point_size", 5.0, 1.0, 100.0)) }
+    let extent = extent_of(values)
+    let least = number_in(settings, "min_point_size", 5.0, 1.0, 100.0)
+    let most = std.f64.max(number_in(settings, "max_point_size", 40.0, 1.0, 100.0), least)
+    [least + (most - least) * display.share_of(value ?? extent.low, extent.low, extent.high) for value in values]
+}
+
+priv fn write_cloud_line(mut out: str, scene: Scene, at: u64) {
+    let line = scene.lines[at]
+    let show = choice(line.settings, "show", "points")
+    if show != "lines" && show != "both" { return }
+    let scale = scene.axes[scene.axis_of[at]].scale
+    let spots: Vec<Spot> = []
+    for row in 0..line.xs.len() {
+        if line.drawn[row] is .Some(value) { if accepts(scale.curve, value) { spots.push(Spot { x: x_in(scene.area, scene.across, line.xs[row]), y: y_in(scene.area, scale, value) }) } }
+    }
+    open_clip(mut out, scene.area)
+    leaf(mut out, "path", [
+        ("d", line_path(spots, .Linear)), ("class", "ch-line ${line.tint.class}"), ("stroke", line.tint.ink.clone())
+        ("stroke-width", px(number_in(line.settings, "line_width", 1.5, 0.0, 20.0))), ("stroke-dasharray", dash_of(line.settings, line.tint.again))
+    ])
+    close(mut out, "svg")
+}
+
+priv fn dot_at(scene: Scene, at: u64, row: u64) -> Option<Spot> {
+    let line = scene.lines[at]
+    let area = scene.area
+    let scale = scene.axes[scene.axis_of[at]].scale
+    let .Some(value) = line.drawn[row] else { return .None }
+    if !accepts(scale.curve, value) { return .None }
+    let spot = Spot { x: x_in(area, scene.across, line.xs[row]), y: y_in(area, scale, value) }
+    if spot.x < area.x - 1.0 || spot.x > right_of(area) + 1.0 || spot.y < area.y - 1.0 || spot.y > bottom_of(area) + 1.0 { return .None }
+    .Some(spot)
+}
+
+priv fn write_dots(mut out: str, scene: Scene, cloud: Cloud, at: u64) {
+    let line = scene.lines[at]
+    if choice(line.settings, "show", "points") == "lines" { return }
+    let square = choice(line.settings, "point_shape", "circle") == "square"
+    let opacity = px(number_in(line.settings, "fill", 50.0, 0.0, 100.0) / 100.0)
+    let stroke = px(number_in(line.settings, "point_stroke", 1.0, 0.0, 10.0))
+    let grain: f64 = if line.xs.len() > 5_000 { 0.5 } else { 2.0 }
+    let is_plain = line.shades.is_empty()
+    let taken: Set<i64> = Set.new()
+    open(mut out, "g", [
+        ("class", line.tint.class.clone()), ("fill", line.tint.ink.clone()), ("stroke", line.tint.ink.clone()), ("fill-opacity", opacity), ("stroke-width", stroke)
+    ])
+    for row in 0..line.xs.len() {
+        let .Some(spot) = dot_at(scene, at, row) else { continue }
+        let place = (spot.x * grain).to_i64() * 100_000 + (spot.y * grain).to_i64()
+        if is_plain && line.xs.len() > MOST_RICH && !taken.insert(place) { continue }
+        let tint = row_tint(line, row)
+        let radius = cloud.sizes[row] / 2.0
+        let own = !is_plain || tint.class != line.tint.class
+        if own { open(mut out, "g", [("class", tint.class), ("fill", tint.ink.clone()), ("stroke", tint.ink)]) }
+        if square {
+            rect_at(mut out, Area { x: spot.x - radius, y: spot.y - radius, w: radius * 2.0, h: radius * 2.0 }, "")
+        } else {
+            leaf(mut out, "circle", [("cx", px(spot.x)), ("cy", px(spot.y)), ("r", px(radius))])
+        }
+        if own { close(mut out, "g") }
+    }
+    close(mut out, "g")
+}
+
+priv fn add_dot_hits(mut hits: Vec<Hit>, scene: Scene, cloud: Cloud, at: u64, options: Map<str, str>, offset: Option<i64>) {
+    let line = scene.lines[at]
+    let unit = display.Unit.find(choice(options, "x_unit", "none"))
+    if hidden_in(line.settings, "tooltip") { return }
+    for row in 0..line.xs.len() {
+        let .Some(spot) = dot_at(scene, at, row) else { continue }
+        let reach = std.f64.max(cloud.sizes[row] / 2.0, 8.0)
+        let across = if offset is .Some(minutes) { full_time(line.xs[row].to_i64(), minutes, window.SECOND) } else { unit.show(line.xs[row], .None) }
+        hits.push(Hit {
+            area: Area { x: spot.x - reach, y: spot.y - reach, w: reach * 2.0, h: reach * 2.0 }, round: true, head: "${cloud.x_name}: $across"
+            rows: [TipRow { tint: row_tint(line, row), name: line.title.clone(), value: shown_value(line, line.values[row]), rank: 0.0 }]
+        })
+    }
+}

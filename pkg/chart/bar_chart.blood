@@ -1,0 +1,176 @@
+namespace chart
+
+priv struct Categories {
+    names: Vec<str>
+    lines: Vec<Line>
+}
+
+priv fn draw_bar_chart(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> html.Html {
+    let options = panel.options
+    let read = categories_from(panel, tables, view)
+    if read.names.is_empty() || read.lines.is_empty() { return notice(panel, "No data") }
+    let whole = view_area(view)
+    let legend = legend_for(options, line_entries(read.lines, options), legend_headings(options), whole, "list")
+    let room = drawing_room(legend, whole)
+    let upright = match choice(options, "orientation", "auto") {
+        "horizontal" => false
+        "vertical" => true
+        _ => room.w >= room.h
+    }
+    let most = std.f64.max(if upright { room.w } else { room.h }, 1.0).to_u64()
+    let names = read.names.slice(0, std.num.min(read.names.len(), most))
+    let tracks = stacked(read.lines)
+    let limit = number_in(options, "label_length", 60.0, 1.0, 200.0).to_u64()
+    let labels = [cut_label(name, limit) for name in names]
+    let widest: f64 = 0.0
+    for label in labels { widest = std.f64.max(widest, text_width(label, TICK_SIZE)) }
+    let turn = number_in(options, "label_rotate", 0.0, -90.0, 90.0)
+    let lean = std.f64.abs(std.f64.sin(turn * std.f64.PI / 180.0))
+    let foot: f64 = if upright { std.f64.min(18.0 + widest * lean, room.h * 0.5) } else { 20.0 }
+    let measured = value_axes(read.lines, tracks, if upright { room.h - foot - 18.0 } else { room.w / 2.0 }, false)
+    let left: f64 = 6.0
+    let right: f64 = 16.0
+    if upright {
+        for axis in measured.axes { if axis.side == "left" { left = left + axis.width } else { right = right + axis.width } }
+    } else {
+        left = std.f64.min(widest + 12.0, room.w * 0.35)
+    }
+    let area = inset(room, std.f64.min(left, room.w * 0.45), 18.0, std.f64.min(right, room.w * 0.45), foot)
+    let step = if upright { area.w / names.len().to_f64() } else { area.h / names.len().to_f64() }
+    let origin = if upright { area.x } else { area.y }
+    let slots = [Slot { start: origin + i.to_f64() * step, size: step } for i in 0..names.len()]
+    let single = read.lines.len() < 2 || !stack_key(read.lines[0]).is_empty()
+    let columns = Columns {
+        room, area, upright, lines: read.lines.clone(), tracks, axes: measured.axes.clone(), axis_of: measured.axis_of.clone(), slots, heads: names.clone()
+        options: options.clone(), id: "ch${panel.id}", group: number_in(options, "group_width", 0.7, 0.05, 1.0)
+        bar: number_in(options, "bar_width", if single { 0.7 } else { 0.94 }, 0.02, 1.0), fill: 90.0
+    }
+    let out = sheet(panel, legend, room, "${counted(names.len(), "category", "categories")}, ${counted(read.lines.len(), "series", "series")}")
+    open(mut out, "defs", [])
+    write_blends(mut out, [line.paint.clone() for line in read.lines])
+    close(mut out, "defs")
+    if upright {
+        for axis in columns.axes { write_threshold_areas(mut out, area, axis) }
+        write_grid(mut out, area, columns.axes)
+    } else {
+        write_lying_axis(mut out, area, columns.axes[0])
+    }
+    let hits = write_columns(mut out, columns)
+    if upright {
+        for axis in columns.axes { write_threshold_lines(mut out, area, axis) }
+        write_axes(mut out, area, columns.axes)
+        write_upright_labels(mut out, columns, labels, widest, turn)
+    } else {
+        write_lying_labels(mut out, columns, labels, left)
+    }
+    if names.len() < read.names.len() { text_at(mut out, right_of(area), area.y - 5.0, "ch-end", "${read.names.len() - names.len()} more rows not drawn") }
+    write_column_hits(mut out, columns, hits)
+    sealed(move out, legend)
+}
+
+priv fn categories_from(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> Categories {
+    let wanted = choice(panel.options, "x_field", "")
+    for table in tables {
+        let axis = if wanted.is_empty() { either(table.first_of(.Text), table.first_of(.Time)) } else { table.field(wanted) }
+        let count = table.rows()
+        if count == 0 { continue }
+        let numbered = frame.Table.new(table.source, [frame.Field.new("", .Number, [frame.Cell.Number { value: i.to_f64() } for i in 0..count])])
+        let color_name = choice(panel.options, "color_field", "")
+        for field in table.fields { numbered.fields.push(field.clone()) }
+        let ignored: Vec<str> = [color_name.clone()]
+        if axis is .Some(known) { ignored.push(known.name.clone()) }
+        let lines = read_lines(panel, [numbered], .Number, "", ignored).all
+        as_bars(mut lines)
+        if lines.is_empty() { continue }
+        if !color_name.is_empty() { if table.field(color_name) is .Some(colors) { color_by_field(mut lines, colors) } }
+        let names = [if axis is .Some(known) { category_text(known.cell(i), view.offset_minutes) } else { "${i + 1}" } for i in 0..count]
+        return Categories { names, lines: [padded(line, count) for line in lines] }
+    }
+    Categories { names: [], lines: [] }
+}
+
+priv fn padded(line: Line, count: u64) -> Line {
+    let full = line.clone()
+    while full.values.len() < count {
+        full.xs.push(full.values.len().to_f64())
+        full.values.push(.None)
+        full.drawn.push(.None)
+    }
+    full
+}
+
+priv fn color_by_field(mut lines: Vec<Line>, colors: frame.Field) {
+    let values = [finite(value) for value in colors.numbers()]
+    for line in mut lines {
+        line.shades = values.clone()
+        line.extent = extent_of(values)
+        if choice(line.settings, "color_scheme", "").is_empty() { line.paint = .ByThreshold }
+    }
+}
+
+priv fn category_text(cell: frame.Cell, offset: i64) -> str {
+    match cell {
+        .Text { value } => value.clone()
+        .Time { ms } => full_time(ms, offset, window.SECOND)
+        .Number { value } => display.show_number(value, .None)
+        .Truth { value } => if value { "true" } else { "false" }
+        .Sparkline { value, .. } => if value is .Some(known) { display.show_number(known, .None) } else { "" }
+        .Null | .Nested { .. } => ""
+    }
+}
+
+priv fn cut_label(name: str, limit: u64) -> str {
+    let short = shortened(name, limit)
+    if short.ends_with("…") { short.replace("…", "...") } else { short }
+}
+
+priv fn write_upright_labels(mut out: str, columns: Columns, labels: [str], widest: f64, turn: f64) {
+    let step = columns.slots[0].size
+    let spacing: f64 = match choice(columns.options, "label_spacing", "none") {
+        "small" => 100.0
+        "medium" => 200.0
+        "large" => 300.0
+        _ => if turn == 0.0 { widest + 8.0 } else { TICK_SIZE + 3.0 }
+    }
+    let stride = std.f64.max(std.f64.ceil(spacing / std.f64.max(step, 0.1)), 1.0).to_u64()
+    let y = bottom_of(columns.area) + 14.0
+    open(mut out, "g", [("class", "ch-axis")])
+    for i in 0..labels.len() {
+        if i % stride != 0 { continue }
+        let x = columns.slots[i].start + step / 2.0
+        if turn == 0.0 {
+            text_at(mut out, x, y, "ch-middle", labels[i])
+        } else {
+            element(mut out, "text", [
+                ("x", px(x)), ("y", px(y)), ("class", if turn > 0.0 { "ch-start" } else { "ch-end" }), ("transform", "rotate(${px(turn)} ${px(x)} ${px(y)})")
+            ], labels[i])
+        }
+    }
+    close(mut out, "g")
+}
+
+priv fn write_lying_labels(mut out: str, columns: Columns, labels: [str], left: f64) {
+    let step = columns.slots[0].size
+    let stride = std.f64.max(std.f64.ceil((TICK_SIZE + 2.0) / std.f64.max(step, 0.1)), 1.0).to_u64()
+    open(mut out, "g", [("class", "ch-axis")])
+    for i in 0..labels.len() {
+        if i % stride == 0 { text_at(mut out, columns.area.x - 7.0, columns.slots[i].start + step / 2.0 + 4.0, "ch-end", cut_to(labels[i], left - 8.0, TICK_SIZE)) }
+    }
+    close(mut out, "g")
+}
+
+priv fn write_lying_axis(mut out: str, area: Area, axis: Axis) {
+    if axis.side == "hidden" { return }
+    let widest: f64 = 1.0
+    for text in axis.texts { widest = std.f64.max(widest, text_width(text, TICK_SIZE) + 10.0) }
+    let last = std.f64.NEG_INFINITY
+    open(mut out, "g", [("class", "ch-axis")])
+    for i in 0..axis.ticks.len() {
+        let x = x_in(area, axis.scale, axis.ticks[i])
+        line_at(mut out, x, area.y, x, bottom_of(area), if axis.ticks[i] == 0.0 { "ch-zero" } else { "ch-grid" })
+        if x - last < widest { continue }
+        text_at(mut out, x, bottom_of(area) + 15.0, "ch-middle", axis.texts[i])
+        last = x
+    }
+    close(mut out, "g")
+}

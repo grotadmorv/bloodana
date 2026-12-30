@@ -1,0 +1,113 @@
+namespace chart
+
+priv const MOST_SLICES: u64 = 500
+priv const MOST_SHARED: u64 = 60
+
+priv struct Slice {
+    reading: Reading
+    share: f64
+}
+
+priv fn draw_pie(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> html.Html {
+    let options = panel.options
+    let slices = slices_from(read_values(panel, tables, "palette"), choice(options, "sort", "descending"))
+    if slices.is_empty() { return notice(panel, "No data") }
+    let whole = view_area(view)
+    let wanted = parts_of(choice(options, "legend_values", ""))
+    let headings: Vec<str> = [if name == "percent" { "Percent" } else { "Value" } for name in wanted if name == "percent" || name == "value"]
+    let entries: Vec<Entry> = []
+    for slice in slices {
+        if hidden_in(slice.reading.settings, "legend") { continue }
+        let values = [if heading == "Percent" { percent_text(slice.share) } else { slice.reading.text.clone() } for heading in headings]
+        entries.push(Entry { tint: slice.reading.tint.clone(), mark: .Block, name: slice.reading.title.clone(), values })
+    }
+    let legend = legend_for(options, entries, headings, whole, "list")
+    let room = drawing_room(legend, whole)
+    let readings = [slice.reading.clone() for slice in slices]
+    let out = sheet(panel, legend, room, readings_summary(readings))
+    write_blends_of(mut out, readings)
+    let radius = std.f64.max(std.f64.min(room.w, room.h) / 2.0 - 8.0, 4.0)
+    let donut = choice(options, "type", "pie") == "donut"
+    let ring = Ring { x: room.w / 2.0, y: room.h / 2.0, inner: if donut { radius * 0.6 } else { 0.0 }, outer: radius }
+    let turn: f64 = 0.0
+    for i in 0..slices.len() {
+        write_slice(mut out, slices, i, ring, turn, options)
+        turn = turn + slices[i].share
+    }
+    turn = 0.0
+    for i in 0..slices.len() {
+        write_slice_hit(mut out, slices, i, ring, turn, room, options)
+        turn = turn + slices[i].share
+    }
+    sealed(move out, legend)
+}
+
+priv fn slices_from(readings: [Reading], sort: str) -> Vec<Slice> {
+    let total: f64 = 0.0
+    for reading in readings { total = held(total + size_of(reading)) }
+    let slices: Vec<Slice> = []
+    for reading in readings {
+        if slices.len() >= MOST_SLICES { break }
+        slices.push(Slice { reading: reading.clone(), share: if total > 0.0 { size_of(reading) / total } else { 0.0 } })
+    }
+    match sort {
+        "ascending" => slices.sort_by({ (a: Slice, b: Slice) -> std.Ordering => compare(a.share, b.share) })
+        "none" => {}
+        _ => slices.sort_by({ (a: Slice, b: Slice) -> std.Ordering => compare(b.share, a.share) })
+    }
+    slices
+}
+
+priv fn size_of(reading: Reading) -> f64 { std.f64.min(std.f64.max(reading.value ?? 0.0, 0.0), LARGEST) }
+
+priv fn percent_text(share: f64) -> str { "${display.show_number(share * 100.0, if share > 0.0 && share < 0.1 { .Some(1) } else { .Some(0) })}%" }
+
+priv fn write_slice(mut out: str, slices: [Slice], at: u64, ring: Ring, turn: f64, options: Map<str, str>) {
+    let slice = slices[at]
+    let path = ring_path(ring, turn, turn + slice.share)
+    if path.is_empty() { return }
+    let tint = slice.reading.tint
+    leaf(mut out, "path", [("d", path), ("class", "ch-slice ${tint.class}"), ("fill", tint.ink.clone())])
+    write_slice_labels(mut out, slice, ring, middle_of(ring, turn, slice.share), options)
+}
+
+priv fn middle_of(ring: Ring, turn: f64, share: f64) -> Spot {
+    spot_on(ring, if ring.inner > 0.0 { (ring.inner + ring.outer) / 2.0 } else { ring.outer * 0.65 }, turn + share / 2.0)
+}
+
+priv fn write_slice_hit(mut out: str, slices: [Slice], at: u64, ring: Ring, turn: f64, room: Area, options: Map<str, str>) {
+    let slice = slices[at]
+    let mode = choice(options, "tooltip", "single")
+    let path = ring_path(ring, turn, turn + slice.share)
+    if path.is_empty() || mode == "hidden" || hidden_in(slice.reading.settings, "tooltip") { return }
+    open(mut out, "g", [("class", "ch-hit")])
+    leaf(mut out, "path", [("d", path), ("class", "ch-band")])
+    let shared = mode == "all" && slices.len() <= MOST_SHARED
+    let shown = [other.clone() for other in slices if shared || other.reading.title == slice.reading.title]
+    let rows = [TipRow {
+        tint: other.reading.tint.clone(), name: "${other.reading.title} (${percent_text(other.share)})", value: other.reading.text.clone()
+        rank: other.reading.value ?? 0.0
+    } for other in shown]
+    write_tip(mut out, room, middle_of(ring, turn, slice.share).x, "", ordered(rows, options), options)
+    close(mut out, "g")
+}
+
+priv fn write_slice_labels(mut out: str, slice: Slice, ring: Ring, center: Spot, options: Map<str, str>) {
+    let texts: Vec<str> = []
+    for name in parts_of(choice(options, "labels", "")) {
+        match name {
+            "name" => texts.push(slice.reading.title.clone())
+            "percent" => texts.push(percent_text(slice.share))
+            "value" => texts.push(slice.reading.text.clone())
+            _ => {}
+        }
+    }
+    let depth = if ring.inner > 0.0 { (ring.inner + ring.outer) / 2.0 } else { ring.outer * 0.65 }
+    let chord = std.f64.min(2.0 * depth * std.f64.sin(std.f64.min(slice.share, 0.5) * std.f64.PI), if ring.inner > 0.0 { ring.outer - ring.inner } else { ring.outer * 0.9 })
+    for i in 0..texts.len() {
+        if text_width(texts[i], TICK_SIZE) + 6.0 > chord || texts.len().to_f64() * 13.0 > chord { return }
+    }
+    for i in 0..texts.len() {
+        text_at(mut out, center.x, center.y + 4.0 + (i.to_f64() - (texts.len() - 1).to_f64() / 2.0) * 13.0, "ch-middle ${over_class(slice.reading)}", texts[i])
+    }
+}

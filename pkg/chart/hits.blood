@@ -1,0 +1,27 @@
+namespace chart
+
+priv const MOST_RICH: u64 = 800
+
+priv struct Hit {
+    area: Area
+    round: bool
+    head: str
+    rows: Vec<TipRow>
+}
+
+priv fn write_hits(mut out: str, room: Area, hits: [Hit], class: str, options: Map<str, str>) {
+    if tip_mode(options) == "hidden" { return }
+    let rich = hits.len() <= MOST_RICH
+    for hit in hits {
+        open(mut out, "g", [("class", "ch-hit")])
+        if !rich { element(mut out, "title", [], "${hit.head}, ${std.text.join(["${row.name}: ${row.value}" for row in hit.rows], ", ")}") }
+        let middle = hit.area.x + hit.area.w / 2.0
+        if hit.round {
+            leaf(mut out, "circle", [("cx", px(middle)), ("cy", px(hit.area.y + hit.area.h / 2.0)), ("r", px(hit.area.w / 2.0)), ("class", class.clone())])
+        } else {
+            rect_at(mut out, hit.area, class)
+        }
+        if rich { write_tip(mut out, room, middle, hit.head, hit.rows, options) }
+        close(mut out, "g")
+    }
+}

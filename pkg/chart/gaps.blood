@@ -1,0 +1,44 @@
+namespace chart
+
+@derive(Copy)
+priv struct Joining {
+    over_nulls: f64
+    apart: f64
+}
+
+priv fn joining_from(settings: Map<str, str>) -> Joining {
+    let nulls: f64 = match choice(settings, "connect_nulls", "never") {
+        "never" | "off" | "false" => -1.0
+        "always" | "on" | "true" => std.f64.INFINITY
+        text => length_of(text) ?? -1.0
+    }
+    Joining { over_nulls: nulls, apart: length_of(choice(settings, "disconnect", "never")) ?? std.f64.INFINITY }
+}
+
+priv fn length_of(text: str) -> Option<f64> {
+    if parse_number(text) is .Some(value) { return if value > 0.0 { .Some(value) } else { .None } }
+    let ms = window.parse_duration(text) catch { std.Malformed { .. } => return .None }
+    .Some(ms.to_f64())
+}
+
+priv fn segments_of(xs: [f64], ys: [Option<f64>], joining: Joining) -> Vec<Vec<u64>> {
+    let segments: Vec<Vec<u64>> = []
+    let current: Vec<u64> = []
+    let crossed_null = false
+    for i in 0..std.num.min(xs.len(), ys.len()) {
+        if ys[i].is_none() {
+            crossed_null = true
+            continue
+        }
+        if !current.is_empty() {
+            let apart = xs[i] - xs[current[current.len() - 1]]
+            if apart > joining.apart || (crossed_null && apart > joining.over_nulls) {
+                segments.push(std.mem.take(mut current))
+            }
+        }
+        current.push(i)
+        crossed_null = false
+    }
+    if !current.is_empty() { segments.push(current) }
+    segments
+}

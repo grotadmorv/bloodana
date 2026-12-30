@@ -1,0 +1,168 @@
+namespace chart
+
+priv const CELL: f64 = 10.0
+
+priv struct Bar {
+    id: str
+    track: Area
+    upright: bool
+    reading: Reading
+}
+
+priv fn draw_bar_gauge(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> html.Html {
+    let options = panel.options
+    let readings = read_values(panel, tables, "thresholds")
+    if readings.is_empty() { return notice(panel, "No data") }
+    let whole = view_area(view)
+    let legend = legend_for(options, reading_entries(readings), [], whole, "hidden")
+    let room = drawing_room(legend, whole)
+    let upright = match choice(options, "orientation", "auto") {
+        "horizontal" => false
+        "vertical" => true
+        _ => room.w > room.h * 1.3 && readings.len() > 1
+    }
+    let manual = choice(options, "bar_size", "auto") == "manual"
+    let least_w = if manual { number_in(options, "min_width", 8.0, 1.0, 1_000.0) } else { 14.0 }
+    let least_h = if manual { number_in(options, "min_height", 16.0, 1.0, 1_000.0) } else { 14.0 }
+    let most_h = if manual { number_in(options, "max_height", 300.0, 4.0, 3_000.0) } else { 3_000.0 }
+    let tiles = tiles_for(readings.len(), room, if upright { .Row } else { .Column }, TileSize { ratio: 1.0, least_w, least_h, gap: 8.0 })
+    let out = tile_sheet(panel, legend, room, tiles.whole, readings_summary(readings))
+    write_blends_of(mut out, readings)
+    let shows = shows_for(panel, readings[0], readings.len() > 1)
+    let widest = widest_texts(readings)
+    for i in 0..readings.len() {
+        let tile = tiles.each[i]
+        if !upright && tile.h > most_h { tile = Area { y: tile.y + (tile.h - most_h) / 2.0, h: most_h, ..tile } }
+        open(mut out, "g", [("class", "ch-tile")])
+        element(mut out, "title", [], "${readings[i].title}: ${readings[i].text}")
+        let id = "ch${panel.id}-$i"
+        if upright { write_upright(mut out, id, options, readings[i], tile, shows, widest) } else { write_level(mut out, id, options, readings[i], tile, shows, widest) }
+        close(mut out, "g")
+    }
+    sealed(move out, legend)
+}
+
+@derive(Copy)
+priv struct Widest {
+    name: f64
+    value: f64
+}
+
+priv fn widest_texts(readings: [Reading]) -> Widest {
+    let widest = Widest { name: 1.0, value: 1.0 }
+    for reading in readings {
+        widest.name = std.f64.max(widest.name, text_width(reading.title, 1.0))
+        widest.value = std.f64.max(widest.value, text_width(reading.text, 1.0))
+    }
+    widest
+}
+
+priv fn write_level(mut out: str, id: str, options: Map<str, str>, reading: Reading, tile: Area, shows: Shows, widest: Widest) {
+    let placement = choice(options, "name_placement", "auto")
+    let named = shows.name && placement != "hidden"
+    let on_top = named && (placement == "top" || (placement == "auto" && tile.h >= 40.0))
+    let name_size = number_in(options, "title_size", std.f64.min(std.f64.max(tile.h * 0.28, 10.0), 14.0), 4.0, 200.0)
+    let valued = shows.value && choice(options, "value_display", "color") != "hidden"
+    let value_size = number_in(options, "value_size", std.f64.min(std.f64.max(tile.h * 0.45, 10.0), 28.0), 4.0, 200.0)
+    let left: f64 = if named && !on_top { std.f64.min(widest.name * name_size + 10.0, tile.w * 0.35) } else { 0.0 }
+    let right: f64 = if valued { std.f64.min(widest.value * value_size + 12.0, tile.w * 0.4) } else { 0.0 }
+    let top: f64 = if on_top { name_size * 1.4 } else { 0.0 }
+    let track = inset(tile, left, top, right, 0.0)
+    let middle = track.y + track.h / 2.0
+    write_bar(mut out, Bar { id: id.clone(), track, upright: false, reading: reading.clone() }, options)
+    if named {
+        let y = if on_top { tile.y + name_size } else { middle + name_size * 0.35 }
+        sized_text(mut out, tile.x, y, name_size, "ch-start ch-quiet", cut_to(reading.title, if on_top { tile.w } else { left - 8.0 }, name_size))
+    }
+    if valued { write_bar_value(mut out, reading, right_of(tile), middle + value_size * 0.35, value_size, "ch-end", options, right) }
+}
+
+priv fn write_upright(mut out: str, id: str, options: Map<str, str>, reading: Reading, tile: Area, shows: Shows, widest: Widest) {
+    let named = shows.name && choice(options, "name_placement", "auto") != "hidden"
+    let valued = shows.value && choice(options, "value_display", "color") != "hidden"
+    let name_size = number_in(options, "title_size", std.f64.min(std.f64.max(tile.w / widest.name, 9.0), 13.0), 4.0, 200.0)
+    let value_size = number_in(options, "value_size", std.f64.min(std.f64.max(tile.w / widest.value, 9.0), 26.0), 4.0, 200.0)
+    let top: f64 = if valued { value_size * 1.3 } else { 0.0 }
+    let bottom: f64 = if named { name_size * 1.6 } else { 0.0 }
+    let middle = tile.x + tile.w / 2.0
+    write_bar(mut out, Bar { id: id.clone(), track: inset(tile, 0.0, top, 0.0, bottom), upright: true, reading: reading.clone() }, options)
+    if named { sized_text(mut out, middle, bottom_of(tile) - 3.0, name_size, "ch-middle ch-quiet", cut_to(reading.title, tile.w, name_size)) }
+    if valued { write_bar_value(mut out, reading, middle, tile.y + value_size, value_size, "ch-middle", options, tile.w) }
+}
+
+priv fn write_bar_value(mut out: str, reading: Reading, x: f64, y: f64, size: f64, anchor: str, options: Map<str, str>, room: f64) {
+    let class = if choice(options, "value_display", "color") == "text" { "ch-strong" } else { "ch-tone" }
+    open(mut out, "g", [("class", reading.tint.class.clone()), ("fill", reading.tint.ink.clone())])
+    sized_text(mut out, x, y, size, "$anchor ch-value $class", cut_to(reading.text, room, size))
+    close(mut out, "g")
+}
+
+priv fn write_bar(mut out: str, bar: Bar, options: Map<str, str>) {
+    let extent = bar.reading.extent
+    let share = display.share_of(bar.reading.value ?? extent.low, extent.low, extent.high)
+    let mode = choice(options, "display", "gradient")
+    if mode == "lcd" {
+        write_cells(mut out, bar, share)
+        return
+    }
+    if flag(options, "unfilled", true) { write_part(mut out, bar.track, "ch-rest", "") }
+    let part = part_of(bar, 0.0, share)
+    if share <= 0.0 { return }
+    let ink = if mode == "gradient" { bar_gradient(mut out, bar) } else { bar.reading.tint.ink.clone() }
+    write_part(mut out, part, bar.reading.tint.class, ink)
+}
+
+priv fn part_of(bar: Bar, start: f64, end: f64) -> Area {
+    if bar.upright { return Area { y: bar.track.y + bar.track.h * (1.0 - end), h: bar.track.h * (end - start), ..bar.track } }
+    Area { x: bar.track.x + bar.track.w * start, w: bar.track.w * (end - start), ..bar.track }
+}
+
+priv fn write_part(mut out: str, area: Area, class: str, ink: str) {
+    let radius = std.f64.min(3.0, std.f64.min(area.w, area.h) / 2.0)
+    leaf(mut out, "rect", [
+        ("x", px(area.x)), ("y", px(area.y)), ("width", px(area.w)), ("height", px(area.h)), ("rx", px(radius)), ("class", class.clone()), ("fill", ink.clone())
+    ])
+}
+
+priv fn write_cells(mut out: str, bar: Bar, share: f64) {
+    let length = if bar.upright { bar.track.h } else { bar.track.w }
+    let count = std.f64.min(std.f64.max(std.f64.floor(length / CELL), 1.0), 200.0).to_u64()
+    let size = 1.0 / count.to_f64()
+    let gap = std.f64.min(2.0 / std.f64.max(length, 1.0), size * 0.3)
+    let extent = bar.reading.extent
+    for i in 0..count {
+        let start = i.to_f64() * size
+        let tint = value_tint(bar.reading.paint, unmapped(bar.reading.style), .Some(extent.low + (extent.high - extent.low) * (start + size / 2.0)), extent)
+        let lit = start < share - 0.000001
+        write_part(mut out, part_of(bar, start, start + size - gap), if lit { tint.class.clone() } else { "ch-unlit ${tint.class}" }, tint.ink)
+    }
+}
+
+priv fn bar_gradient(mut out: str, bar: Bar) -> str {
+    let extent = bar.reading.extent
+    let scale = Scale { curve: .Linear, low: extent.low, high: extent.high }
+    let marks = smooth_marks(bar.reading, scale)
+    if marks.is_empty() { return bar.reading.tint.ink.clone() }
+    let track = bar.track
+    let ends: Vec<f64> = if bar.upright { [0.0, bottom_of(track), 0.0, track.y] } else { [track.x, 0.0, right_of(track), 0.0] }
+    open(mut out, "linearGradient", [
+        ("id", bar.id.clone()), ("gradientUnits", "userSpaceOnUse"), ("x1", px(ends[0])), ("y1", px(ends[1])), ("x2", px(ends[2])), ("y2", px(ends[3]))
+    ])
+    for mark in marks { leaf(mut out, "stop", [("offset", px(std.f64.min(std.f64.max(mark.0, 0.0), 1.0))), ("class", "ch-stop ${mark.1}")]) }
+    close(mut out, "linearGradient")
+    "url(#${bar.id})"
+}
+
+priv fn smooth_marks(reading: Reading, scale: Scale) -> Vec<(f64, str)> {
+    match reading.paint {
+        .ByThreshold => {
+            let marks: Vec<(f64, str)> = [(0.0, color_class(reading.style.thresholds.base))]
+            for step in threshold_steps(reading.style.thresholds, reading.extent.low, reading.extent.high) {
+                marks.push((share_in(scale, step.start), color_class(step.color)))
+            }
+            marks
+        }
+        .Blend { stops } => [(i.to_f64() / std.num.max(stops.len() - 1, 1).to_f64(), stops[i].clone()) for i in 0..stops.len()]
+        .Flat { .. } | .Shade { .. } => []
+    }
+}

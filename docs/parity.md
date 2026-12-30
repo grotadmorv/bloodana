@@ -20,7 +20,8 @@ What Bloodana covers, checked against the Grafana documentation. A line is marke
 | Dashboard variables: query, custom, text box, constant, data source, interval, switch, label filters | Engine, label filters are not added to queries by themselves |
 | Repeated panels and rows, field overrides, relative time | Engine |
 | Provisioning | Engine, read at start only |
-| Visualizations | Not started |
+| Time series, bar chart, stat, gauge, bar gauge, pie, state timeline, status history, heatmap, histogram, candlestick, trend, XY chart | Engine, drawn as SVG on the server; no zoom by dragging, no shared crosshair, no legend click |
+| Table, logs, text, news, node graph, flame graph, traces, geomap, canvas, lists | Not started |
 | Explore | Not started |
 | Alert rule states, pending period, no data, errors, missing series | Engine |
 | Notification policies, grouping, repeat | Engine |

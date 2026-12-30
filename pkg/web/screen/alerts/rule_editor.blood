@@ -18,15 +18,15 @@ priv fn blank_rule(visit: Visit, configs: [source.Config]) -> WatchedRule {
     }
 }
 
-priv fn new_rule(visit: Visit) -> http.Response needs { Watching, dashboard.Store, source.Gateway } {
+priv fn new_rule(visit: Visit) -> http.Response needs { Watching, dashboard.Store, source.Gateway, Zones } {
     rule_page(visit, 200, blank_rule(visit, source.Gateway.sources()), "")
 }
 
-priv fn edit_rule(visit: Visit) -> http.Response needs { Watching, dashboard.Store, source.Gateway } fails { Problem } {
+priv fn edit_rule(visit: Visit) -> http.Response needs { Watching, dashboard.Store, source.Gateway, Zones } fails { Problem } {
     rule_page(visit, 200, find_rule(visit, visit.slot(0))?, "")
 }
 
-priv fn save_rule(visit: Visit) -> http.Response needs { Watching, dashboard.Store, source.Gateway } fails { Problem } {
+priv fn save_rule(visit: Visit) -> http.Response needs { Watching, dashboard.Store, source.Gateway, Zones } fails { Problem } {
     let uid = visit.sent("uid")
     let kept = if uid.is_empty() { blank_rule(visit, []) } else { find_rule(visit, uid)? }
     let configs = source.Gateway.sources()
@@ -89,7 +89,7 @@ priv fn read_rule(form: [(str, str)], kept: WatchedRule) -> WatchedRule fails { 
     }
 }
 
-priv fn rule_page(visit: Visit, status: u16, rule: WatchedRule, reason: str) -> http.Response needs { Watching, dashboard.Store, source.Gateway } {
+priv fn rule_page(visit: Visit, status: u16, rule: WatchedRule, reason: str) -> http.Response needs { Watching, dashboard.Store, source.Gateway, Zones } {
     let is_new = rule.uid.is_empty()
     let title = if is_new { "New rule" } else { rule.rule.name.clone() }
     let form = html"""
@@ -134,7 +134,7 @@ priv fn rule_message(rule: WatchedRule, contacts: [ContactPoint]) -> html.Html {
         """
 }
 
-priv fn rule_preview(visit: Visit, rule: WatchedRule) -> html.Html needs { dashboard.Store, source.Gateway } {
+priv fn rule_preview(visit: Visit, rule: WatchedRule) -> html.Html needs { dashboard.Store, source.Gateway, Zones } {
     let asked = false
     for query in rule.queries { if query.operation.is_none() && !query.text.trim().is_empty() { asked = true } }
     if !asked { return html"<p class='quiet'>Write a query and press Preview to see its answer.</p>" }

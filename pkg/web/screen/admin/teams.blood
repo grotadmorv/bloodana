@@ -39,7 +39,7 @@ priv fn team_item(visit: Visit, team: access.Team) -> html.Html {
     let names: Vec<str> = []
     for member in team.members { if visit.who.directory.user(member.user_id) is .Some(user) { names.push(user.login.clone()) } }
     let members = if names.is_empty() { "no member" } else { commas(names) }
-    html"<li><span><a class='name' href='/admin/teams?edit=${team.id}'>${team.name}</a> <span class='meta'>$members</span></span>${post_button(visit, "/admin/teams/${team.id}/remove", "Remove", "plain", [])}</li>"
+    html"<li><span><a class='name' href='/admin/teams?edit=${team.id}'>${team.name}</a> <span class='meta'>$members</span></span>${post_button(visit, "/admin/teams/${team.id}/remove", "Remove", "tiny risk", [])}</li>"
 }
 
 priv fn read_ids(texts: [str]) -> Vec<u64> {

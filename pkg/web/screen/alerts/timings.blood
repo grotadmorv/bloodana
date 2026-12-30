@@ -26,7 +26,7 @@ priv fn timing_list(visit: Visit, status: u16, reason: str) -> http.Response nee
 priv fn timing_item(visit: Visit, timing: alerting.Timing) -> html.Html {
     let state = if timing.covers(visit.now_ms) { badge("Now", "warn") } else { html.Html.empty() }
     let text = std.text.join([interval_text(interval) for interval in timing.intervals], "; ")
-    html"<li><span><a class='name' href='${address("/alerts/timings", [("name", timing.name.clone())])}'>${timing.name}</a> <span class='meta'>$text</span> $state</span>${post_button(visit, "/alerts/timings/delete", "Delete", "plain", [("name", timing.name.clone())])}</li>"
+    html"<li><span><a class='name' href='${address("/alerts/timings", [("name", timing.name.clone())])}'>${timing.name}</a> <span class='meta'>$text</span> $state</span>${post_button(visit, "/alerts/timings/delete", "Delete", "tiny risk", [("name", timing.name.clone())])}</li>"
 }
 
 priv fn interval_text(interval: alerting.Interval) -> str {

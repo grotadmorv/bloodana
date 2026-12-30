@@ -43,7 +43,7 @@ priv fn editor_page(visit: Visit, status: u16, board: dashboard.Dashboard, panel
     let lens = Lens.read(visit, scene)
     let drawn = run_tile(visit, scene, edited_tile(scene, panel))
     let site = Spot { path: "/d/${board.uid}", lens: lens.clone(), can_edit: false, live: false }
-    let card = panel_card(visit, drawn, scene, site, "", "preview", draw(visit, drawn, [], Placing { path: visit.path.clone(), serial: 0, width: 1_200.0, height: 300.0 }))
+    let card = panel_card(visit, drawn, scene, site, "", "preview", draw(visit, drawn, [], Placing { path: visit.path.clone(), serial: 0, width: beside_options(visit), height: 300.0 }))
     let path = "/d/${board.uid}/panels/${panel.id}/edit"
     let form = html"""
         <button class="skip" name="step" value="preview" tabindex="-1" aria-hidden="true">Preview</button>

@@ -9,31 +9,38 @@ priv fn time_menu(lens: Lens, path: str) -> html.Html {
         quick.push(html"<li><a href='${lens.address(path, [("from", item.0.clone()), ("to", item.1.clone())])}' $current>${item.2}</a></li>")
     }
     html"""
-        <details class="menu"><summary class="button" aria-label="Time range: ${lens.label()}">${lens.label()}</summary>
+        <details class="menu"><summary class="button" aria-label="Time range: ${lens.label()}, ${lens.zone}">${lens.label()} <span class="zone">${lens.zone}</span></summary>
         <div class="wide"><ul class="quick">$quick</ul>
         ${input("From", "from", lens.shown_edge(lens.from), help: "now-6h, or 2026-01-31 14:00")}
         ${input("To", "to", lens.shown_edge(lens.to))}
         <button class="button main">Apply</button>
+        <p class="quiet">Times in ${lens.zone}</p>
         </div></details>
         """
 }
 
-priv fn shift_links(lens: Lens, path: str) -> html.Html {
+priv fn time_strip(lens: Lens, path: str) -> html.Html {
     let range = lens.range
     let half = std.num.max(range.length_ms() / 2, 1)
+    let interval = select_box(html"<select name='refresh' aria-label='Refresh every' title='Refresh every'>", refresh_choices(lens), [lens.refresh_name()])
     html"""
-        <a class="button" href="${lens.moved(path, range.from_ms - half, range.to_ms - half)}" aria-label="Earlier" title="Earlier">&larr;</a>
-        <a class="button" href="${lens.moved(path, range.from_ms - half, range.to_ms + half)}" aria-label="Zoom out" title="Zoom out">&minus;</a>
-        <a class="button" href="${lens.moved(path, range.from_ms + half, range.to_ms + half)}" aria-label="Later" title="Later">&rarr;</a>
+        <div class="strip" role="group" aria-label="Time range and refresh">
+        ${time_menu(lens, path)}
+        ${icon_link(.Back, "Earlier", lens.moved(path, range.from_ms - half, range.to_ms - half))}
+        ${icon_link(.ZoomOut, "Zoom out", lens.moved(path, range.from_ms - half, range.to_ms + half))}
+        ${icon_link(.Forward, "Later", lens.moved(path, range.from_ms + half, range.to_ms + half))}
+        <button class="button icon-only" aria-label="Refresh" title="Refresh">${icon(.Refresh)}</button>
+        $interval
+        </div>
         """
 }
 
-priv fn refresh_choice(lens: Lens) -> html.Html {
+priv fn refresh_choices(lens: Lens) -> Vec<Choice> {
     let choices: Vec<Choice> = [choice("off", "Off")]
     let current = lens.refresh_name()
-    for item in REFRESHES { choices.push(choice(item, "Every $item")) }
-    if current != "off" && !REFRESHES.to_vec().contains(current) { choices.push(choice(current, "Every $current")) }
-    select("Refresh", "refresh", choices, current)
+    for item in REFRESHES { choices.push(choice(item, item)) }
+    if !has_choice(choices, current) { choices.push(choice(current, current)) }
+    choices
 }
 
 priv fn refresh_head(lens: Lens, path: str) -> html.Html {

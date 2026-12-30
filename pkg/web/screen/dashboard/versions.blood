@@ -20,7 +20,7 @@ priv fn versions_page(visit: Visit) -> http.Response needs { dashboard.Store } f
             <tr><td><input type="radio" name="left" value="${item.version}" form="compare" aria-label="Compare from version ${item.version}" ${html.flag("checked", at == 1 || all.len() == 1)}>
             <input type="radio" name="right" value="${item.version}" form="compare" aria-label="Compare to version ${item.version}" ${html.flag("checked", at == 0)}></td>
             <td class="num">${item.version}</td><td>${given(item.message, "", "No message")}</td><td>${item.updated_by}</td>
-            <td title="${moment(item.updated_ms, board.offset_minutes)}">${ago(item.updated_ms, visit.now_ms)}</td>
+            <td title="${moment(item.updated_ms, visit.offset_minutes)}">${ago(item.updated_ms, visit.now_ms)}</td>
             <td><span class="actions"><a href="${address("$path/compare", [("left", "${item.version}"), ("right", "$newer")])}">Compare</a>$restore</span></td></tr>
             """)
     }

@@ -23,7 +23,7 @@ priv fn silence_item(visit: Visit, held: HeldSilence, can_edit: bool) -> html.Ht
     let silence = held.silence
     let state = if silence.is_active(visit.now_ms) { badge("Active", "warn") } else if visit.now_ms < silence.starts_ms { badge("Planned", "") } else { badge("Ended", "") }
     let end = if can_edit && visit.now_ms < silence.ends_ms { post_button(visit, "/alerts/silences/${segment(held.id)}/end", "End now", "tiny", []) } else { html.Html.empty() }
-    html"<li><span>$state <code>${matcher_text(silence.matchers).replace("\n", ", ")}</code> <span class='meta'>${silence.comment}, by ${silence.author}, until ${moment(silence.ends_ms, 0)} UTC</span></span>$end</li>"
+    html"<li><span>$state <code>${matcher_text(silence.matchers).replace("\n", ", ")}</code> <span class='meta'>${silence.comment}, by ${silence.author}, until ${moment(silence.ends_ms, visit.offset_minutes)}</span></span>$end</li>"
 }
 
 priv fn add_silence(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
@@ -36,7 +36,7 @@ priv fn add_silence(visit: Visit) -> http.Response needs { Watching } fails { Pr
 }
 
 priv fn read_silence(visit: Visit) -> alerting.Silence fails { Problem } {
-    let .Some(starts_ms) = read_moment(visit.sent("from"), 0, visit.now_ms) else { fail .Invalid { reason: "the start is not a date" } }
+    let .Some(starts_ms) = read_moment(visit.sent("from"), visit.offset_minutes, visit.now_ms) else { fail .Invalid { reason: "the start is not a date" } }
     let length = duration(visit.form, "length", "the length", 2 * window.HOUR)?
     let comment = visit.sent("comment").trim()
     if comment.is_empty() { fail .Invalid { reason: "say why, so that others understand" } }
@@ -57,7 +57,7 @@ priv fn alert_history(visit: Visit) -> http.Response needs { Watching } {
     for event in Watching.history() {
         if rows.len() >= 500 { break }
         if !text.is_empty() && !std.text.ascii_lower_str("${event.rule_name} ${label_text(event.labels)}").contains(text) { continue }
-        rows.push(html"<tr><td class='mono'>${moment(event.at_ms, 0)}</td><td><a href='/alerts/rules/${segment(event.rule_uid)}'>${event.rule_name}</a></td><td>${label_text(event.labels)}</td><td>${state_badge(event.from)} to ${state_badge(event.to)}</td><td class='num'>${shown(event.value)}</td></tr>")
+        rows.push(html"<tr><td class='mono'>${moment(event.at_ms, visit.offset_minutes)}</td><td><a href='/alerts/rules/${segment(event.rule_uid)}'>${event.rule_name}</a></td><td>${label_text(event.labels)}</td><td>${state_badge(event.from)} to ${state_badge(event.to)}</td><td class='num'>${shown(event.value)}</td></tr>")
     }
     let body = if rows.is_empty() { empty_state("Nothing happened", "Each time an alert changes state, it is written here.", html.Html.empty()) } else {
         html"<div class='table'><table><thead><tr><th scope='col'>When (UTC)</th><th scope='col'>Rule</th><th scope='col'>Labels</th><th scope='col'>Change</th><th scope='col' class='num'>Value</th></tr></thead><tbody>$rows</tbody></table></div>"

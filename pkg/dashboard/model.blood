@@ -142,6 +142,7 @@ pub struct Dashboard {
     pub updated_ms: i64
     pub updated_by: str
     pub message: str
+    pub zone: str = ""
 }
 
 pub fn Dashboard.new(uid: str, title: str) -> Dashboard {

@@ -13,3 +13,11 @@ priv fn read_zone(dir: str, name: str) -> Option<window.Zone> needs { std.sys.Fs
     let zone: Option<window.Zone> = try window.Zone.parse(name, found.view_of())
     zone
 }
+
+priv const LOCAL_ZONE: str = "/etc/localtime"
+
+priv fn read_local(dir: str) -> window.Zone needs { std.sys.Fs } {
+    let path = std.sys.Fs.resolve(LOCAL_ZONE) ?? ""
+    let name = if path.starts_with("$dir/") { path[dir.len() + 1..path.len()].clone() } else { "" }
+    read_zone(dir, name) ?? window.Zone.utc()
+}

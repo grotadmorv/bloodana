@@ -21,6 +21,9 @@ pub struct Visit {
     address: str
     agent: str
     now_ms: i64
+    screen: i64
+    offset_minutes: i64
+    zone: str
 }
 
 priv fn person_of(who: access.Visit) -> Person {

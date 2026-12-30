@@ -3,10 +3,11 @@ namespace web
 pub struct Settings {
     pub hosts: Vec<str>
     pub https: bool
+    pub zone: window.Zone
 }
 
 pub const LOCAL_HOSTS: [str; 3] = ["localhost", "127.0.0.1", "[::1]"]
 
-pub fn Settings.local() -> Settings { Settings { hosts: LOCAL_HOSTS.to_vec(), https: false } }
+pub fn Settings.local() -> Settings { Settings { hosts: LOCAL_HOSTS.to_vec(), https: false, zone: window.Zone.utc() } }
 
 pub const LIMITS: http.Config = http.Config { max_body: 2_097_152, max_head: 16_384, read_progress_ms: 10_000 }

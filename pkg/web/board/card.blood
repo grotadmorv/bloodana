@@ -41,7 +41,7 @@ priv fn panel_menu(visit: Visit, panel: dashboard.Panel, site: Spot, key: str) -
         html"""
             <li><a href="$base/edit">Edit</a></li>
             <li>${post_button(visit, "$base/duplicate", "Duplicate", "plain", [])}</li>
-            <li>${post_button(visit, "$base/remove", "Remove", "plain", [])}</li>
+            <li>${post_button(visit, "$base/remove", "Remove", "risk", [])}</li>
             """
     } else { html.Html.empty() }
     html"""

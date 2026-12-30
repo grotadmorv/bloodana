@@ -116,3 +116,9 @@ priv fn sample_board(uid: str) -> dashboard.Dashboard {
 }
 
 priv fn put_board(uid: str) needs { dashboard.Store } fails { dashboard.StoreFailure } { let _ = dashboard.Store.save(sample_board(uid), 0)? }
+
+priv fn agree(caller: Caller, path: str) -> http.Response needs { http.App } {
+    let asked = send(caller, path, [])
+    if asked.status != 200 || !body_of(asked).contains("Are you sure?") { return asked }
+    send(caller, path, [("sure", "yes")])
+}

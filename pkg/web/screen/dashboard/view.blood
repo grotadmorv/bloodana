@@ -30,7 +30,7 @@ priv fn control_bar(lens: Lens, path: str, variables: [dashboard.Chosen], links:
     html"""
         <form class="bar" method="get" action="$path" aria-label="Variables and time range">
         ${variable_fields(variables)}$kept$kiosk
-        <div class="end">$links$leave${refresh_choice(lens)}${time_menu(lens, path)}${shift_links(lens, path)}<button class="button">Refresh</button></div>
+        <div class="end">$links$leave${time_strip(lens, path)}</div>
         </form>
         """
 }
@@ -47,19 +47,23 @@ priv fn board_actions(visit: Visit, board: dashboard.Dashboard, site: Spot) -> h
     let kiosk = html"<li><a href='${site.lens.address(path, [("kiosk", "1")])}'>Full screen</a></li><li><a href='$path/json'>JSON</a></li>"
     if !visit.on_board(.Edit, board) { return html"$share<details class='menu'><summary class='button'>More</summary><div><ul>$kiosk</ul></div></details>" }
     let edits = if site.can_edit {
-        html"${link_button("Add panel", "$path/add", "main")}${link_button("Arrange", "$path/arrange")}"
+        link_button("Arrange", "$path/arrange")
     } else { badge("Read-only", "") }
     let rules = if visit.on_board(.Permissions, board) { html"<li><a href='$path/permissions'>Permissions</a></li>" } else { html.Html.empty() }
+    let note = if visit.can(.Edit, .Annotations) { html"<li><a href='${site.lens.address(path, [("annotate", "1")])}#annotations'>Add an annotation</a></li>" } else { html.Html.empty() }
+    let add = if site.can_edit { link_button("Add panel", "$path/add", "main add") } else { html.Html.empty() }
     html"""
         $edits$share
         <details class="menu"><summary class="button">More</summary><div><ul>
+        $note
         <li><a href="$path/settings">Settings</a></li>
         <li><a href="$path/versions">Versions</a></li>
         $rules
         $kiosk
         <li>${post_button(visit, "$path/copy", "Make a copy", "plain", [])}</li>
-        <li><a href="$path/delete">Delete</a></li>
+        <li><a class="risk" href="$path/delete">Delete</a></li>
         </ul></div></details>
+        $add
         """
 }
 
@@ -72,7 +76,7 @@ priv fn view_panel(visit: Visit) -> http.Response needs { Reach } fails { Proble
     let drawn = run_tile(visit, scene, tile)
     let site = Spot { path: "/d/${board.uid}", lens: lens.clone(), can_edit: false, live: false }
     let notes = dashboard.annotations_on(notes_of(visit, board, scene), tile.panel.id)
-    let card = panel_card(visit, drawn, scene, site, tile.key, "panel", draw(visit, drawn, notes, Placing { path: visit.path.clone(), serial: 0, width: 1_200.0, height: 560.0 }))
+    let card = panel_card(visit, drawn, scene, site, tile.key, "panel", draw(visit, drawn, notes, Placing { path: visit.path.clone(), serial: 0, width: wide(visit), height: 560.0 }))
     let actions = html"${link_button("Inspect data", lens.address("$path/inspect", []))}${link_button("Back to dashboard", lens.address("/d/${board.uid}", []))}"
     let frame = Frame { actions, head: refresh_head(lens, path), bare: lens.kiosk, ..board_frame(board, drawn.panel.title) }
     page(visit, frame, html"${control_bar(lens, path, scene.variables, [])}<div class='stage'>$card</div>")

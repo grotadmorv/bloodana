@@ -27,17 +27,17 @@ priv fn trail_page(visit: Visit) -> http.Response needs { access.Store } {
     let sign_ins = access.Store.sign_ins() ?? []
     page(visit, Frame.of(.Admin, "Admin"), html"""
         ${admin_tabs(visit, "/admin/trail")}
-        <div class="columns"><section class="section"><h2>Changes</h2>${event_table(visit.who.directory.changes)}</section>
-        <section class="section"><h2>Sign-ins</h2>${event_table(sign_ins)}</section></div>
+        <div class="columns"><section class="section"><h2>Changes</h2>${event_table(visit, visit.who.directory.changes)}</section>
+        <section class="section"><h2>Sign-ins</h2>${event_table(visit, sign_ins)}</section></div>
         """)
 }
 
-priv fn event_table(events: [access.Event]) -> html.Html {
+priv fn event_table(visit: Visit, events: [access.Event]) -> html.Html {
     if events.is_empty() { return html"<p class='quiet'>Nothing yet.</p>" }
     let rows: Vec<html.Html> = []
     for back in 0..std.num.min(events.len(), 200) {
         let event = events[events.len() - 1 - back].clone()
-        rows.push(html"<tr><td class='mono'>${moment(event.at_ms, 0)}</td><td>${event.actor}</td><td>${event.what}</td><td>${event.about}</td></tr>")
+        rows.push(html"<tr><td class='mono'>${moment(event.at_ms, visit.offset_minutes)}</td><td>${event.actor}</td><td>${event.what}</td><td>${event.about}</td></tr>")
     }
-    html"<div class='table'><table><thead><tr><th scope='col'>When (UTC)</th><th scope='col'>Who</th><th scope='col'>What</th><th scope='col'>About</th></tr></thead><tbody>$rows</tbody></table></div>"
+    html"<div class='table'><table><thead><tr><th scope='col'>When</th><th scope='col'>Who</th><th scope='col'>What</th><th scope='col'>About</th></tr></thead><tbody>$rows</tbody></table></div>"
 }

@@ -14,7 +14,7 @@ pub enum Page {
     People, SavePerson, RemovePerson, Teams, SaveTeam, RemoveTeam, Robots, SaveRobot, RemoveRobot, AddKey, RemoveKey
     ImportForm, ReviewImport, SaveImport
     Organization, SaveOrganization, Trail, Profile, ChangePassword, BoardRules, SaveBoardRules, FolderRules, SaveFolderRules
-    ChangePublicLink, PublicBoard
+    ChangePublicLink, PublicBoard, Screen
 }
 
 pub struct Way {
@@ -24,9 +24,10 @@ pub struct Way {
     gate: Gate
 }
 
-priv const WAYS: [Way; 94] = [
+priv const WAYS: [Way; 95] = [
     Way { method: .Get, path: "/app.css", page: .Stylesheet, gate: .Open }
     Way { method: .Get, path: "/icon.svg", page: .Icon, gate: .Open }
+    Way { method: .Get, path: "/screen/{width}", page: .Screen, gate: .Open }
     Way { method: .Get, path: "/login", page: .LoginForm, gate: .Open }
     Way { method: .Post, path: "/login", page: .Login, gate: .Open }
     Way { method: .Post, path: "/logout", page: .Logout, gate: .Known }

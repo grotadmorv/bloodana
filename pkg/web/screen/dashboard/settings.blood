@@ -5,7 +5,7 @@ priv fn dashboard_settings(visit: Visit) -> http.Response needs { dashboard.Stor
     settings_page(visit, 200, board, visit.asked("tab"), "", board.version)
 }
 
-priv fn save_settings(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway } fails { Problem } {
+priv fn save_settings(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway, Zones } fails { Problem } {
     let board = open_board(visit, .Edit)?
     let tab = visit.sent("tab")
     let based_on = std.num.parse_u64(visit.sent("based_on")) ?? 0
@@ -56,12 +56,14 @@ priv fn read_general(visit: Visit, mut board: dashboard.Dashboard) {
     board.from = given(value_of(form, "from"), "", "now-6h")
     board.to = given(value_of(form, "to"), "", "now")
     board.refresh_ms = std.num.clamp(window.parse_duration(value_of(form, "refresh")) ?? 0, 0, LONGEST_REFRESH_MS)
-    board.offset_minutes = whole(form, "offset", 0, -840, 840)
+    board.zone = value_of(form, "zone").trim()
+    if !board.zone.is_empty() { board.offset_minutes = 0 }
     board.editable = is_on(form, "editable")
 }
 
-priv fn general_trouble(board: dashboard.Dashboard, now_ms: i64) -> str {
+priv fn general_trouble(board: dashboard.Dashboard, now_ms: i64) -> str needs { Zones } {
     if board.title.is_empty() { return "a dashboard needs a title" }
+    if !board.zone.is_empty() && Zones.find(board.zone).is_none() { return "this time zone is not known" }
     if (try dashboard.read_range(board.from, board.to, now_ms, board.offset_minutes)).is_err() { return "the time range cannot be read" }
     ""
 }
@@ -101,7 +103,7 @@ priv fn general_fields(visit: Visit, board: dashboard.Dashboard) -> html.Html ne
         ${input("Tags", "tags", commas(board.tags), help: "Separated by commas")}
         <div class="row">${input("From", "from", board.from, help: "For example now-6h")}${input("To", "to", board.to)}</div>
         <div class="row">${input("Refresh every", "refresh", refresh, help: "For example 30s. Empty: never")}
-        ${number("Minutes from UTC", "offset", "${board.offset_minutes}", help: "60 for UTC+1")}</div>
+        ${input("Time zone", "zone", board.zone, help: "For example Europe/Paris or UTC. Empty: the server's")}</div>
         ${check("Allow editing", "editable", board.editable)}
         </div>
         """

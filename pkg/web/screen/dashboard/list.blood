@@ -64,7 +64,7 @@ priv fn grouped(visit: Visit, found: [dashboard.Found], folders: [dashboard.Fold
 priv fn folder_actions(visit: Visit, uid: str, is_empty: bool) -> html.Html {
     let path = "/folders/${segment(uid)}"
     let rules = if visit.in_folder(.Permissions, uid) { html"<a class='quiet' href='$path/permissions'>Permissions</a>" } else { html.Html.empty() }
-    let remove = if is_empty && visit.in_folder(.Delete, uid) { post_button(visit, "$path/delete", "Delete folder", "plain", []) } else { html.Html.empty() }
+    let remove = if is_empty && visit.in_folder(.Delete, uid) { post_button(visit, "$path/delete", "Delete folder", "tiny risk", []) } else { html.Html.empty() }
     html"<span class='actions'>$rules$remove</span>"
 }
 

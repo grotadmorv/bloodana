@@ -1,6 +1,6 @@
 namespace web
 
-priv fn stylesheet() -> str { "$BASE_STYLE$FORM_STYLE$PARTS_STYLE${drawing_style()}" }
+priv fn stylesheet() -> str { "$BASE_STYLE$FORM_STYLE$PARTS_STYLE${drawing_style()}${screen_rules()}" }
 
 priv fn style_address() -> str {
     let hash = std.enc.hex_32(std.hash.blake3(std.bytes.of_str(stylesheet())))

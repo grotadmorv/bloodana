@@ -198,6 +198,7 @@ impl Coded for Dashboard {
             to: coder.field("to", x.to)?
             refresh_ms: coder.field("refresh_ms", x.refresh_ms)?
             offset_minutes: coder.field("offset_minutes", x.offset_minutes)?
+            zone: coder.field("zone", x.zone)?
             variables: coder.field("variables", x.variables)?
             panels: coder.field("panels", x.panels)?
             annotations: coder.field("annotations", x.annotations)?

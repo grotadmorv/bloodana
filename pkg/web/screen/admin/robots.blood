@@ -17,7 +17,7 @@ priv fn robot_list(visit: Visit, status: u16, reason: str, fresh_key: str) -> ht
 
 priv fn robot_item(visit: Visit, robot: access.Account) -> html.Html {
     let path = "/admin/accounts/${robot.id}"
-    let keys = [html"<li><span class='mono'>${key.name}</span><span class='meta'>${key_end(key, visit.now_ms)}</span>${post_button(visit, "$path/keys/${key.id}/remove", "Remove key", "plain", [])}</li>" for key in robot.tokens]
+    let keys = [html"<li><span class='mono'>${key.name}</span><span class='meta'>${key_end(key, visit)}</span>${post_button(visit, "$path/keys/${key.id}/remove", "Remove key", "tiny risk", [])}</li>" for key in robot.tokens]
     let flip = post_button(visit, "/admin/accounts", if robot.disabled { "Unblock" } else { "Block" }, "tiny", [
         ("id", "${robot.id}"), ("name", robot.name.clone()), ("role", robot.role.name()), ("disabled", if robot.disabled { "" } else { "on" })
     ])
@@ -29,9 +29,9 @@ priv fn robot_item(visit: Visit, robot: access.Account) -> html.Html {
         """
 }
 
-priv fn key_end(key: access.Token, now_ms: i64) -> str {
-    if key.expired(now_ms) { return "ended" }
-    if key.expires_ms is .Some(ms) { "until ${moment(ms, 0)} UTC" } else { "never ends" }
+priv fn key_end(key: access.Token, visit: Visit) -> str {
+    if key.expired(visit.now_ms) { return "ended" }
+    if key.expires_ms is .Some(ms) { "until ${moment(ms, visit.offset_minutes)}" } else { "never ends" }
 }
 
 priv fn save_robot(visit: Visit) -> http.Response needs { access.Store, std.sys.Clock } fails { Problem } {

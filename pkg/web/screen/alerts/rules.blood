@@ -70,6 +70,7 @@ priv fn find_rule(visit: Visit, uid: str) -> WatchedRule needs { Watching } fail
 
 priv fn delete_rule(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
     let rule = find_rule(visit, visit.slot(0))?
+    if needs_second_look(visit) { return ask_again(visit) }
     Watching.delete_rule(rule.uid) catch { Unwatched { reason } => fail .Invalid { reason } }
     done("/alerts", .Deleted)
 }

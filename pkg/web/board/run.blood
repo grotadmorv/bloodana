@@ -15,7 +15,7 @@ priv const PIXELS: i64 = 1_280
 
 priv fn run_tile(visit: Visit, scene: dashboard.Scene, tile: dashboard.Tile) -> Drawn needs { Reach } {
     let time = scene.time_of(tile)
-    let points = std.num.clamp(tile.panel.place.w * PIXELS / 24, 100, PIXELS).to_u64()
+    let points = std.num.clamp(width_in(visit, tile.panel.place).to_i64(), 100, PIXELS).to_u64()
     let request = request_for(time.range, points)
     let sent = scene.queries_of(tile, source.Gateway.sources(), request)
     let raw: Vec<frame.Table> = []

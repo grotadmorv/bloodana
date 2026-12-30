@@ -9,6 +9,7 @@ pub struct Lens {
     picks: Vec<(str, str)>
     range: window.TimeRange
     offset_minutes: i64
+    zone: str
 }
 
 priv const LONGEST_REFRESH_MS: i64 = 86_400_000
@@ -24,7 +25,7 @@ pub fn Lens.read(visit: Visit, scene: dashboard.Scene) -> Lens {
     Lens {
         from: scene.address.from.clone(), to: scene.address.to.clone(), usual_refresh_ms: usual, kiosk: visit.asked("kiosk") == "1"
         refresh_ms: if refresh_ms <= 0 { 0 } else { std.num.clamp(refresh_ms, SHORTEST_REFRESH_MS, LONGEST_REFRESH_MS) }
-        picks, range: scene.range, offset_minutes: scene.offset_minutes
+        picks, range: scene.range, offset_minutes: scene.offset_minutes, zone: zone_label(visit, scene.board.zone, scene.offset_minutes)
     }
 }
 

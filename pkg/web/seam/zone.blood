@@ -13,3 +13,19 @@ priv fn zones_of(names: [str]) -> Vec<window.Zone> needs { Zones } {
     for name in names { if Zones.find(name) is .Some(zone) { zones.push(zone.clone()) } }
     zones
 }
+
+priv fn minutes_of(zone: window.Zone, now_ms: i64) -> i64 { zone.offset_at(now_ms).seconds / 60 }
+
+priv fn board_minutes(visit: Visit, board: dashboard.Dashboard) -> i64 needs { Zones } {
+    if !board.zone.is_empty() { if Zones.find(board.zone) is .Some(zone) { return minutes_of(zone, visit.now_ms) } }
+    if board.offset_minutes != 0 { board.offset_minutes } else { visit.offset_minutes }
+}
+
+priv fn zone_label(visit: Visit, zone: str, offset_minutes: i64) -> str {
+    let sign = if offset_minutes < 0 { "-" } else { "+" }
+    let size = std.num.max(offset_minutes, -offset_minutes)
+    let rest = if size % 60 == 0 { "" } else { ":${size % 60}" }
+    let shift = if offset_minutes == 0 { "UTC" } else { "UTC$sign${size / 60}$rest" }
+    let name = if !zone.is_empty() { zone.clone() } else if offset_minutes == visit.offset_minutes { visit.zone.clone() } else { "" }
+    if name.is_empty() || name == shift { shift } else { "$name, $shift" }
+}

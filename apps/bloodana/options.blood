@@ -36,9 +36,9 @@ priv fn usual_data() -> str needs { std.sys.Env } fails { Failure } {
     std.path.join(home, ".local/share/bloodana")
 }
 
-priv fn settings_of(options: Options) -> web.Settings {
+priv fn settings_of(options: Options) -> web.Settings needs { std.sys.Fs } {
     let hosts = web.LOCAL_HOSTS.to_vec()
     for host in options.host { hosts.push(std.text.ascii_lower_str(host)) }
     if !hosts.contains(options.address) { hosts.push(options.address.clone()) }
-    web.Settings { hosts, https: options.https }
+    web.Settings { hosts, https: options.https, zone: read_local(ZONE_DIR) }
 }

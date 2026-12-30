@@ -62,7 +62,7 @@ priv fn people_list(visit: Visit, status: u16, chosen: PersonForm, reason: str) 
 priv fn person_row(visit: Visit, user: access.User) -> html.Html {
     let blocked = if user.disabled { badge("Blocked", "warn") } else { html.Html.empty() }
     let remove = if user.id == visit.person.id { badge("You", "") } else if visit.can(.Delete, .Server) {
-        post_button(visit, "/admin/people/${user.id}/remove", "Remove", "plain", [])
+        post_button(visit, "/admin/people/${user.id}/remove", "Remove", "tiny risk", [])
     } else { html.Html.empty() }
     let role = if user.server_admin { "${user.role.name()}, server" } else { user.role.name() }
     html"<tr><td>${user.name} $blocked</td><td>${user.login}</td><td>${user.email}</td><td>$role</td><td><span class='actions'><a href='/admin?edit=${user.id}'>Edit</a>$remove</span></td></tr>"

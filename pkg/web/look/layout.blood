@@ -51,7 +51,7 @@ priv fn page_with(visit: Visit, status: u16, frame: Frame, body: html.Html) -> h
         ${frame.head}
         </head>
         <body class="$shape">
-        <a class="skip" href="#content">Skip to content</a>
+        ${measure(visit)}<a class="skip" href="#content">Skip to content</a>
         $around
         <main id="content" tabindex="-1">
         ${heading(frame)}

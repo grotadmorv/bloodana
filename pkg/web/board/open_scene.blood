@@ -1,16 +1,18 @@
 namespace web
 
-priv fn open_scene(visit: Visit, board: dashboard.Dashboard) -> dashboard.Scene needs { dashboard.Store, source.Gateway } {
+priv fn open_scene(visit: Visit, board: dashboard.Dashboard) -> dashboard.Scene needs { dashboard.Store, source.Gateway, Zones } {
+    let shown = guarded(visit, board)
     let asked = dashboard.Address.empty()
     for pair in visit.query {
         let is_time = pair.0 == "from" || pair.0 == "to"
-        asked.put(pair.0, if is_time { to_instant(pair.1, board.offset_minutes) } else { pair.1 })
+        asked.put(pair.0, if is_time { to_instant(pair.1, shown.offset_minutes) } else { pair.1 })
     }
-    guarded(visit, board).open(asked, dashboard.Store.library_panels() ?? [], visit.now_ms)
+    shown.open(asked, dashboard.Store.library_panels() ?? [], visit.now_ms)
 }
 
-priv fn guarded(visit: Visit, board: dashboard.Dashboard) -> dashboard.Dashboard {
+priv fn guarded(visit: Visit, board: dashboard.Dashboard) -> dashboard.Dashboard needs { Zones } {
     let safe = board.clone()
+    safe.offset_minutes = board_minutes(visit, board)
     let flipped = visit.asked("rows").split(",")
     for panel in mut safe.panels { if panel.visual == .Row && flipped.contains("${panel.id}") { panel.collapsed = !panel.collapsed } }
     safe
@@ -27,7 +29,7 @@ priv fn open_tile(visit: Visit, scene: dashboard.Scene) -> dashboard.Tile fails 
     tile
 }
 
-priv fn blank_scene(visit: Visit) -> dashboard.Scene needs { dashboard.Store, source.Gateway } {
+priv fn blank_scene(visit: Visit) -> dashboard.Scene needs { dashboard.Store, source.Gateway, Zones } {
     open_scene(visit, dashboard.Dashboard { from: "now-1h", ..dashboard.Dashboard.new("", "") })
 }
 

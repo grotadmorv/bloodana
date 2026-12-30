@@ -38,23 +38,23 @@ priv fn add_found(mut notes: Vec<dashboard.Annotation>, name: str, table: frame.
 
 priv fn note_list(visit: Visit, board: dashboard.Dashboard, lens: Lens, notes: [dashboard.Annotation], can_edit: bool) -> html.Html {
     if lens.kiosk { return html.Html.empty() }
-    if notes.is_empty() && !can_edit { return html.Html.empty() }
+    if notes.is_empty() && visit.asked("annotate") != "1" { return html.Html.empty() }
     let items = [note_item(visit, board, lens, note, can_edit) for note in notes]
     let form = if can_edit { note_form(visit, board, lens) } else { html.Html.empty() }
-    html"<section class='group section'><h2>Annotations</h2><ul class='list'>$items</ul>$form</section>"
+    html"<section class='group section' id='annotations'><h2>Annotations</h2><ul class='list'>$items</ul>$form</section>"
 }
 
 priv fn note_item(visit: Visit, board: dashboard.Dashboard, lens: Lens, note: dashboard.Annotation, can_edit: bool) -> html.Html {
     let tags = [badge(tag, "") for tag in note.tags]
     let remove = if note.id > 0 && can_edit {
-        post_button(visit, "/d/${board.uid}/annotations/${note.id}/remove", "Remove", "plain", [])
+        post_button(visit, "/d/${board.uid}/annotations/${note.id}/remove", "Remove", "tiny risk", [])
     } else { html.Html.empty() }
     html"<li><span><span class='mono quiet'>${moment(note.from_ms, lens.offset_minutes)}</span> ${note.text}</span><span class='actions'>$tags$remove</span></li>"
 }
 
 priv fn note_form(visit: Visit, board: dashboard.Dashboard, lens: Lens) -> html.Html {
     html"""
-        <details class="fold"><summary>Add an annotation</summary>
+        <details class="fold" ${html.flag("open", visit.asked("annotate") == "1")}><summary>Add an annotation</summary>
         ${post_form(visit, "/d/${board.uid}/annotations", html"""
             <div class="row">
             ${input("When", "at", moment(visit.now_ms, lens.offset_minutes), required: true)}
@@ -68,12 +68,12 @@ priv fn note_form(visit: Visit, board: dashboard.Dashboard, lens: Lens) -> html.
         """
 }
 
-priv fn annotate(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
+priv fn annotate(visit: Visit) -> http.Response needs { dashboard.Store, Zones } fails { Problem } {
     let board = open_board(visit, .Edit)?
     must(visit.can(.Edit, .Annotations))?
-    let .Some(from_ms) = read_moment(visit.sent("at"), board.offset_minutes, visit.now_ms) else { fail .Invalid { reason: "the moment is not a date" } }
+    let .Some(from_ms) = read_moment(visit.sent("at"), board_minutes(visit, board), visit.now_ms) else { fail .Invalid { reason: "the moment is not a date" } }
     let until = visit.sent("until").trim()
-    let to_ms: Option<i64> = if until.is_empty() { .Some(from_ms) } else { read_moment(until, board.offset_minutes, visit.now_ms) }
+    let to_ms: Option<i64> = if until.is_empty() { .Some(from_ms) } else { read_moment(until, board_minutes(visit, board), visit.now_ms) }
     let .Some(end_ms) = to_ms else { fail .Invalid { reason: "the end is not a date" } }
     if end_ms < from_ms { fail .Invalid { reason: "an annotation ends after it starts" } }
     if visit.sent("text").trim().is_empty() { fail .Invalid { reason: "say what happened" } }

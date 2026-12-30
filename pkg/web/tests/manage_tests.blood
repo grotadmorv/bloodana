@@ -19,7 +19,7 @@ test "a source is connected, tested, kept secret and removed" {
         assert send(boss, "/connections", moved).status == 200
         assert Connections.all()[1].secret == ""
         assert body_of(send(boss, "$path/test", [])).contains("It works")
-        assert goes_to(send(boss, "$path/delete", [])).starts_with("/connections")
+        assert goes_to(agree(boss, "$path/delete")).starts_with("/connections")
         assert Connections.all().len() == 1
     }
 }
@@ -47,10 +47,10 @@ test "a user is added, changed, blocked and removed" {
         assert changed.role == .Editor
         assert changed.disabled
         assert enter("eve", "long enough").cookies.starts_with(";")
-        assert send(boss, "/admin/people/$eve/remove", []).status == 303
+        assert agree(boss, "/admin/people/$eve/remove").status == 303
         assert access.Store.directory()?.users.len() == 1
         let own = access.Store.directory()?.users[0].id
-        assert send(boss, "/admin/people/$own/remove", []).status == 400
+        assert agree(boss, "/admin/people/$own/remove").status == 400
     }
 }
 
@@ -62,7 +62,7 @@ test "a team and a service account are managed, and a key shows once" {
         let team = access.Store.directory()?.teams[0]
         assert team.members.len() == 1
         assert team.members[0].admin
-        assert send(boss, "/admin/teams/${team.id}/remove", []).status == 303
+        assert agree(boss, "/admin/teams/${team.id}/remove").status == 303
         assert send(boss, "/admin/accounts", [("id", "0"), ("name", "robot"), ("role", "Viewer")]).status == 303
         let id = access.Store.directory()?.accounts[0].id
         let answer = send(boss, "/admin/accounts/$id/keys", [("key", "ci"), ("ends", "30d")])
@@ -76,9 +76,9 @@ test "a team and a service account are managed, and a key shows once" {
         assert http.call(.Get, "/admin", "Authorization: Bearer $key\r\n").status == 403
         assert http.call(.Get, "/dashboards", "Authorization: Bearer ${key}x\r\n").status == 303
         let token = access.Store.directory()?.accounts[0].tokens[0].id
-        assert send(boss, "/admin/accounts/$id/keys/$token/remove", []).status == 303
+        assert agree(boss, "/admin/accounts/$id/keys/$token/remove").status == 303
         assert http.call(.Get, "/dashboards", "Authorization: Bearer $key\r\n").status == 303
-        assert send(boss, "/admin/accounts/$id/remove", []).status == 303
+        assert agree(boss, "/admin/accounts/$id/remove").status == 303
     }
 }
 
@@ -111,7 +111,7 @@ test "contact points, silences, timings and policies are kept" {
         assert !page.contains("hook-secret")
         assert see(boss, "/alerts/policies").status == 200
         assert send(boss, "/alerts/contacts", [("name", ""), ("channel", "slack"), ("step", "save")]).status == 400
-        assert send(boss, "/alerts/contacts/${Watching.contacts()[0].uid}/delete", []).status == 303
+        assert agree(boss, "/alerts/contacts/${Watching.contacts()[0].uid}/delete").status == 303
         assert Watching.contacts().is_empty()
     }
 }

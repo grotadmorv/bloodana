@@ -41,6 +41,8 @@ async function measure(cold) {
 const show = (rows) => Object.fromEntries(Object.keys(rows[0]).map((k) => { const v = rows.map((r) => r[k] ?? NaN).sort((a, b) => a - b); return [k, { median: +v[v.length >> 1].toFixed(1), min: +v[0].toFixed(1), max: +v.at(-1).toFixed(1) }] }))
 await measure(true)
 const cold = [], warm = []
-for (let i = 0; i < +runs; i++) { cold.push(await measure(true)); warm.push(await measure(false)) }
+for (let i = 0; i < +runs; i++) cold.push(await measure(true))
+for (let i = 0; i < 3; i++) await measure(false)
+for (let i = 0; i < +runs; i++) warm.push(await measure(false))
 console.log(JSON.stringify({ cold: show(cold), warm: show(warm) }))
 chrome.kill(); await sleep(400); rmSync(profile, { recursive: true, force: true })

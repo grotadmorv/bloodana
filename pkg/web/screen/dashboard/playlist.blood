@@ -1,0 +1,60 @@
+namespace web
+
+priv fn playlists_page(visit: Visit) -> http.Response needs { Access, dashboard.Store } fails { Problem } {
+    let playlists = dashboard.Store.playlists() catch { failure => fail from_store(failure) }
+    let items = [html"<li><span><strong>${item.name}</strong> <span class='meta'>every ${window.show_duration(item.every_ms)}, ${boards_in(item, visible_boards(visit)?).len()} dashboards</span></span>${link_button("Start", "/playlists/${segment(item.uid)}")}</li>" for item in playlists]
+    let list = if items.is_empty() {
+        empty_state("No playlist yet", "A playlist shows several dashboards one after the other, for a screen on a wall.", html.Html.empty())
+    } else { html"<ul class='list section'>$items</ul>" }
+    let form = if visit.person.role.reaches(.Editor) {
+        let choices = [choice(board.uid, board.title) for board in visible_boards(visit)?]
+        html"<section class='section narrow'><h2>New playlist</h2>${post_form(visit, "/playlists", html"""
+            ${input("Name", "name", "", required: true)}
+            ${input("Change every", "every", "30s", help: "For example 30s or 5m")}
+            ${select_many("Dashboards", "board", choices, [], help: "Hold Ctrl to choose several")}
+            ${input("And every dashboard tagged", "tags", "", help: "Separated by commas")}
+            <div class="actions"><button class="button main">Create</button></div>
+            """)}</section>"
+    } else { html.Html.empty() }
+    page(visit, Frame.of(.Dashboards, "Playlists"), html"${dashboard_tabs("/playlists")}$list$form")
+}
+
+priv fn boards_in(playlist: dashboard.Playlist, boards: [dashboard.Dashboard]) -> Vec<str> {
+    let uids: Vec<str> = []
+    for uid in playlist.dashboards { for board in boards { if board.uid == uid { uids.push(uid.clone()) } } }
+    for board in boards { if shares_tag(board.tags, playlist.tags) && !uids.contains(board.uid) { uids.push(board.uid.clone()) } }
+    uids
+}
+
+priv fn save_playlist(visit: Visit) -> http.Response needs { dashboard.Store, std.sys.Clock } fails { Problem } {
+    let name = visit.sent("name").trim()
+    if name.is_empty() { fail .Invalid { reason: "a playlist needs a name" } }
+    let every_ms = std.num.clamp(duration(visit.form, "every", "the pause", 30_000)?, SHORTEST_REFRESH_MS, LONGEST_REFRESH_MS)
+    let playlist = dashboard.Playlist {
+        uid: random_uid("pl"), name, every_ms, dashboards: values_of(visit.form, "board"), tags: words(visit.sent("tags"))
+    }
+    if playlist.dashboards.is_empty() && playlist.tags.is_empty() { fail .Invalid { reason: "choose at least one dashboard or tag" } }
+    dashboard.Store.save_playlist(playlist) catch { failure => fail from_store(failure) }
+    done("/playlists", .Created)
+}
+
+priv fn play(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
+    let uid = visit.slot(0)
+    let boards = visible_boards(visit)?
+    for item in dashboard.Store.playlists() ?? [] {
+        if item.uid != uid { continue }
+        let uids = boards_in(item, boards)
+        if uids.is_empty() { fail .Missing { what: "Every dashboard of this playlist" } }
+        let at = (std.num.parse_u64(visit.asked("at")) ?? 0) % uids.len()
+        let next = "/playlists/${segment(uid)}?at=${(at + 1) % uids.len()}"
+        for board in boards {
+            if board.uid != uids[at] { continue }
+            let lens = Lens { kiosk: true, ..Lens.read(visit, board) }
+            let site = Spot { path: "/d/${board.uid}", lens: lens.clone(), can_edit: false, live: true }
+            let head = html"<meta http-equiv='refresh' content='${std.num.max(item.every_ms / 1_000, 5)};url=$next'>"
+            let bar = html"<div class='bar'><h1>${board.title}</h1><div class='end'>${link_button("Next", next)}${link_button("Stop", "/playlists")}</div></div>"
+            return page(visit, Frame { head, bare: true, ..Frame.of(.Dashboards, board.title) }, html"$bar${grid(visit, board, site, resolve_all(board, lens))}")
+        }
+    }
+    fail .Missing { what: "This playlist" }
+}

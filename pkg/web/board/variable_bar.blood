@@ -1,0 +1,15 @@
+namespace web
+
+priv fn variable_fields(resolved: [Resolved]) -> html.Html {
+    html.each(resolved) { item => variable_field(item) }
+}
+
+priv fn variable_field(item: Resolved) -> html.Html {
+    let kept = item.variable
+    if kept.hide == .Everything || kept.kind == .Constant { return html.Html.empty() }
+    let name = "var-${kept.name}"
+    let label = if kept.label.is_empty() { kept.name.clone() } else { kept.label.clone() }
+    if kept.kind == .TextBox || kept.kind == .AdHoc { return input(label, name, std.text.join(item.values, ",")) }
+    let choices = item.options.clone()
+    if kept.multi { select_many(label, name, choices, item.picked) } else { select(label, name, choices, item.picked.get(0) ?? "") }
+}

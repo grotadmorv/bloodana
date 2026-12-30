@@ -1,0 +1,102 @@
+namespace web
+
+priv fn dashboard_settings(visit: Visit) -> http.Response needs { Access, dashboard.Store, source.Gateway } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    settings_page(visit, 200, board, visit.asked("tab"), "", board.version)
+}
+
+priv fn save_settings(visit: Visit) -> http.Response needs { Access, dashboard.Store, source.Gateway } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let tab = visit.sent("tab")
+    let based_on = std.num.parse_u64(visit.sent("based_on")) ?? 0
+    let step = read_step(visit.sent("step"))
+    let next = board.clone()
+    let trouble = ""
+    match tab {
+        "variables" => {
+            next.variables = rearranged(read_variables(visit.form), step, "v")
+            if step.verb == "add" { next.variables.push(blank_variable(next.variables.len())) }
+            trouble = variables_trouble(next.variables)
+        }
+        "annotations" => {
+            next.annotations = rearranged(read_annotation_queries(visit.form), step, "a")
+            if step.verb == "add" { next.annotations.push(blank_annotation_query(source.Gateway.sources())) }
+        }
+        "links" => {
+            next.links = rearranged(read_links(visit.form)?, step, "l")
+            if step.verb == "add" { next.links.push(blank_link()) }
+        }
+        _ => {
+            read_general(visit, mut next)
+            trouble = general_trouble(next, visit.now_ms)
+        }
+    }
+    if step.verb != "save" { return settings_page(visit, 200, next, tab, "", based_on) }
+    if !trouble.is_empty() { return settings_page(visit, 400, next, tab, trouble, based_on) }
+    if next.folder_uid != board.folder_uid { visit.wants(.Create, next.folder_uid)? }
+    try { let _ = save_board(visit, next, based_on, "Change settings")? } catch {
+        dashboard.StoreFailure.Conflict { version } => return settings_page(visit, 409, next, tab, conflict_text(version), version)
+        dashboard.StoreFailure.Refused { reason } => return settings_page(visit, 400, next, tab, reason, based_on)
+        failure => fail from_store(failure)
+    }
+    done("/d/${board.uid}", .Saved)
+}
+
+priv fn read_general(visit: Visit, mut board: dashboard.Dashboard) {
+    let form = visit.form
+    board.title = value_of(form, "title").trim()
+    board.description = value_of(form, "description").trim()
+    board.folder_uid = value_of(form, "folder")
+    board.tags = words(value_of(form, "tags"))
+    board.from = given(value_of(form, "from"), "", "now-6h")
+    board.to = given(value_of(form, "to"), "", "now")
+    board.refresh_ms = std.num.clamp(window.parse_duration(value_of(form, "refresh")) ?? 0, 0, LONGEST_REFRESH_MS)
+    board.offset_minutes = whole(form, "offset", 0, -840, 840)
+    board.editable = is_on(form, "editable")
+}
+
+priv fn general_trouble(board: dashboard.Dashboard, now_ms: i64) -> str {
+    if board.title.is_empty() { return "a dashboard needs a title" }
+    if read_range(board.from, board.to, board.offset_minutes, now_ms).is_none() { return "the time range cannot be read" }
+    ""
+}
+
+priv fn settings_page(visit: Visit, status: u16, board: dashboard.Dashboard, tab: str, reason: str, based_on: u64) -> http.Response
+    needs { dashboard.Store, source.Gateway } {
+    let path = "/d/${board.uid}/settings"
+    let items: Vec<(str, str)> = [("General", path.clone()), ("Variables", "$path?tab=variables"), ("Annotations", "$path?tab=annotations"), ("Links", "$path?tab=links")]
+    let current = if tab.is_empty() || tab == "general" { path.clone() } else { "$path?tab=$tab" }
+    let fields = match tab {
+        "variables" => html"<p class='quiet'>A variable is a menu at the top of the dashboard. Queries and titles use its value.</p>${variable_rows(board.variables, source.Gateway.sources())}"
+        "annotations" => html"<p class='quiet'>Each query adds its answers to the annotations of this dashboard.</p>${annotation_rows(board.annotations, source.Gateway.sources())}"
+        "links" => html"<p class='quiet'>Links appear next to the time range.</p>${link_rows(board.links, true)}"
+        _ => general_fields(board)
+    }
+    let form = html"""
+        ${hidden("tab", tab)}${hidden("based_on", "$based_on")}$fields
+        <div class="actions">${submit("Save", "save", "main")}${link_button("Cancel", "/d/${board.uid}")}</div>
+        """
+    page_with(visit, status, board_frame(board, "Settings"), html"${tabs("Settings", items, current)}${error_box(reason)}${post_form(visit, path, form)}")
+}
+
+priv fn folder_choices() -> Vec<Choice> needs { dashboard.Store } {
+    let choices: Vec<Choice> = [choice("", "No folder")]
+    for folder in dashboard.Store.folders() ?? [] { choices.push(choice(folder.uid, folder.title)) }
+    choices
+}
+
+priv fn general_fields(board: dashboard.Dashboard) -> html.Html needs { dashboard.Store } {
+    let refresh = if board.refresh_ms > 0 { window.show_duration(board.refresh_ms) } else { "" }
+    html"""
+        <div class="stack narrow">
+        ${input("Title", "title", board.title, required: true)}
+        ${area("Description", "description", board.description, 3)}
+        ${select("Folder", "folder", folder_choices(), board.folder_uid)}
+        ${input("Tags", "tags", commas(board.tags), help: "Separated by commas")}
+        <div class="row">${input("From", "from", board.from, help: "For example now-6h")}${input("To", "to", board.to)}</div>
+        <div class="row">${input("Refresh every", "refresh", refresh, help: "For example 30s. Empty: never")}
+        ${number("Minutes from UTC", "offset", "${board.offset_minutes}", help: "60 for UTC+1")}</div>
+        ${check("Allow editing", "editable", board.editable)}
+        </div>
+        """
+}

@@ -1,0 +1,38 @@
+namespace web
+
+priv fn blank_annotation_query(configs: [source.Config]) -> dashboard.AnnotationQuery {
+    dashboard.AnnotationQuery {
+        name: "Events", enabled: true, color: .Blue
+        query: source.Query { format: .Table, ..source.Query.new("Anno", default_source(configs), "") }
+    }
+}
+
+priv fn annotation_rows(items: [dashboard.AnnotationQuery], configs: [source.Config]) -> html.Html {
+    let rows: Vec<html.Html> = []
+    for at in 0..items.len() {
+        let item = items[at].clone()
+        rows.push(html"""
+            <div class="block"><div class="block-head"><h3>${item.name}</h3>${row_buttons("a", at, items.len(), item.name)}</div>
+            <div class="row">${input("Name", "a$at.name", item.name)}
+            ${select("Source", "a$at.source", source_choices(configs, item.query.source_uid), item.query.source_uid)}
+            ${select("Color", "a$at.color", color_choices(), item.color.name())}</div>
+            ${area("Query", "a$at.text", item.query.text, 2)}
+            ${check("Active", "a$at.enabled", item.enabled)}
+            </div>
+            """)
+    }
+    html"${hidden("a", "${items.len()}")}$rows${submit("Add a query", "add-a-0")}"
+}
+
+priv fn read_annotation_queries(form: [(str, str)]) -> Vec<dashboard.AnnotationQuery> {
+    let items: Vec<dashboard.AnnotationQuery> = []
+    for at in 0..count_of(form, "a") {
+        let query = source.Query.new("Anno", value_of(form, "a$at.source"), value_of(form, "a$at.text"))
+        query.format = .Table
+        items.push(dashboard.AnnotationQuery {
+            name: given(value_of(form, "a$at.name"), "", "Events"), enabled: is_on(form, "a$at.enabled")
+            color: display.Color.from_name(value_of(form, "a$at.color")) ?? .Blue, query
+        })
+    }
+    items
+}

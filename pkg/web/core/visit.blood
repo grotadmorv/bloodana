@@ -1,0 +1,43 @@
+namespace web
+
+pub struct Visit {
+    page: Page
+    path: str
+    slots: Vec<str>
+    query: Vec<(str, str)>
+    form: Vec<(str, str)>
+    person: Person
+    token: str
+    nonce: str
+    now_ms: i64
+}
+
+pub fn Visit.slot(visit: Visit, at: u64) -> str {
+    if at < visit.slots.len() { visit.slots[at].clone() } else { "" }
+}
+
+pub fn Visit.slot_id(visit: Visit, at: u64) -> u64 fails { Problem } {
+    std.num.parse_u64(visit.slot(at)) catch { _ => fail .Missing { what: "This page" } }
+}
+
+pub fn Visit.asked(visit: Visit, name: str) -> str { value_of(visit.query, name) }
+
+pub fn Visit.sent(visit: Visit, name: str) -> str { value_of(visit.form, name) }
+
+pub fn Visit.has_sent(visit: Visit, name: str) -> bool {
+    for pair in visit.form { if pair.0 == name { return true } }
+    false
+}
+
+pub fn Visit.wants(visit: Visit, deed: Deed, folder_uid: str) needs { Access } fails { Problem } {
+    if !Access.may(visit.person, deed, folder_uid) { fail .Forbidden }
+}
+
+priv fn value_of(pairs: [(str, str)], name: str) -> str {
+    for pair in pairs { if pair.0 == name { return pair.1.clone() } }
+    ""
+}
+
+priv fn values_of(pairs: [(str, str)], name: str) -> Vec<str> {
+    [pair.1.clone() for pair in pairs if pair.0 == name]
+}

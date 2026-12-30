@@ -1,0 +1,26 @@
+namespace web
+
+priv fn dashboard_json(visit: Visit) -> http.Response needs { Access, Documents, dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .View)?
+    json_page(visit, 200, board, Documents.write(board), "")
+}
+
+priv fn save_json(visit: Visit) -> http.Response needs { Access, Documents, dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let text = visit.sent("json")
+    let read = Documents.read(text) catch { Unreadable { reason } => return json_page(visit, 400, board, text, reason) }
+    if read.folder_uid != board.folder_uid { visit.wants(.Create, read.folder_uid)? }
+    let next = dashboard.Dashboard { uid: board.uid.clone(), ..read }
+    let _ = save_board(visit, next, read.version, "Edit JSON") catch {
+        dashboard.StoreFailure.Conflict { version } => return json_page(visit, 409, board, text, "someone else saved version $version. Change \"version\" to $version to save on top of it")
+        dashboard.StoreFailure.Refused { reason } => return json_page(visit, 400, board, text, reason)
+        failure => fail from_store(failure)
+    }
+    done("/d/${board.uid}", .Saved)
+}
+
+priv fn json_page(visit: Visit, status: u16, board: dashboard.Dashboard, text: str, reason: str) -> http.Response {
+    let can_edit = board.editable && visit.person.role.reaches(.Editor)
+    let save = if can_edit { html"<div class='actions'>${submit("Save", "save", "main")}${link_button("Cancel", "/d/${board.uid}")}</div>" } else { html.Html.empty() }
+    page_with(visit, status, board_frame(board, "JSON"), html"${error_box(reason)}${post_form(visit, "/d/${board.uid}/json", html"${area("The whole dashboard", "json", text, 32)}$save")}")
+}

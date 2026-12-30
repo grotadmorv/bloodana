@@ -1,0 +1,102 @@
+namespace web
+
+priv fn show(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
+    match visit.page {
+        .Stylesheet => asset("text/css; charset=utf-8", stylesheet())
+        .Icon => asset("image/svg+xml", ICON.clone())
+        .LoginForm => login_page(visit, "")
+        .Login | .Logout => redirect("/")
+        .Home => home(visit)?
+        .Dashboards => dashboards_page(visit)?
+        .NewDashboard => new_dashboard(visit)
+        .CreateDashboard => create_dashboard(visit)?
+        .SaveFolder => save_folder(visit)?
+        .DeleteFolder => delete_folder(visit)?
+        .Playlists => playlists_page(visit)?
+        .SavePlaylist => save_playlist(visit)?
+        .Play => play(visit)?
+        .Library => library_page(visit)?
+        .ImportForm => import_form(visit)
+        .ReviewImport => review_import(visit)
+        .SaveImport => save_import(visit)?
+        .Explore => explore(visit)
+        .ExploreToDashboard => explore_to_dashboard(visit)?
+        .Sources => sources_page(visit)
+        .NewSource => new_source(visit)
+        .EditSource => edit_source(visit)?
+        .SaveSource => save_source(visit)?
+        .TestSource => test_source(visit)?
+        .DeleteSource => delete_source(visit)?
+        .People => people_page(visit)
+        .SavePerson => save_person(visit)
+        .RemovePerson => remove_person(visit)?
+        .Teams => teams_page(visit)
+        .SaveTeam => save_team(visit)
+        .RemoveTeam => remove_team(visit)?
+        .Robots => robots_page(visit)
+        .SaveRobot => save_robot(visit)
+        .RemoveRobot => remove_robot(visit)?
+        .AddKey => add_key(visit)?
+        .RemoveKey => remove_key(visit)?
+        .Rules | .NewRule | .EditRule | .SaveRule | .DeleteRule | .PauseRule | .Contacts | .EditContact | .SaveContact | .DeleteContact
+            | .Policies | .SavePolicies | .Silences | .AddSilence | .EndSilence | .Timings | .SaveTiming | .DeleteTiming | .AlertHistory => show_alerts(visit)?
+        _ => show_board(visit)?
+    }
+}
+
+priv fn show_alerts(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
+    match visit.page {
+        .NewRule => new_rule(visit)
+        .EditRule => edit_rule(visit)?
+        .SaveRule => save_rule(visit)?
+        .DeleteRule => delete_rule(visit)?
+        .PauseRule => pause_rule(visit)?
+        .Contacts => contacts_page(visit)
+        .EditContact => edit_contact(visit)?
+        .SaveContact => save_contact(visit)?
+        .DeleteContact => delete_contact(visit)?
+        .Policies => policies_page(visit)
+        .SavePolicies => save_policies(visit)?
+        .Silences => silences_page(visit)
+        .AddSilence => add_silence(visit)?
+        .EndSilence => end_silence(visit)?
+        .Timings => timings_page(visit)
+        .SaveTiming => save_timing(visit)?
+        .DeleteTiming => delete_timing(visit)?
+        .AlertHistory => alert_history(visit)
+        _ => rules_page(visit)
+    }
+}
+
+priv fn show_board(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
+    match visit.page {
+        .ViewDashboard => view_dashboard(visit)?
+        .ViewPanel => view_panel(visit)?
+        .InspectPanel => inspect_panel(visit)?
+        .PanelCsv => panel_csv(visit)?
+        .EditPanel => edit_panel(visit)?
+        .ChangePanel => change_panel(visit)?
+        .Gallery => gallery(visit)?
+        .AddPanel => add_panel(visit)?
+        .DuplicatePanel => duplicate_panel(visit)?
+        .RemovePanel => remove_panel(visit)?
+        .Arrange => arrange(visit)?
+        .SaveArrangement => save_arrangement(visit)?
+        .DashboardSettings => dashboard_settings(visit)?
+        .SaveSettings => save_settings(visit)?
+        .DashboardJson => dashboard_json(visit)?
+        .SaveJson => save_json(visit)?
+        .Versions => versions_page(visit)?
+        .CompareVersions => compare_versions(visit)?
+        .RestoreVersion => restore_version(visit)?
+        .Share => share_page(visit)?
+        .TakeSnapshot => take_snapshot(visit)?
+        .ViewSnapshot => view_snapshot(visit)?
+        .Annotate => annotate(visit)?
+        .RemoveAnnotation => remove_annotation(visit)?
+        .CopyDashboard => copy_dashboard(visit)?
+        .ConfirmDelete => confirm_delete(visit)?
+        .DeleteDashboard => delete_dashboard(visit)?
+        _ => fail .Missing { what: "This page" }
+    }
+}

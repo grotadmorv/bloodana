@@ -1,0 +1,109 @@
+namespace web
+
+@derive(Copy, Eq, Show)
+pub enum Page {
+    Stylesheet, Icon, Home, LoginForm, Login, Logout
+    Dashboards, NewDashboard, CreateDashboard, SaveFolder, DeleteFolder, Playlists, SavePlaylist, Play, Library
+    ViewDashboard, ViewPanel, InspectPanel, PanelCsv, EditPanel, ChangePanel, Gallery, AddPanel, DuplicatePanel, RemovePanel
+    Arrange, SaveArrangement, DashboardSettings, SaveSettings, DashboardJson, SaveJson, Versions, CompareVersions, RestoreVersion
+    Share, TakeSnapshot, ViewSnapshot, Annotate, RemoveAnnotation, CopyDashboard, ConfirmDelete, DeleteDashboard
+    Explore, ExploreToDashboard
+    Rules, NewRule, EditRule, SaveRule, DeleteRule, PauseRule, Contacts, EditContact, SaveContact, DeleteContact
+    Policies, SavePolicies, Silences, AddSilence, EndSilence, Timings, SaveTiming, DeleteTiming, AlertHistory
+    Sources, NewSource, EditSource, SaveSource, TestSource, DeleteSource
+    People, SavePerson, RemovePerson, Teams, SaveTeam, RemoveTeam, Robots, SaveRobot, RemoveRobot, AddKey, RemoveKey
+    ImportForm, ReviewImport, SaveImport
+}
+
+pub struct Way {
+    method: http.Method
+    path: str
+    page: Page
+    least: Role
+}
+
+priv const WAYS: [Way; 83] = [
+    Way { method: .Get, path: "/app.css", page: .Stylesheet, least: .Nobody }
+    Way { method: .Get, path: "/icon.svg", page: .Icon, least: .Nobody }
+    Way { method: .Get, path: "/login", page: .LoginForm, least: .Nobody }
+    Way { method: .Post, path: "/login", page: .Login, least: .Nobody }
+    Way { method: .Post, path: "/logout", page: .Logout, least: .Nobody }
+    Way { method: .Get, path: "/", page: .Home, least: .Viewer }
+    Way { method: .Get, path: "/dashboards", page: .Dashboards, least: .Viewer }
+    Way { method: .Get, path: "/dashboards/new", page: .NewDashboard, least: .Editor }
+    Way { method: .Post, path: "/dashboards", page: .CreateDashboard, least: .Editor }
+    Way { method: .Post, path: "/folders", page: .SaveFolder, least: .Editor }
+    Way { method: .Post, path: "/folders/{uid}/delete", page: .DeleteFolder, least: .Editor }
+    Way { method: .Get, path: "/playlists", page: .Playlists, least: .Viewer }
+    Way { method: .Post, path: "/playlists", page: .SavePlaylist, least: .Editor }
+    Way { method: .Get, path: "/playlists/{uid}", page: .Play, least: .Viewer }
+    Way { method: .Get, path: "/library", page: .Library, least: .Viewer }
+    Way { method: .Get, path: "/import", page: .ImportForm, least: .Editor }
+    Way { method: .Post, path: "/import/review", page: .ReviewImport, least: .Editor }
+    Way { method: .Post, path: "/import", page: .SaveImport, least: .Editor }
+    Way { method: .Get, path: "/d/{uid}", page: .ViewDashboard, least: .Viewer }
+    Way { method: .Get, path: "/d/{uid}/panels/{id}", page: .ViewPanel, least: .Viewer }
+    Way { method: .Get, path: "/d/{uid}/panels/{id}/inspect", page: .InspectPanel, least: .Viewer }
+    Way { method: .Get, path: "/d/{uid}/panels/{id}/data.csv", page: .PanelCsv, least: .Viewer }
+    Way { method: .Get, path: "/d/{uid}/panels/{id}/edit", page: .EditPanel, least: .Editor }
+    Way { method: .Post, path: "/d/{uid}/panels/{id}/edit", page: .ChangePanel, least: .Editor }
+    Way { method: .Post, path: "/d/{uid}/panels/{id}/duplicate", page: .DuplicatePanel, least: .Editor }
+    Way { method: .Post, path: "/d/{uid}/panels/{id}/remove", page: .RemovePanel, least: .Editor }
+    Way { method: .Get, path: "/d/{uid}/add", page: .Gallery, least: .Editor }
+    Way { method: .Post, path: "/d/{uid}/add", page: .AddPanel, least: .Editor }
+    Way { method: .Get, path: "/d/{uid}/arrange", page: .Arrange, least: .Editor }
+    Way { method: .Post, path: "/d/{uid}/arrange", page: .SaveArrangement, least: .Editor }
+    Way { method: .Get, path: "/d/{uid}/settings", page: .DashboardSettings, least: .Editor }
+    Way { method: .Post, path: "/d/{uid}/settings", page: .SaveSettings, least: .Editor }
+    Way { method: .Get, path: "/d/{uid}/json", page: .DashboardJson, least: .Viewer }
+    Way { method: .Post, path: "/d/{uid}/json", page: .SaveJson, least: .Editor }
+    Way { method: .Get, path: "/d/{uid}/versions", page: .Versions, least: .Editor }
+    Way { method: .Get, path: "/d/{uid}/versions/compare", page: .CompareVersions, least: .Editor }
+    Way { method: .Post, path: "/d/{uid}/versions/restore", page: .RestoreVersion, least: .Editor }
+    Way { method: .Get, path: "/d/{uid}/share", page: .Share, least: .Viewer }
+    Way { method: .Post, path: "/d/{uid}/snapshots", page: .TakeSnapshot, least: .Editor }
+    Way { method: .Get, path: "/snapshots/{key}", page: .ViewSnapshot, least: .Viewer }
+    Way { method: .Post, path: "/d/{uid}/annotations", page: .Annotate, least: .Editor }
+    Way { method: .Post, path: "/d/{uid}/annotations/{id}/remove", page: .RemoveAnnotation, least: .Editor }
+    Way { method: .Post, path: "/d/{uid}/copy", page: .CopyDashboard, least: .Editor }
+    Way { method: .Get, path: "/d/{uid}/delete", page: .ConfirmDelete, least: .Editor }
+    Way { method: .Post, path: "/d/{uid}/delete", page: .DeleteDashboard, least: .Editor }
+    Way { method: .Get, path: "/explore", page: .Explore, least: .Editor }
+    Way { method: .Post, path: "/explore/add", page: .ExploreToDashboard, least: .Editor }
+    Way { method: .Get, path: "/alerts", page: .Rules, least: .Viewer }
+    Way { method: .Get, path: "/alerts/new", page: .NewRule, least: .Editor }
+    Way { method: .Post, path: "/alerts/rules", page: .SaveRule, least: .Editor }
+    Way { method: .Get, path: "/alerts/rules/{uid}", page: .EditRule, least: .Editor }
+    Way { method: .Post, path: "/alerts/rules/{uid}/delete", page: .DeleteRule, least: .Editor }
+    Way { method: .Post, path: "/alerts/rules/{uid}/pause", page: .PauseRule, least: .Editor }
+    Way { method: .Get, path: "/alerts/contacts", page: .Contacts, least: .Editor }
+    Way { method: .Post, path: "/alerts/contacts", page: .SaveContact, least: .Editor }
+    Way { method: .Get, path: "/alerts/contacts/{uid}", page: .EditContact, least: .Editor }
+    Way { method: .Post, path: "/alerts/contacts/{uid}/delete", page: .DeleteContact, least: .Editor }
+    Way { method: .Get, path: "/alerts/policies", page: .Policies, least: .Editor }
+    Way { method: .Post, path: "/alerts/policies", page: .SavePolicies, least: .Editor }
+    Way { method: .Get, path: "/alerts/silences", page: .Silences, least: .Viewer }
+    Way { method: .Post, path: "/alerts/silences", page: .AddSilence, least: .Editor }
+    Way { method: .Post, path: "/alerts/silences/{id}/end", page: .EndSilence, least: .Editor }
+    Way { method: .Get, path: "/alerts/timings", page: .Timings, least: .Editor }
+    Way { method: .Post, path: "/alerts/timings", page: .SaveTiming, least: .Editor }
+    Way { method: .Post, path: "/alerts/timings/delete", page: .DeleteTiming, least: .Editor }
+    Way { method: .Get, path: "/alerts/history", page: .AlertHistory, least: .Viewer }
+    Way { method: .Get, path: "/connections", page: .Sources, least: .Editor }
+    Way { method: .Get, path: "/connections/new", page: .NewSource, least: .Admin }
+    Way { method: .Post, path: "/connections", page: .SaveSource, least: .Admin }
+    Way { method: .Get, path: "/connections/{uid}", page: .EditSource, least: .Admin }
+    Way { method: .Post, path: "/connections/{uid}/test", page: .TestSource, least: .Admin }
+    Way { method: .Post, path: "/connections/{uid}/delete", page: .DeleteSource, least: .Admin }
+    Way { method: .Get, path: "/admin", page: .People, least: .Admin }
+    Way { method: .Post, path: "/admin/people", page: .SavePerson, least: .Admin }
+    Way { method: .Post, path: "/admin/people/{id}/remove", page: .RemovePerson, least: .Admin }
+    Way { method: .Get, path: "/admin/teams", page: .Teams, least: .Admin }
+    Way { method: .Post, path: "/admin/teams", page: .SaveTeam, least: .Admin }
+    Way { method: .Post, path: "/admin/teams/{id}/remove", page: .RemoveTeam, least: .Admin }
+    Way { method: .Get, path: "/admin/accounts", page: .Robots, least: .Admin }
+    Way { method: .Post, path: "/admin/accounts", page: .SaveRobot, least: .Admin }
+    Way { method: .Post, path: "/admin/accounts/{id}/remove", page: .RemoveRobot, least: .Admin }
+    Way { method: .Post, path: "/admin/accounts/{id}/keys", page: .AddKey, least: .Admin }
+    Way { method: .Post, path: "/admin/accounts/{id}/keys/{key}/remove", page: .RemoveKey, least: .Admin }
+]

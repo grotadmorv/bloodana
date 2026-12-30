@@ -1,0 +1,78 @@
+namespace web
+
+priv fn import_form(visit: Visit) -> http.Response { import_page(visit, 200, "", "") }
+
+priv fn import_page(visit: Visit, status: u16, text: str, reason: str) -> http.Response {
+    let form = html"""
+        ${area("Dashboard JSON", "json", text, 20, help: "Paste a dashboard exported from Grafana or from Bloodana")}
+        <div class="actions"><button class="button main">Review</button></div>
+        """
+    let intro = html"<p class='quiet section'>In Grafana, open the dashboard, choose Export, then copy the JSON here. You will see what changes before anything is saved.</p>"
+    page_with(visit, status, Frame.of(.Dashboards, "Import"), html"${dashboard_tabs("/import")}${error_box(reason)}$intro${post_form(visit, "/import/review", form)}")
+}
+
+priv fn read_import(text: str) -> Imported needs { Documents } fails { Unreadable } {
+    if (try Documents.read(text)) is .Ok(board) { return Imported { dashboard: board, warnings: [] } }
+    Documents.read_foreign(text)?
+}
+
+priv fn sources_used(board: dashboard.Dashboard) -> Vec<str> {
+    let uids: Vec<str> = []
+    for panel in board.panels {
+        for query in panel.queries { if query.operation.is_none() && !uids.contains(query.source_uid) { uids.push(query.source_uid.clone()) } }
+    }
+    for item in board.variables { if item.kind == .Query && !uids.contains(item.source_uid) { uids.push(item.source_uid.clone()) } }
+    uids
+}
+
+priv fn review_import(visit: Visit) -> http.Response needs { Documents, dashboard.Store, source.Gateway } {
+    let text = visit.sent("json")
+    let read = read_import(text) catch { Unreadable { reason } => return import_page(visit, 400, text, reason) }
+    let board = read.dashboard
+    let configs = source.Gateway.sources()
+    let used = sources_used(board)
+    let maps: Vec<html.Html> = []
+    for at in 0..std.num.min(used.len(), MOST_ROWS) {
+        let uid = used[at].clone()
+        let known = [config.uid.clone() for config in configs].contains(uid)
+        let label = if uid.is_empty() { "The default source" } else { "Source $uid" }
+        maps.push(html"${hidden("from$at", uid)}${select(label, "to$at", source_choices(configs, ""), if known { uid } else { default_source(configs) })}")
+    }
+    let warnings = if read.warnings.is_empty() { html"<p class='notice good'>Everything in this file is understood.</p>" } else {
+        let lines = [html"<li>$warning</li>" for warning in read.warnings]
+        html"<section class='section'><h2>What will differ</h2><ul class='list'>$lines</ul></section>"
+    }
+    let form = html"""
+        <input type="hidden" name="json" value="$text">${hidden("maps", "${used.len()}")}
+        ${input("Title", "title", board.title, required: true)}${select("Folder", "folder", folder_choices(), "")}
+        <h2>Data sources</h2>$maps
+        <div class="actions"><button class="button main">Import ${board.panels.len()} panels</button>${link_button("Start again", "/import")}</div>
+        """
+    page(visit, Frame { trail: [("Dashboards", "/dashboards"), ("Import", "/import")], ..Frame.of(.Dashboards, "Review ${board.title}") }, html"$warnings<div class='narrow'>${post_form(visit, "/import", form)}</div>")
+}
+
+priv fn save_import(visit: Visit) -> http.Response needs { Access, Documents, dashboard.Store, std.sys.Clock } fails { Problem } {
+    let text = visit.sent("json")
+    let read = read_import(text) catch { Unreadable { reason } => return import_page(visit, 400, text, reason) }
+    let folder_uid = visit.sent("folder")
+    visit.wants(.Create, folder_uid)?
+    let board = dashboard.Dashboard {
+        uid: random_uid("d"), title: given(visit.sent("title"), read.dashboard.title, "Imported"), folder_uid, version: 0, editable: true, ..read.dashboard
+    }
+    board.panels = settled(board.panels)
+    let swaps: Vec<(str, str)> = [(visit.sent("from$at"), visit.sent("to$at")) for at in 0..count_of(visit.form, "maps")]
+    for panel in mut board.panels {
+        for query in mut panel.queries { if query.operation.is_none() { query.source_uid = swapped(swaps, query.source_uid) } }
+    }
+    for item in mut board.variables { if item.kind == .Query { item.source_uid = swapped(swaps, item.source_uid) } }
+    let saved = save_board(visit, board, 0, "Import") catch {
+        dashboard.StoreFailure.Refused { reason } => return import_page(visit, 400, text, reason)
+        failure => fail from_store(failure)
+    }
+    done("/d/${saved.uid}", .Imported)
+}
+
+priv fn swapped(swaps: [(str, str)], uid: str) -> str {
+    for swap in swaps { if swap.0 == uid { return if swap.1.is_empty() { uid.clone() } else { swap.1.clone() } } }
+    uid.clone()
+}

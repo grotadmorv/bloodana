@@ -1,0 +1,47 @@
+namespace web
+
+@derive(Copy, Eq, Show)
+pub enum Notice { Saved, Created, Deleted, Restored, Copied, Imported, Sent, Paused, Resumed, Ended, Removed, Added }
+
+pub fn Notice.all() -> Vec<Notice> {
+    [.Saved, .Created, .Deleted, .Restored, .Copied, .Imported, .Sent, .Paused, .Resumed, .Ended, .Removed, .Added]
+}
+
+pub fn Notice.name(notice: Notice) -> str {
+    match notice {
+        .Saved => "saved"
+        .Created => "created"
+        .Deleted => "deleted"
+        .Restored => "restored"
+        .Copied => "copied"
+        .Imported => "imported"
+        .Sent => "sent"
+        .Paused => "paused"
+        .Resumed => "resumed"
+        .Ended => "ended"
+        .Removed => "removed"
+        .Added => "added"
+    }
+}
+
+pub fn Notice.text(notice: Notice) -> str {
+    match notice {
+        .Saved => "Changes saved."
+        .Created => "Created. You can start editing."
+        .Deleted => "Deleted."
+        .Restored => "The older version is back. The previous one stays in the history."
+        .Copied => "This is your copy. The original has not changed."
+        .Imported => "Dashboard imported."
+        .Sent => "Test message sent. Check that it arrived."
+        .Paused => "Rule paused. It is no longer checked."
+        .Resumed => "Rule resumed."
+        .Ended => "Silence ended. Notifications can go out again."
+        .Removed => "Removed."
+        .Added => "Added."
+    }
+}
+
+priv fn notice_named(name: str) -> str {
+    for notice in Notice.all() { if notice.name() == name { return notice.text() } }
+    ""
+}

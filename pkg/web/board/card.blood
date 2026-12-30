@@ -1,0 +1,84 @@
+namespace web
+
+pub struct Spot {
+    path: str
+    lens: Lens
+    can_edit: bool
+    live: bool
+}
+
+priv fn panel_card(visit: Visit, drawn: Drawn, site: Spot, mark: str, body: html.Html) -> html.Html {
+    let panel = drawn.panel
+    let look = if panel.transparent { "clear" } else { "" }
+    let low = if panel.place.h <= 5 { "low" } else { "" }
+    let here = site.lens.address("${site.path}/panels/${panel.id}", [])
+    let title = if site.live { html"<a href='$here'>${panel.title}</a>" } else { html"${panel.title}" }
+    let about = if panel.description.is_empty() { html.Html.empty() } else { about_panel(panel.description) }
+    let menu = if site.live { panel_menu(visit, panel, site) } else { html.Html.empty() }
+    let troubles = [html"<p class='panel-note' role='alert'>$reason</p>" for reason in drawn.troubles]
+    html"""
+        <section class="panel $look $low" id="$mark" aria-label="${panel.title}">
+        <header><h2 title="${panel.title}">$title</h2>${own_time_badge(panel)}$about$menu</header>
+        $troubles
+        <div class="panel-body">$body</div>
+        ${panel_links(panel, site.lens)}
+        </section>
+        """
+}
+
+priv fn about_panel(text: str) -> html.Html {
+    html"""
+        <details class="menu"><summary aria-label="About this panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1.200 15h-2.400v-6.500h2.400zm0-8.600h-2.400V6h2.400z"/></svg></summary>
+        <div><p>$text</p></div></details>
+        """
+}
+
+priv fn own_time_badge(panel: dashboard.Panel) -> html.Html {
+    let parts: Vec<str> = []
+    if !panel.time_from.is_empty() { parts.push("last ${panel.time_from.replace("now-", "")}") }
+    if !panel.time_shift.is_empty() { parts.push("${panel.time_shift} earlier") }
+    if parts.is_empty() { html.Html.empty() } else { badge(std.text.join(parts, ", "), "") }
+}
+
+priv fn panel_menu(visit: Visit, panel: dashboard.Panel, site: Spot) -> html.Html {
+    let base = "${site.path}/panels/${panel.id}"
+    let edits = if site.can_edit {
+        html"""
+            <li><a href="$base/edit">Edit</a></li>
+            <li><a href="${explore_address(panel, site.lens)}">Explore</a></li>
+            <li>${post_button(visit, "$base/duplicate", "Duplicate", "plain", [])}</li>
+            <li>${post_button(visit, "$base/remove", "Remove", "plain", [])}</li>
+            """
+    } else { html.Html.empty() }
+    html"""
+        <details class="menu"><summary aria-label="Menu of ${panel.title}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></summary>
+        <div><ul><li><a href="${site.lens.address(base, [])}">Enlarge</a></li>
+        <li><a href="${site.lens.address("$base/inspect", [])}">Inspect data</a></li>
+        $edits</ul></div></details>
+        """
+}
+
+priv fn panel_links(panel: dashboard.Panel, lens: Lens) -> html.Html {
+    if panel.links.is_empty() { return html.Html.empty() }
+    let links = [link_to(link, lens, "") for link in panel.links]
+    html"<nav class='panel-links' aria-label='Links of ${panel.title}'>$links</nav>"
+}
+
+priv fn link_to(link: dashboard.Link, lens: Lens, look: str) -> html.Html {
+    let pairs: Vec<(str, str)> = []
+    for pair in lens.pairs() {
+        let is_time = pair.0 == "from" || pair.0 == "to"
+        if (is_time && link.keeps_time) || (pair.0.starts_with("var-") && link.keeps_variables) { pairs.push(pair.clone()) }
+    }
+    let title = if link.title.is_empty() { link.url.clone() } else { link.title.clone() }
+    let tab = html.attr_if("target", "_blank", link.new_tab)
+    html"<a class='$look' href='${address(link.url, pairs)}' $tab rel='noopener noreferrer'>$title</a>"
+}
+
+priv fn explore_address(panel: dashboard.Panel, lens: Lens) -> str {
+    let pairs: Vec<(str, str)> = [("from", lens.from.clone()), ("to", lens.to.clone())]
+    if panel.queries.is_empty() { return address("/explore", pairs) }
+    pairs.push(("source", panel.queries[0].source_uid.clone()))
+    pairs.push(("q", panel.queries[0].text.clone()))
+    address("/explore", pairs)
+}

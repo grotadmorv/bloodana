@@ -1,0 +1,112 @@
+namespace web
+
+priv const KINDS: [(str, str); 4] = [("time", "Time"), ("number", "Number"), ("text", "Text"), ("truth", "Yes or no")]
+
+priv fn kind_name(kind: frame.Kind) -> str {
+    match kind {
+        .Time => "time"
+        .Number => "number"
+        .Text => "text"
+        .Truth => "truth"
+    }
+}
+
+priv fn kind_named(name: str) -> frame.Kind {
+    match name {
+        "time" => .Time
+        "text" => .Text
+        "truth" => .Truth
+        _ => .Number
+    }
+}
+
+priv fn calculation_choices() -> Vec<Choice> { [choice(item.name(), item.title()) for item in frame.Calculation.all()] }
+
+priv fn commas(items: Vec<str>) -> str { std.text.join(items, ", ") }
+
+priv fn calculation_names(items: [frame.Calculation]) -> Vec<str> { [item.name() for item in items] }
+
+priv fn transform_rows(transforms: [transform.Transform]) -> html.Html {
+    let rows: Vec<html.Html> = []
+    for at in 0..transforms.len() {
+        let kind = transform_kind(transforms[at])
+        let label = transform_label(kind)
+        rows.push(html"""
+            <div class="block"><div class="block-head"><h3>${at + 1}. $label</h3>${row_buttons("t", at, transforms.len(), label)}</div>
+            ${hidden("t$at.kind", kind)}${transform_fields(transforms[at], "t$at")}</div>
+            """)
+    }
+    html"${hidden("t", "${transforms.len()}")}$rows"
+}
+
+priv fn transform_fields(chosen: transform.Transform, name: str) -> html.Html {
+    match chosen {
+        .Calculate { calculation } => calculate_fields(calculation, name)
+        .Convert { field, kind } => html"<div class='row'>${input("Field", "$name.field", field)}${select("Becomes", "$name.to", pairs_to_choices(KINDS), kind_name(kind))}</div>"
+        .ExtractFields { field, keep } => html"${input("Field", "$name.field", field)}${check("Keep the original field", "$name.keep", keep)}"
+        .FilterBySource { pattern } => input("Keep queries", "$name.pattern", pattern, help: "A regular expression, for example A|B")
+        .FilterByValue { conditions, all, exclude } => row_condition_fields(conditions, all, exclude, name)
+        .FilterFields { pattern, names } => html"${input("Names", "$name.names", commas(names), help: "Separated by commas")}${input("Or pattern", "$name.pattern", pattern)}"
+        .GroupBy { keys, aggregates } => {
+            let lines = std.text.join(["${item.field}: ${commas(calculation_names(item.calculations))}" for item in aggregates], "\n")
+            html"${input("Group by", "$name.names", commas(keys))}${area("Calculations", "$name.lines", lines, 3, help: "One field per line, for example Value: mean, max")}"
+        }
+        .GroupToMatrix { column, row, cell } => html"<div class='row'>${input("Columns from", "$name.column", column)}${input("Rows from", "$name.row", row)}${input("Cells from", "$name.cell", cell)}</div>"
+        .Histogram { size, offset, combine } => html"<div class='row'>${number("Bucket size", "$name.size", shown(size), help: "Empty: automatic")}${number("Offset", "$name.offset", display.show_number(offset, .None))}</div>${check("Combine every series", "$name.keep", combine)}"
+        .JoinByField { field, mode } => html"<div class='row'>${input("Field", "$name.field", field)}${select("Keep", "$name.mode", [choice("outer", "Every row"), choice("inner", "Rows found everywhere")], if mode == .Inner { "inner" } else { "outer" })}</div>"
+        .LabelsToFields { mode, value_label } => html"<div class='row'>${select("Labels become", "$name.mode", [choice("columns", "Columns"), choice("rows", "Rows")], if mode == .Rows { "rows" } else { "columns" })}${input("Name values after", "$name.field", value_label)}</div>"
+        .Limit { rows } => number("Rows", "$name.rows", "$rows")
+        .Organize { order, hidden: concealed, renames } => {
+            let lines = std.text.join(["${item.field} = ${item.to}" for item in renames], "\n")
+            html"${input("Order", "$name.names", commas(order))}${input("Hide", "$name.hidden", commas(concealed))}${area("Rename", "$name.lines", lines, 3, help: "One per line, for example Value = CPU")}"
+        }
+        .PartitionByValues { keys } => input("Fields", "$name.names", commas(keys))
+        .Reduce { calculations, keep_shape } => html"${select_many("Calculations", "$name.calculations", calculation_choices(), calculation_names(calculations))}${check("Keep the fields as columns", "$name.keep", keep_shape)}"
+        .RenameByRegex { pattern, template } => html"<div class='row'>${input("Match", "$name.pattern", pattern)}${input("Replace with", "$name.template", template, help: "$$1 is the first group")}</div>"
+        .RowsToFields { name: from, value } => html"<div class='row'>${input("Names from", "$name.column", from)}${input("Values from", "$name.cell", value)}</div>"
+        .SortBy { key } => html"${input("Field", "$name.field", key.field)}${check("Largest first", "$name.keep", key.descending)}"
+        .Trendline { degree, points } => html"<div class='row'>${number("Degree", "$name.degree", "$degree", help: "1 is a straight line")}${number("Points", "$name.rows", "$points")}</div>"
+        .Concatenate | .Merge | .SeriesToRows | .Transpose => html"<p class='quiet'>Nothing to set.</p>"
+    }
+}
+
+priv const CONDITIONS: [(str, str); 12] = [
+    ("null", "is empty"), ("not_null", "is not empty"), ("equal", "equals"), ("not_equal", "differs from"), ("regex", "matches the pattern")
+    ("contains", "contains"), ("not_contains", "does not contain"), ("greater", "is greater than"), ("greater_equal", "is at least")
+    ("lower", "is lower than"), ("lower_equal", "is at most"), ("between", "is between")
+]
+
+priv fn test_parts(asked: transform.Test) -> (str, str, str) {
+    match asked {
+        .IsNull => ("null", "", "")
+        .IsNotNull => ("not_null", "", "")
+        .Equal { value } => ("equal", value.clone(), "")
+        .NotEqual { value } => ("not_equal", value.clone(), "")
+        .Regex { pattern } => ("regex", pattern.clone(), "")
+        .Contains { value } => ("contains", value.clone(), "")
+        .NotContains { value } => ("not_contains", value.clone(), "")
+        .Greater { value } => ("greater", display.show_number(value, .None), "")
+        .GreaterOrEqual { value } => ("greater_equal", display.show_number(value, .None), "")
+        .Lower { value } => ("lower", display.show_number(value, .None), "")
+        .LowerOrEqual { value } => ("lower_equal", display.show_number(value, .None), "")
+        .Between { low, high } => ("between", display.show_number(low, .None), display.show_number(high, .None))
+    }
+}
+
+priv fn row_condition_fields(conditions: [transform.RowCondition], all: bool, exclude: bool, name: str) -> html.Html {
+    let rows = [condition_row(conditions[at].field, test_parts(conditions[at].test_is), "$name.c$at") for at in 0..conditions.len()]
+    rows.push(condition_row("", ("greater", "", ""), "$name.c${conditions.len()}"))
+    html"""
+        ${hidden("$name.c", "${conditions.len() + 1}")}$rows
+        ${check("Every condition must hold", "$name.all", all)}
+        ${check("Drop the rows that match", "$name.exclude", exclude)}
+        """
+}
+
+priv fn condition_row(field: str, parts: (str, str, str), name: str) -> html.Html {
+    html"""
+        <div class="row">${input("Field", "$name.field", field, help: "Leave empty to ignore this line")}
+        ${select("Test", "$name.test", pairs_to_choices(CONDITIONS), parts.0)}
+        ${input("Value", "$name.first", parts.1)}${input("And", "$name.second", parts.2)}</div>
+        """
+}

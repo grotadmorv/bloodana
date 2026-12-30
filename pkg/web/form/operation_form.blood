@@ -1,0 +1,125 @@
+namespace web
+
+priv const OPERATIONS: [(str, str); 4] = [
+    ("math", "Calculate with math"), ("reduce", "Reduce to one number"), ("resample", "Change the time step"), ("threshold", "Compare with a limit")
+]
+
+priv const TESTS: [(str, str); 8] = [
+    ("above", "is above"), ("below", "is below"), ("atleast", "is at least"), ("atmost", "is at most")
+    ("equal", "equals"), ("different", "differs from"), ("within", "is between"), ("outside", "is outside")
+]
+
+priv fn reducer_choices() -> Vec<Choice> { [choice(reducer.name(), reducer.name()) for reducer in expression.Reducer.all()] }
+
+priv fn blank_operation(kind: str, input_ref: str) -> expression.Operation {
+    match kind {
+        "reduce" => .Reduce { input: input_ref.clone(), reducer: .Last, mode: .Strict }
+        "resample" => .Resample { input: input_ref.clone(), step_ms: window.MINUTE, down: .Mean, up: .FillNan }
+        "threshold" => .Threshold { input: input_ref.clone(), condition: .Above { limit: 0.0 } }
+        _ => .Math { formula: if input_ref.is_empty() { "" } else { "$$$input_ref * 1" } }
+    }
+}
+
+priv fn operation_fields(operation: expression.Operation, name: str) -> html.Html {
+    match operation {
+        .Math { formula } => html"${hidden("$name.kind", "math")}${input("Math", "$name.formula", formula, help: "$$A is the result of query A, for example $$A / $$B * 100")}"
+        .Reduce { input: source_ref, reducer, mode } => {
+            let (mode_name, fill) = match mode {
+                .Strict => ("strict", "")
+                .DropNonNumeric => ("drop", "")
+                .ReplaceNonNumeric { value } => ("replace", display.show_number(value, .None))
+            }
+            let modes: Vec<Choice> = [choice("strict", "Keep them"), choice("drop", "Drop them"), choice("replace", "Replace them")]
+            html"""
+                ${hidden("$name.kind", "reduce")}<div class="row">
+                ${input("Reduce", "$name.input", source_ref)}
+                ${select("Function", "$name.reducer", reducer_choices(), reducer.name())}
+                ${select("Missing values", "$name.mode", modes, mode_name)}
+                ${number("Replace with", "$name.fill", fill)}
+                </div>
+                """
+        }
+        .Resample { input: source_ref, step_ms, down, up } => {
+            let ups: Vec<Choice> = [choice("pad", "Repeat the last value"), choice("backfill", "Take the next value"), choice("nan", "Leave a gap")]
+            let up_name = match up {
+                .Pad => "pad"
+                .Backfill => "backfill"
+                .FillNan => "nan"
+            }
+            html"""
+                ${hidden("$name.kind", "resample")}<div class="row">
+                ${input("Resample", "$name.input", source_ref)}
+                ${input("One point every", "$name.step", window.show_duration(step_ms), help: "10s, 5m, 1h")}
+                ${select("Many points become", "$name.reducer", reducer_choices(), down.name())}
+                ${select("Missing points", "$name.up", ups, up_name)}
+                </div>
+                """
+        }
+        .Threshold { input: source_ref, condition } => html"""
+            ${hidden("$name.kind", "threshold")}<div class="row">
+            ${input("Check", "$name.input", source_ref)}
+            ${condition_fields(condition, name)}
+            </div>
+            """
+    }
+}
+
+priv fn condition_fields(condition: expression.Condition, name: str) -> html.Html {
+    let (kind, low, high): (str, f64, Option<f64>) = match condition {
+        .Above { limit } => ("above", limit, .None)
+        .Below { limit } => ("below", limit, .None)
+        .AtLeast { limit } => ("atleast", limit, .None)
+        .AtMost { limit } => ("atmost", limit, .None)
+        .EqualTo { limit } => ("equal", limit, .None)
+        .DifferentFrom { limit } => ("different", limit, .None)
+        .Within { low, high } => ("within", low, .Some(high))
+        .Outside { low, high } => ("outside", low, .Some(high))
+    }
+    html"""
+        ${select("Condition", "$name.test", pairs_to_choices(TESTS), kind)}
+        ${number("Limit", "$name.low", display.show_number(low, .None))}
+        ${number("Second limit", "$name.high", shown(high), help: "Only for between and outside")}
+        """
+}
+
+priv fn read_condition(form: [(str, str)], name: str) -> expression.Condition fails { Problem } {
+    let limit = decimal(form, "$name.low", "the limit")? ?? 0.0
+    let high = decimal(form, "$name.high", "the second limit")? ?? limit
+    match value_of(form, "$name.test") {
+        "above" | "" => .Above { limit }
+        "below" => .Below { limit }
+        "atleast" => .AtLeast { limit }
+        "atmost" => .AtMost { limit }
+        "equal" => .EqualTo { limit }
+        "different" => .DifferentFrom { limit }
+        "within" => .Within { low: limit, high }
+        "outside" => .Outside { low: limit, high }
+        _ => fail .Wrong { field: "$name.test", reason: "the condition is not one of the choices" }
+    }
+}
+
+priv fn read_operation(form: [(str, str)], name: str) -> expression.Operation fails { Problem } {
+    let source_ref = value_of(form, "$name.input").trim().replace("$$", "")
+    let reducer = expression.Reducer.from_name(value_of(form, "$name.reducer")) ?? .Last
+    match value_of(form, "$name.kind") {
+        "math" => .Math { formula: value_of(form, "$name.formula") }
+        "reduce" => {
+            let mode: expression.ReduceMode = match value_of(form, "$name.mode") {
+                "drop" => .DropNonNumeric
+                "replace" => .ReplaceNonNumeric { value: decimal(form, "$name.fill", "the replacement")? ?? 0.0 }
+                _ => .Strict
+            }
+            .Reduce { input: source_ref, reducer, mode }
+        }
+        "resample" => {
+            let up: expression.Upsample = match value_of(form, "$name.up") {
+                "pad" => .Pad
+                "backfill" => .Backfill
+                _ => .FillNan
+            }
+            .Resample { input: source_ref, step_ms: duration(form, "$name.step", "the time step", window.MINUTE)?, down: reducer, up }
+        }
+        "threshold" => .Threshold { input: source_ref, condition: read_condition(form, name)? }
+        _ => fail .Invalid { reason: "this query row is not known" }
+    }
+}

@@ -1,0 +1,48 @@
+namespace web
+
+priv const ALL: str = "$$__all"
+priv const MOST_OPTIONS: u64 = 1_000
+
+priv fn options_of(kept: dashboard.Variable, found: [str]) -> Vec<Choice> {
+    let options: Vec<Choice> = []
+    let matcher = pattern.Pattern.compile(kept.pattern) catch { pattern.Invalid { .. } => return options }
+    for text in found {
+        if options.len() >= MOST_OPTIONS { break }
+        let item = if kept.kind == .Custom { read_pair(text) } else { choice(text, text) }
+        if !kept.pattern.is_empty() {
+            let .Some(groups) = matcher.groups(item.value) else { continue }
+            if groups.len() > 1 { item = choice(groups[1], groups[1]) }
+        }
+        if !item.value.is_empty() && !has_choice(options, item.value) { options.push(item) }
+    }
+    in_order(mut options, kept.sort)
+    if kept.includes_all && !options.is_empty() { options = after(choice(ALL, "All"), options) }
+    options
+}
+
+priv fn has_choice(options: [Choice], value: str) -> bool {
+    for item in options { if item.value == value { return true } }
+    false
+}
+
+priv fn read_pair(text: str) -> Choice {
+    let at = text.find(" : ") ?? text.len()
+    if at == text.len() { return choice(text.trim(), text.trim()) }
+    choice(text[at + 3..text.len()].trim(), text[0..at].trim())
+}
+
+priv fn in_order(mut options: Vec<Choice>, sort: dashboard.Sort) {
+    match sort {
+        .Unsorted => ()
+        .Ascending => options.sort_by({ (a: Choice, b: Choice) -> std.Ordering => a.label.cmp(b.label) })
+        .Descending => options.sort_by({ (a: Choice, b: Choice) -> std.Ordering => b.label.cmp(a.label) })
+        .NumberAscending => options.sort_by({ (a: Choice, b: Choice) -> std.Ordering => size_of(a.label).cmp(size_of(b.label)) })
+        .NumberDescending => options.sort_by({ (a: Choice, b: Choice) -> std.Ordering => size_of(b.label).cmp(size_of(a.label)) })
+    }
+}
+
+priv fn size_of(text: str) -> i64 {
+    let digits = ""
+    for byte in std.bytes.of_str(text) { if std.text.is_ascii_digit(byte) && digits.len() < 18 { digits.push_byte(byte) } }
+    std.num.parse_i64(digits) ?? 0
+}

@@ -1,0 +1,16 @@
+namespace web
+
+@derive(Eq, Show)
+pub struct Unreadable { pub reason: str }
+
+@derive(Eq, Show)
+pub struct Imported {
+    pub dashboard: dashboard.Dashboard
+    pub warnings: Vec<str>
+}
+
+pub service Documents {
+    fn write(board: dashboard.Dashboard) -> str
+    fn read(text: str) -> dashboard.Dashboard fails { Unreadable }
+    fn read_foreign(text: str) -> Imported fails { Unreadable }
+}

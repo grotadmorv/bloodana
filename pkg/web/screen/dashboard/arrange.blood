@@ -1,0 +1,92 @@
+namespace web
+
+priv const NUDGES: [(str, str, str); 8] = [
+    ("left", "&larr;", "Move left"), ("right", "&rarr;", "Move right"), ("up", "&uarr;", "Move up"), ("down", "&darr;", "Move down")
+    ("narrower", "Narrower", "Make narrower"), ("wider", "Wider", "Make wider"), ("shorter", "Shorter", "Make shorter"), ("taller", "Taller", "Make taller")
+]
+
+priv fn arrange(visit: Visit) -> http.Response needs { Access, dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    arrange_page(visit, 200, board, settled(board.panels), "", board.version)
+}
+
+priv fn save_arrangement(visit: Visit) -> http.Response needs { Access, dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let based_on = std.num.parse_u64(visit.sent("based_on")) ?? 0
+    let step = visit.sent("step")
+    let moved = settled([placed_as_sent(panel, visit.form, step) for panel in board.panels])
+    if step != "save" { return arrange_page(visit, 200, board, moved, "", based_on) }
+    let next = dashboard.Dashboard { panels: moved.clone(), ..board.clone() }
+    try { let _ = save_board(visit, next, based_on, "Arrange panels")? } catch {
+        dashboard.StoreFailure.Conflict { version } => return arrange_page(visit, 409, board, moved, conflict_text(version), version)
+        failure => fail from_store(failure)
+    }
+    done("/d/${board.uid}", .Saved)
+}
+
+priv fn placed_as_sent(panel: dashboard.Panel, form: [(str, str)], step: str) -> dashboard.Panel {
+    let old = inside(panel.place)
+    let name = "p${panel.id}"
+    let place = dashboard.Place {
+        x: whole(form, "$name.x", old.x, 0, 23), y: whole(form, "$name.y", old.y, 0, LOWEST)
+        w: whole(form, "$name.w", old.w, 1, 24), h: whole(form, "$name.h", old.h, 1, TALLEST)
+    }
+    if step.ends_with("-${panel.id}") { place = nudged(place, step[0..step.find("-") ?? 0].clone()) }
+    dashboard.Panel { place: inside(place), title: if form.is_empty() { panel.title.clone() } else { given(value_of(form, "$name.title"), panel.title, "") }, ..panel.clone() }
+}
+
+priv fn nudged(place: dashboard.Place, way: str) -> dashboard.Place {
+    match way {
+        "left" => dashboard.Place { x: std.num.max(place.x - 1, 0), ..place }
+        "right" => dashboard.Place { x: std.num.min(place.x + 1, dashboard.COLUMNS - place.w), ..place }
+        "up" => dashboard.Place { y: std.num.max(place.y - place.h - 1, 0), ..place }
+        "down" => dashboard.Place { y: place.y + place.h + 1, ..place }
+        "narrower" => dashboard.Place { w: std.num.max(place.w - 1, 1), ..place }
+        "wider" => dashboard.Place { w: std.num.min(place.w + 1, dashboard.COLUMNS - place.x), ..place }
+        "shorter" => dashboard.Place { h: std.num.max(place.h - 1, 1), ..place }
+        "taller" => dashboard.Place { h: std.num.min(place.h + 1, TALLEST), ..place }
+        _ => place
+    }
+}
+
+priv fn arrange_page(visit: Visit, status: u16, board: dashboard.Dashboard, panels: [dashboard.Panel], reason: str, based_on: u64) -> http.Response {
+    if panels.is_empty() {
+        return page(visit, board_frame(board, "Arrange"), empty_state("Nothing to arrange", "Add a panel first.", link_button("Add a panel", "/d/${board.uid}/add", "main")))
+    }
+    let rules = ""
+    let blocks: Vec<html.Html> = []
+    let rows: Vec<html.Html> = []
+    for panel in panels {
+        rules.push(grid_rule("m${panel.id}", panel.place))
+        blocks.push(html"<span id='m${panel.id}'>${panel.title}</span>")
+        rows.push(arrange_row(panel))
+    }
+    let css = html.Css.raw_trusted(rules)
+    let form = html"""
+        <button class="skip" name="step" value="preview" tabindex="-1" aria-hidden="true">Preview</button>
+        ${hidden("based_on", "$based_on")}
+        <ul class="list">$rows</ul>
+        <div class="actions">${submit("Preview", "preview")}${submit("Save", "save", "main")}${link_button("Cancel", "/d/${board.uid}")}</div>
+        """
+    page_with(visit, status, board_frame(board, "Arrange"), html"""
+        ${error_box(reason)}<style nonce="${visit.nonce}">$css</style><div class="map" aria-hidden="true">$blocks</div>
+        ${post_form(visit, "/d/${board.uid}/arrange", form)}
+        """)
+}
+
+priv fn arrange_row(panel: dashboard.Panel) -> html.Html {
+    let name = "p${panel.id}"
+    let place = panel.place
+    let buttons: Vec<html.Html> = []
+    for item in NUDGES {
+        let face = html.Html.raw_trusted(item.1.clone())
+        buttons.push(html"<button class='button tiny' name='step' value='${item.0}-${panel.id}' aria-label='${item.2}: ${panel.title}'>$face</button>")
+    }
+    html"""
+        <li><div class="row">
+        ${input("Title", "$name.title", panel.title)}
+        ${number("Column", "$name.x", "${place.x}")}${number("Line", "$name.y", "${place.y}")}
+        ${number("Width of 24", "$name.w", "${place.w}")}${number("Height", "$name.h", "${place.h}")}
+        </div><div class="actions">$buttons</div></li>
+        """
+}

@@ -1,0 +1,33 @@
+namespace web
+
+priv fn address(path: str, pairs: [(str, str)]) -> str {
+    let out = path.clone()
+    let joint = if path.contains("?") { "&" } else { "?" }
+    for pair in pairs {
+        if pair.1.is_empty() { continue }
+        out.push(joint)
+        std.url.push_query(mut out, pair.0, pair.1, .Percent)
+        joint = "&"
+    }
+    out
+}
+
+priv fn segment(text: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, text)
+    out
+}
+
+priv fn local_path(text: str) -> str {
+    let checked: Option<html.Url> = try html.Url.parse_local(text)
+    if checked.is_some() { text.clone() } else { "/" }
+}
+
+priv fn redirect(target: str) -> http.Response {
+    http.Response.empty(303).with_header("Location", local_path(target))
+}
+
+priv fn done(target: str, notice: Notice) -> http.Response {
+    let joint = if target.contains("?") { "&" } else { "?" }
+    redirect("$target${joint}done=${notice.name()}")
+}

@@ -1,0 +1,108 @@
+namespace web
+
+@derive(Eq, Show)
+pub struct WatchedRule {
+    pub uid: str
+    pub rule: alerting.Rule
+    pub group: str
+    pub every_ms: i64
+    pub keep_firing_ms: i64
+    pub queries: Vec<source.Query>
+    pub condition: str
+    pub summary: str
+    pub description: str
+    pub contact: str
+    pub paused: bool
+}
+
+@derive(Eq, Show)
+pub struct Sighting {
+    pub labels: frame.Labels
+    pub state: alerting.State
+    pub value: Option<f64>
+    pub since_ms: i64
+}
+
+@derive(Eq, Show)
+pub struct Standing {
+    pub uid: str
+    pub state: alerting.State
+    pub health: alerting.Health
+    pub note: str
+    pub checked_ms: Option<i64>
+    pub sightings: Vec<Sighting>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Channel { Email, Webhook, Slack, Discord, Teams, Telegram, PagerDuty }
+
+pub fn Channel.all() -> Vec<Channel> { [.Email, .Webhook, .Slack, .Discord, .Teams, .Telegram, .PagerDuty] }
+
+pub fn Channel.name(channel: Channel) -> str {
+    match channel {
+        .Email => "email"
+        .Webhook => "webhook"
+        .Slack => "slack"
+        .Discord => "discord"
+        .Teams => "teams"
+        .Telegram => "telegram"
+        .PagerDuty => "pagerduty"
+    }
+}
+
+pub fn Channel.from_name(name: str) -> Option<Channel> {
+    for channel in Channel.all() { if channel.name() == name { return .Some(channel) } }
+    .None
+}
+
+@derive(Eq)
+pub struct ContactPoint {
+    pub uid: str
+    pub name: str
+    pub channel: Channel
+    pub address: str
+    pub secret: str
+    pub title: str
+    pub message: str
+    pub tells_resolved: bool
+}
+
+@derive(Eq, Show)
+pub struct HeldSilence {
+    pub id: str
+    pub silence: alerting.Silence
+}
+
+@derive(Eq, Show)
+pub struct Happening {
+    pub at_ms: i64
+    pub rule_uid: str
+    pub rule_name: str
+    pub labels: frame.Labels
+    pub from: alerting.State
+    pub to: alerting.State
+    pub value: Option<f64>
+}
+
+@derive(Eq, Show)
+pub struct Unwatched { pub reason: str }
+
+pub service Watching {
+    fn rules() -> Vec<WatchedRule>
+    fn standings() -> Vec<Standing>
+    fn save_rule(rule: WatchedRule) -> str fails { Unwatched }
+    fn delete_rule(uid: str) fails { Unwatched }
+    fn contacts() -> Vec<ContactPoint>
+    fn save_contact(contact: ContactPoint) fails { Unwatched }
+    fn delete_contact(uid: str) fails { Unwatched }
+    fn try_contact(contact: ContactPoint) fails { Unwatched }
+    fn policy() -> alerting.Policy
+    fn save_policy(root: alerting.Policy) fails { Unwatched }
+    fn silences() -> Vec<HeldSilence>
+    fn add_silence(silence: alerting.Silence) fails { Unwatched }
+    fn end_silence(id: str) fails { Unwatched }
+    fn timings() -> Vec<alerting.Timing>
+    fn save_timing(timing: alerting.Timing) fails { Unwatched }
+    fn delete_timing(name: str) fails { Unwatched }
+    fn history() -> Vec<Happening>
+}

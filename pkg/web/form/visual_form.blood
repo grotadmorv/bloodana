@@ -1,0 +1,58 @@
+namespace web
+
+priv const VISUALS: [(dashboard.Visual, str, str); 25] = [
+    (.TimeSeries, "Time series", "How numbers change over time"), (.Stat, "Stat", "One big number")
+    (.Gauge, "Gauge", "A number against its limits"), (.BarGauge, "Bar gauge", "Several numbers against their limits")
+    (.Table, "Table", "Exact values in rows and columns"), (.BarChart, "Bar chart", "Compare categories")
+    (.PieChart, "Pie chart", "Parts of a whole"), (.StateTimeline, "State timeline", "How long each state lasted")
+    (.StatusHistory, "Status history", "Regular checks, one square each"), (.Heatmap, "Heatmap", "Where values gather over time")
+    (.Histogram, "Histogram", "How values are spread"), (.Logs, "Logs", "Log lines, newest first")
+    (.Text, "Text", "Notes in Markdown"), (.AlertList, "Alert list", "Alerts and their state")
+    (.DashboardList, "Dashboard list", "Links to other dashboards"), (.AnnotationList, "Annotation list", "What happened recently")
+    (.Trend, "Trend", "A line over something other than time"), (.XyChart, "XY chart", "One number against another")
+    (.Candlestick, "Candlestick", "Open, high, low and close"), (.NodeGraph, "Node graph", "Things and their connections")
+    (.FlameGraph, "Flame graph", "Where the time goes in a program"), (.Traces, "Traces", "The steps of one request")
+    (.Geomap, "Geomap", "Values on a map"), (.Canvas, "Canvas", "Free placement of values"), (.News, "News", "Articles from a feed")
+]
+
+priv fn visual_label(visual: dashboard.Visual) -> str {
+    for item in VISUALS { if item.0 == visual { return item.1.clone() } }
+    "Row"
+}
+
+priv fn visual_picker(current: dashboard.Visual) -> html.Html {
+    let choices: Vec<html.Html> = []
+    for item in VISUALS {
+        choices.push(html"""
+            <label class="pick"><input type="radio" name="visual" value="${item.0.name()}" ${html.flag("checked", item.0 == current)}><strong>${item.1}</strong><small>${item.2}</small></label>
+            """)
+    }
+    html"<details class='fold' ${html.flag("open", false)}><summary>Visualization: ${visual_label(current)}</summary><div class='choices'>$choices</div></details>"
+}
+
+priv fn option_fields(panel: dashboard.Panel) -> html.Html {
+    let fields: Vec<html.Html> = []
+    for knob in options_for(panel.visual) {
+        let name = "opt.${knob.name}"
+        let value = panel.option(knob.name, knob.otherwise)
+        if knob.name == "content" {
+            fields.push(area(knob.label, name, value, 10))
+        } else if knob.choices.is_empty() {
+            fields.push(input(knob.label, name, value))
+        } else {
+            let choices = [choice(item, item.replace("_", " ")) for item in knob.choices]
+            if !has_choice(choices, value) { choices.push(choice(value, value)) }
+            fields.push(select(knob.label, name, choices, value))
+        }
+    }
+    html"$fields"
+}
+
+priv fn read_options(form: [(str, str)], kept: Map<str, str>) -> Map<str, str> {
+    let options = kept.clone()
+    for pair in form {
+        if !pair.0.starts_with("opt.") || options.len() > 200 { continue }
+        options.insert(pair.0[4..pair.0.len()].clone(), pair.1.clone())
+    }
+    options
+}

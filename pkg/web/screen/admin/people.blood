@@ -1,0 +1,59 @@
+namespace web
+
+priv fn admin_tabs(current: str) -> html.Html {
+    tabs("Admin", [("Users", "/admin"), ("Teams", "/admin/teams"), ("Service accounts", "/admin/accounts")], current)
+}
+
+priv fn role_choices() -> Vec<Choice> {
+    [choice("Viewer", "Viewer: sees dashboards"), choice("Editor", "Editor: changes them"), choice("Admin", "Admin: manages everything"), choice("None", "None: only what is shared")]
+}
+
+priv fn people_page(visit: Visit) -> http.Response needs { Access } { people_list(visit, 200, "") }
+
+priv fn people_list(visit: Visit, status: u16, reason: str) -> http.Response needs { Access } {
+    let people = Access.people()
+    let rows = [person_row(visit, person) for person in people]
+    let list = if rows.is_empty() { html"<p class='quiet section'>No account yet: whoever can reach this server is an administrator. Add one to ask for a password.</p>" } else {
+        html"<div class='table section'><table><thead><tr><th scope='col'>Name</th><th scope='col'>Username</th><th scope='col'>Email</th><th scope='col'>Role</th><th scope='col'></th></tr></thead><tbody>$rows</tbody></table></div>"
+    }
+    let chosen = Person.nobody()
+    for person in people { if "${person.id}" == visit.asked("edit") { chosen = person.clone() } }
+    if visit.has_sent("login") { chosen = read_person(visit) }
+    let is_new = chosen.id == 0
+    let form = html"""
+        ${hidden("id", "${chosen.id}")}
+        <div class="row">${input("Name", "name", chosen.name)}${input("Username", "login", chosen.login, required: true)}</div>
+        ${input("Email", "email", chosen.email, kind: "email")}
+        ${input("Password", "password", "", kind: "password", help: if is_new { "At least 8 characters" } else { "Leave empty to keep it" })}
+        ${select("Role", "role", role_choices(), if chosen.role == .Nobody && is_new { "Viewer" } else { chosen.role.name() })}
+        ${check("Block this account", "disabled", chosen.disabled)}
+        <div class="actions"><button class="button main">${if is_new { "Add" } else { "Save" }}</button></div>
+        """
+    page_with(visit, status, Frame.of(.Admin, "Admin"), html"${admin_tabs("/admin")}${error_box(reason)}$list<section class='section narrow'><h2>${if is_new { "Add a user" } else { "Edit ${chosen.login}" }}</h2>${post_form(visit, "/admin/people", form)}</section>")
+}
+
+priv fn person_row(visit: Visit, person: Person) -> html.Html {
+    let blocked = if person.disabled { badge("Blocked", "warn") } else { html.Html.empty() }
+    let remove = if person.id == visit.person.id { badge("You", "") } else { post_button(visit, "/admin/people/${person.id}/remove", "Remove", "plain", []) }
+    html"<tr><td>${person.name} $blocked</td><td>${person.login}</td><td>${person.email}</td><td>${person.role.name()}</td><td><span class='actions'><a href='/admin?edit=${person.id}'>Edit</a>$remove</span></td></tr>"
+}
+
+priv fn read_person(visit: Visit) -> Person {
+    Person {
+        id: std.num.parse_u64(visit.sent("id")) ?? 0, login: visit.sent("login").trim(), name: visit.sent("name").trim(), email: visit.sent("email").trim()
+        role: Role.from_name(visit.sent("role")) ?? .Viewer, disabled: is_on(visit.form, "disabled")
+    }
+}
+
+priv fn save_person(visit: Visit) -> http.Response needs { Access } {
+    let person = read_person(visit)
+    if person.login.is_empty() { return people_list(visit, 400, "a user needs a username") }
+    Access.save_person(visit.person, person, visit.sent("password")) catch { Denied { reason } => return people_list(visit, 400, reason) }
+    done("/admin", .Saved)
+}
+
+priv fn remove_person(visit: Visit) -> http.Response needs { Access } fails { Problem } {
+    let id = visit.slot_id(0)?
+    Access.remove_person(visit.person, id) catch { Denied { reason } => return people_list(visit, 400, reason) }
+    done("/admin", .Removed)
+}

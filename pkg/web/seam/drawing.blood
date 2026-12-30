@@ -1,0 +1,14 @@
+namespace web
+
+priv fn draw_visual(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> html.Html {
+    let _ = view
+    draw_plain(panel, tables)
+}
+
+priv fn draw_plain(panel: dashboard.Panel, tables: [frame.Table]) -> html.Html {
+    if panel.visual == .Text { return html"<p class='prose'>${panel.option("content", "")}</p>" }
+    if tables.is_empty() { return html"<p class='quiet'>No data</p>" }
+    table_of(tables[0], panel.style, 50)
+}
+
+priv fn drawing_style() -> str { "" }

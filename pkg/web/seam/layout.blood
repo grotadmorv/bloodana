@@ -1,0 +1,40 @@
+namespace web
+
+priv const TALLEST: i64 = 60
+priv const LOWEST: i64 = 10_000
+
+priv fn inside(place: dashboard.Place) -> dashboard.Place {
+    let w = std.num.clamp(place.w, 1, dashboard.COLUMNS)
+    dashboard.Place {
+        x: std.num.clamp(place.x, 0, dashboard.COLUMNS - w), y: std.num.clamp(place.y, 0, LOWEST), w
+        h: std.num.clamp(place.h, 1, TALLEST)
+    }
+}
+
+priv fn settled(panels: [dashboard.Panel]) -> Vec<dashboard.Panel> {
+    let all = panels.to_vec()
+    for panel in mut all { panel.place = inside(panel.place) }
+    all.sort_by({ (a: dashboard.Panel, b: dashboard.Panel) -> std.Ordering =>
+        if a.place.y == b.place.y { a.place.x.cmp(b.place.x) } else { a.place.y.cmp(b.place.y) }
+    })
+    let bottoms: [i64; 24] = [0; 24]
+    for panel in mut all {
+        let start = panel.place.x.to_u64()
+        let end = start + panel.place.w.to_u64()
+        let y: i64 = 0
+        for column in start..end { y = std.num.max(y, bottoms[column]) }
+        panel.place.y = y
+        for column in start..end { bottoms[column] = y + panel.place.h }
+    }
+    all
+}
+
+priv fn spread(panels: [dashboard.Panel], scope: variable.Scope) -> Vec<Placed> {
+    let _ = scope
+    [Placed { panel: panel.clone(), bindings: [] } for panel in panels]
+}
+
+pub struct Placed {
+    panel: dashboard.Panel
+    bindings: Vec<variable.Binding>
+}

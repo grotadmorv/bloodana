@@ -1,0 +1,127 @@
+namespace web
+
+@derive(Copy, Eq, Show)
+pub enum Section { Home, Dashboards, Explore, Alerts, Connections, Admin, Nowhere }
+
+pub struct Frame {
+    section: Section
+    title: str
+    trail: Vec<(str, str)>
+    actions: html.Html
+    head: html.Html
+    bare: bool
+}
+
+pub fn Frame.of(section: Section, title: str) -> Frame {
+    Frame { section, title: title.clone(), trail: [], actions: html.Html.empty(), head: html.Html.empty(), bare: false }
+}
+
+pub struct Entry {
+    section: Section
+    label: str
+    path: str
+    icon: str
+    least: Role
+}
+
+priv const ENTRIES: [Entry; 6] = [
+    Entry { section: .Home, label: "Home", path: "/", icon: "M3 11 12 4l9 7v9h-6v-6H9v6H3z", least: .Viewer }
+    Entry { section: .Dashboards, label: "Dashboards", path: "/dashboards", icon: "M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z", least: .Viewer }
+    Entry { section: .Explore, label: "Explore", path: "/explore", icon: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.5 8.5l-2 5-5 2 2-5z", least: .Editor }
+    Entry { section: .Alerts, label: "Alerts", path: "/alerts", icon: "M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4", least: .Viewer }
+    Entry { section: .Connections, label: "Connections", path: "/connections", icon: "M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3", least: .Editor }
+    Entry { section: .Admin, label: "Admin", path: "/admin", icon: "M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM4 21c0-4 3.500-6 8-6s8 2 8 6", least: .Admin }
+]
+
+priv fn page(visit: Visit, frame: Frame, body: html.Html) -> http.Response { page_with(visit, 200, frame, body) }
+
+priv fn page_with(visit: Visit, status: u16, frame: Frame, body: html.Html) -> http.Response {
+    let shape = if frame.bare { "bare" } else { "full" }
+    let around = if frame.bare { html.Html.empty() } else { navigation(visit, frame.section) }
+    http.Response.html(status, html"""
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="color-scheme" content="dark">
+        <title>${frame.title} - Bloodana</title>
+        <link rel="stylesheet" href="${style_address()}">
+        <link rel="icon" href="/icon.svg" type="image/svg+xml">
+        ${frame.head}
+        </head>
+        <body class="$shape">
+        <a class="skip" href="#content">Skip to content</a>
+        $around
+        <main id="content" tabindex="-1">
+        ${heading(frame)}
+        ${notice_box(visit)}
+        $body
+        </main>
+        </body>
+        </html>
+        """)
+}
+
+priv fn heading(frame: Frame) -> html.Html {
+    if frame.bare { return html.Html.empty() }
+    let crumbs = [html"<li><a href='${step.1}'>${step.0}</a></li>" for step in frame.trail]
+    let trail = if crumbs.is_empty() { html.Html.empty() } else { html"<nav class='trail' aria-label='Breadcrumb'><ol>$crumbs</ol></nav>" }
+    html"""
+        <header class="top">
+        <div class="top-title">$trail<h1>${frame.title}</h1></div>
+        <div class="actions">${frame.actions}</div>
+        </header>
+        """
+}
+
+priv fn navigation(visit: Visit, current: Section) -> html.Html {
+    let role = visit.person.role
+    let entries = [entry_link(entry, entry.section == current) for entry in ENTRIES if role.reaches(entry.least)]
+    let who = if visit.person.login.is_empty() {
+        html"<a class='quiet' href='/login'>Sign in</a>"
+    } else {
+        html"<span class='who'>${visit.person.name}</span>${post_button(visit, "/logout", "Sign out", "plain", [])}"
+    }
+    html"""
+        <aside class="side">
+        <a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c4 5.500 7 9 7 13a7 7 0 0 1-14 0c0-4 3-7.500 7-13z"/></svg><span>Bloodana</span></a>
+        <nav aria-label="Main"><ul>$entries</ul></nav>
+        <div class="side-end">$who</div>
+        </aside>
+        """
+}
+
+priv fn entry_link(entry: Entry, is_current: bool) -> html.Html {
+    let current = html.attr_if("aria-current", "page", is_current)
+    html"""
+        <li><a href="${entry.path}" $current><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${entry.icon}"/></svg><span>${entry.label}</span></a></li>
+        """
+}
+
+priv fn notice_box(visit: Visit) -> html.Html {
+    let text = notice_named(visit.asked("done"))
+    if text.is_empty() { return html.Html.empty() }
+    html"<p class='notice good' role='status'>$text</p>"
+}
+
+priv fn error_box(reason: str) -> html.Html {
+    if reason.is_empty() { return html.Html.empty() }
+    html"<p class='notice bad' role='alert'>${sentence(reason)}</p>"
+}
+
+priv fn tabs(label: str, items: [(str, str)], current: str) -> html.Html {
+    let links = [html"<li><a href='${item.1}' ${html.attr_if("aria-current", "page", item.1 == current)}>${item.0}</a></li>" for item in items]
+    html"<nav class='tabs' aria-label='$label'><ul>$links</ul></nav>"
+}
+
+priv fn empty_state(title: str, advice: str, action: html.Html) -> html.Html {
+    html"<section class='empty'><h2>$title</h2><p>$advice</p><div class='actions'>$action</div></section>"
+}
+
+priv fn problem_page(visit: Visit, problem: Problem) -> http.Response {
+    let trouble = problem.explain()
+    let frame = Frame.of(.Nowhere, trouble.title)
+    let body = html"<section class='empty'><p>${trouble.advice}</p><div class='actions'><a class='button' href='/'>Go home</a></div></section>"
+    page_with(visit, trouble.status, frame, body)
+}

@@ -1,0 +1,46 @@
+namespace web
+
+priv fn local_tables(panel: dashboard.Panel, now_ms: i64) -> Vec<frame.Table> needs { dashboard.Store, Watching } {
+    match panel.visual {
+        .DashboardList => [dashboard_listing()]
+        .AlertList => [alert_listing()]
+        .AnnotationList => [annotation_listing(now_ms)]
+        _ => []
+    }
+}
+
+priv fn dashboard_listing() -> frame.Table needs { dashboard.Store } {
+    let boards = dashboard.Store.dashboards() ?? []
+    text_table("dashboards", [
+        ("title", [board.title.clone() for board in boards])
+        ("url", ["/d/${board.uid}" for board in boards])
+        ("tags", [std.text.join(board.tags, ", ") for board in boards])
+    ])
+}
+
+priv fn alert_listing() -> frame.Table needs { Watching } {
+    let rules = Watching.rules()
+    let standings = Watching.standings()
+    text_table("alerts", [
+        ("rule", [rule.rule.name.clone() for rule in rules])
+        ("state", [state_name(standing_of(standings, rule.uid).state) for rule in rules])
+        ("url", ["/alerts/rules/${rule.uid}" for rule in rules])
+    ])
+}
+
+priv fn annotation_listing(now_ms: i64) -> frame.Table needs { dashboard.Store } {
+    let range = window.TimeRange { from_ms: std.num.max(now_ms - window.WEEK, 0), to_ms: now_ms }
+    let notes = dashboard.Store.annotations(range) ?? []
+    let table = text_table("annotations", [
+        ("text", [note.text.clone() for note in notes])
+        ("tags", [std.text.join(note.tags, ", ") for note in notes])
+    ])
+    let times = frame.Field.new("time", .Time, [frame.Cell.Time { ms: note.from_ms } for note in notes])
+    table.fields = after(times, table.fields)
+    table
+}
+
+priv fn text_table(name: str, columns: [(str, Vec<str>)]) -> frame.Table {
+    let fields = [frame.Field.new(column.0, .Text, [frame.Cell.Text { value: text.clone() } for text in column.1]) for column in columns]
+    frame.Table { name: name.clone(), ..frame.Table.new("local", fields) }
+}

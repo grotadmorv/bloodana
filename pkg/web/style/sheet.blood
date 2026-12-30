@@ -1,0 +1,14 @@
+namespace web
+
+priv fn stylesheet() -> str { "$BASE_STYLE$FORM_STYLE$PARTS_STYLE${drawing_style()}" }
+
+priv fn style_address() -> str {
+    let hash = std.enc.hex_32(std.hash.blake3(std.bytes.of_str(stylesheet())))
+    address("/app.css", [("v", hash[0..12].clone())])
+}
+
+priv const ICON: str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#ff2a1a" d="M12 2c4 5.500 7 9 7 13a7 7 0 0 1-14 0c0-4 3-7.500 7-13z"/></svg>"##
+
+priv fn asset(kind: str, move text: str) -> http.Response {
+    http.Response.ok(move text).with_content_type(kind).with_header("Cache-Control", "public, max-age=31536000, immutable")
+}

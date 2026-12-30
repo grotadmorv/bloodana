@@ -1,0 +1,101 @@
+namespace web
+
+priv const DEEPEST: u64 = 6
+
+priv fn policies_page(visit: Visit) -> http.Response needs { Watching } {
+    policy_page(visit, 200, Watching.policy(), "")
+}
+
+priv fn save_policies(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
+    let form = visit.form
+    let read = try { read_policy(form, "r", 0)? } catch {
+        Problem.Invalid { reason } | Problem.Wrong { reason, .. } => return policy_page(visit, 400, Watching.policy(), reason)
+        other => fail other
+    }
+    let step = visit.sent("step")
+    let next = if step == "save" { read.clone() } else { with_step(read, "r", step) }
+    if step != "save" { return policy_page(visit, 200, next, "") }
+    next.check() catch { alerting.Invalid { reason } => return policy_page(visit, 400, next, reason) }
+    Watching.save_policy(next) catch { Unwatched { reason } => return policy_page(visit, 400, next, reason) }
+    done("/alerts/policies", .Saved)
+}
+
+priv fn with_step(policy: alerting.Policy, name: str, step: str) -> alerting.Policy {
+    let next = policy.clone()
+    let children: Vec<alerting.Policy> = []
+    for at in 0..policy.children.len() {
+        let child = "$name.$at"
+        if step == "drop $child" { continue }
+        children.push(with_step(policy.children[at], child, step))
+    }
+    if step == "add $name" { children.push(alerting.Policy.new([])) }
+    next.children = children
+    next
+}
+
+priv fn read_policy(form: [(str, str)], name: str, depth: u64) -> alerting.Policy fails { Problem } {
+    let contact = value_of(form, "$name.contact")
+    let group_by = words(value_of(form, "$name.group"))
+    let children: Vec<alerting.Policy> = []
+    if depth < DEEPEST {
+        for at in 0..count_of(form, "$name.count") { children.push(read_policy(form, "$name.$at", depth + 1)?) }
+    }
+    alerting.Policy {
+        matchers: read_matchers(value_of(form, "$name.match"))?, contact: if contact.is_empty() { .None } else { .Some(contact) }
+        group_by: if group_by.is_empty() { .None } else { .Some(group_by) }
+        wait_ms: some_duration(form, "$name.wait", "the group wait")?, interval_ms: some_duration(form, "$name.interval", "the group interval")?
+        repeat_ms: some_duration(form, "$name.repeat", "the repeat interval")?
+        mute: words(value_of(form, "$name.mute")), active: words(value_of(form, "$name.active")), continues: is_on(form, "$name.continues"), children
+    }
+}
+
+priv fn some_duration(form: [(str, str)], name: str, label: str) -> Option<i64> fails { Problem } {
+    if value_of(form, name).trim().is_empty() { return .None }
+    .Some(duration(form, name, label, 0)?)
+}
+
+priv fn policy_page(visit: Visit, status: u16, root: alerting.Policy, reason: str) -> http.Response needs { Watching } {
+    let contacts: Vec<Choice> = [choice("", "Same as above")]
+    for contact in Watching.contacts() { if !has_choice(contacts, contact.name) { contacts.push(choice(contact.name, contact.name)) } }
+    let timings = commas([timing.name.clone() for timing in Watching.timings()])
+    let form = html"""
+        <button class="skip" name="step" value="preview" tabindex="-1" aria-hidden="true">Preview</button>
+        <ul class="tree">${policy_node(root, "r", contacts, timings, 0)}</ul>
+        <div class="actions">${submit("Save", "save", "main")}${link_button("Cancel", "/alerts/policies")}</div>
+        """
+    let intro = html"<p class='quiet section'>An alert starts at the top and goes down to the first branch whose conditions it meets. That branch decides who is told, and how often.</p>"
+    page_with(visit, status, alert_frame("Routing"), html"${alert_tabs(visit, "/alerts/policies")}${error_box(reason)}$intro${post_form(visit, "/alerts/policies", form)}")
+}
+
+priv fn policy_node(policy: alerting.Policy, name: str, contacts: [Choice], timings: str, depth: u64) -> html.Html {
+    let is_root = name == "r"
+    let wanted = policy.contact.clone() ?? ""
+    let choices = contacts.to_vec()
+    if !has_choice(choices, wanted) { choices.push(choice(wanted, wanted)) }
+    let head = if is_root { html"<h3>Every alert</h3>" } else {
+        html"<div class='block-head'><h3>Branch</h3><button class='button tiny risk' name='step' value='drop $name'>Remove</button></div>${area("When all of these hold", "$name.match", matcher_text(policy.matchers), 2, help: MATCHER_HELP)}"
+    }
+    let branch_only = if is_root { html.Html.empty() } else {
+        html"""
+            <div class="row">${input("Never during", "$name.mute", commas(policy.mute), help: if timings.is_empty() { "Names of timings" } else { "Timings: $timings" })}
+            ${input("Only during", "$name.active", commas(policy.active))}</div>
+            ${check("Then keep looking at the next branches", "$name.continues", policy.continues)}
+            """
+    }
+    let children = [policy_node(policy.children[at], "$name.$at", contacts, timings, depth + 1) for at in 0..policy.children.len()]
+    let add = if depth < DEEPEST { html"<button class='button tiny' name='step' value='add $name'>Add a branch</button>" } else { html.Html.empty() }
+    let more = is_root || policy.group_by.is_some() || policy.wait_ms.is_some() || policy.interval_ms.is_some() || policy.repeat_ms.is_some()
+    html"""
+        <li><div class="block">$head${hidden("$name.count", "${policy.children.len()}")}
+        ${select("Send to", "$name.contact", choices, wanted)}
+        <details ${html.flag("open", more && !is_root)}><summary>Grouping and pace</summary><div class="stack">
+        ${input("Group by", "$name.group", commas(policy.group_by.clone() ?? []), help: "Labels separated by commas. Alerts with the same values share one message. Empty: same as above")}
+        <div class="row">${input("First message after", "$name.wait", pace(policy.wait_ms), help: "Usually 30s")}
+        ${input("Changes every", "$name.interval", pace(policy.interval_ms), help: "Usually 5m")}
+        ${input("Remind every", "$name.repeat", pace(policy.repeat_ms), help: "Usually 4h")}</div>
+        $branch_only</div></details></div>
+        <ul>$children</ul>$add</li>
+        """
+}
+
+priv fn pace(ms: Option<i64>) -> str { if ms is .Some(value) { window.show_duration(value) } else { "" } }

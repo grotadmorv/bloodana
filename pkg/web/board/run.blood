@@ -1,0 +1,74 @@
+namespace web
+
+pub struct Drawn {
+    panel: dashboard.Panel
+    sent: Vec<source.Query>
+    raw: Vec<frame.Table>
+    tables: Vec<frame.Table>
+    troubles: Vec<str>
+    lens: Lens
+}
+
+priv const PIXELS: i64 = 1_280
+
+priv fn run_panel(placed: Placed, lens: Lens, scope: variable.Scope, now_ms: i64) -> Drawn needs { source.Gateway } {
+    let filled = placed.panel.clone()
+    let inner = scope.clone()
+    for binding in placed.bindings { inner.bind(binding) }
+    let seen = own_time(filled, lens, now_ms)
+    let points = std.num.clamp(std.num.clamp(filled.place.w, 1, 24) * PIXELS / 24, 100, 1_280).to_u64()
+    let request = request_for(seen, points)
+    inner.bind_time(seen.range, request.interval_ms, SCRAPE_MS)
+    let kinds = source.Gateway.sources()
+    let sent = [fill_query(query, inner, kinds) for query in filled.queries]
+    filled.title = inner.fill(filled.title, "text")
+    filled.description = inner.fill(filled.description, "text")
+    if filled.options.lookup("content") is .Some(text) { filled.options.insert("content", inner.fill(text, "text")) }
+    let raw: Vec<frame.Table> = []
+    let troubles: Vec<str> = []
+    if !sent.is_empty() {
+        for answer in source.Gateway.run(sent, request) {
+            if answer.failure is .Some(failure) { troubles.push("${answer.ref_id}: ${failure.reason}") }
+            if is_hidden(sent, answer.ref_id) { continue }
+            for table in answer.tables { raw.push(table.clone()) }
+        }
+    }
+    let tables = transform.apply_all(filled.transforms, raw) catch { transform.Invalid { reason } => {
+        troubles.push("Transformation: $reason")
+        raw.clone()
+    } }
+    Drawn { panel: filled, sent, raw, tables, troubles, lens: seen }
+}
+
+priv fn is_hidden(queries: [source.Query], ref_id: str) -> bool {
+    for query in queries { if query.ref_id == ref_id { return query.hidden } }
+    false
+}
+
+priv fn fill_query(query: source.Query, scope: variable.Scope, configs: [source.Config]) -> source.Query {
+    let filled = query.clone()
+    filled.source_uid = scope.fill(query.source_uid, "")
+    let shape = ""
+    for config in configs {
+        if config.uid == filled.source_uid && (config.kind == .Prometheus || config.kind == .Loki) { shape = "regex" }
+    }
+    filled.text = scope.fill(query.text, shape)
+    filled.legend = scope.fill(query.legend, "text")
+    filled
+}
+
+priv fn own_time(panel: dashboard.Panel, lens: Lens, now_ms: i64) -> Lens {
+    let seen = lens.clone()
+    if !panel.time_from.is_empty() {
+        let from = if panel.time_from.starts_with("now") { panel.time_from.clone() } else { "now-${panel.time_from}" }
+        if read_range(from, "now", lens.offset_minutes, now_ms) is .Some(range) { seen.range = range }
+    }
+    let shift = window.parse_duration(panel.time_shift) ?? 0
+    if shift > 0 && shift < seen.range.from_ms { seen.range = seen.range.moved_by(-shift) }
+    seen
+}
+
+priv fn draw(drawn: Drawn, width: f64, height: f64, now_ms: i64) -> html.Html {
+    let view = dashboard.View { width, height, range: drawn.lens.range, offset_minutes: drawn.lens.offset_minutes, now_ms }
+    draw_visual(drawn.panel, drawn.tables, view)
+}

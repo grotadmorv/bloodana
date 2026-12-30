@@ -1,0 +1,41 @@
+namespace web
+
+pub struct Knob {
+    name: str
+    label: str
+    otherwise: str
+    choices: Vec<str>
+}
+
+priv fn one_of(name: str, label: str, choices: [str]) -> Knob {
+    Knob { name: name.clone(), label: label.clone(), otherwise: if choices.is_empty() { "" } else { choices[0].clone() }, choices: choices.to_vec() }
+}
+
+priv fn free(name: str, label: str, otherwise: str) -> Knob {
+    Knob { name: name.clone(), label: label.clone(), otherwise: otherwise.clone(), choices: [] }
+}
+
+priv fn options_for(visual: dashboard.Visual) -> Vec<Knob> {
+    match visual {
+        .TimeSeries | .Trend => [
+            one_of("draw_style", "Draw as", ["line", "bars", "points"]), one_of("line_interpolation", "Line shape", ["linear", "smooth", "step_before", "step_after"])
+            free("line_width", "Line width", "1"), free("fill_opacity", "Fill opacity", "0"), one_of("stacking", "Stack", ["none", "normal", "percent"])
+            one_of("show_points", "Points", ["auto", "always", "never"]), one_of("legend", "Legend", ["bottom", "right", "hidden"])
+        ]
+        .BarChart => [one_of("orientation", "Direction", ["auto", "vertical", "horizontal"]), one_of("stacking", "Stack", ["none", "normal", "percent"]), one_of("legend", "Legend", ["bottom", "right", "hidden"])]
+        .Stat => [reduction(), one_of("graph_mode", "Graph", ["area", "none"]), one_of("color_mode", "Color", ["value", "background", "none"])]
+        .Gauge | .BarGauge => [reduction(), one_of("orientation", "Direction", ["auto", "vertical", "horizontal"])]
+        .PieChart => [reduction(), one_of("pie_type", "Shape", ["pie", "donut"]), one_of("legend", "Legend", ["bottom", "right", "hidden"])]
+        .Table => [one_of("cell_height", "Row height", ["small", "medium", "large"]), free("sort_by", "Sort by", ""), free("page_size", "Rows per page", "")]
+        .Text => [one_of("mode", "Written in", ["markdown", "code", "html"]), free("content", "Content", "")]
+        .Histogram => [free("bucket_size", "Bucket size", ""), one_of("legend", "Legend", ["bottom", "right", "hidden"])]
+        .Logs => [one_of("order", "Order", ["newest", "oldest"]), one_of("wrap", "Long lines", ["wrap", "scroll"])]
+        .News => [free("url", "Feed address", "")]
+        _ => []
+    }
+}
+
+priv fn reduction() -> Knob {
+    let names = [item.name() for item in frame.Calculation.all()]
+    Knob { name: "calculation", label: "Show", otherwise: "lastNotNull", choices: names }
+}

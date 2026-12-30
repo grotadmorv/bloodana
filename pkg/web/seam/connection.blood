@@ -1,0 +1,9 @@
+namespace web
+
+@derive(Eq, Show)
+pub struct Unsaved { pub reason: str }
+
+pub service Connections {
+    fn save(config: source.Config) fails { Unsaved }
+    fn delete(uid: str) fails { Unsaved }
+}

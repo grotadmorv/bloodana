@@ -1,0 +1,111 @@
+namespace web
+
+priv const MOST_NOTES: u64 = 200
+
+pub struct Note {
+    id: Option<u64>
+    from_ms: i64
+    text: str
+    tags: Vec<str>
+    author: str
+}
+
+priv fn notes_of(board: dashboard.Dashboard, lens: Lens) -> Vec<Note> needs { dashboard.Store, source.Gateway } {
+    let notes: Vec<Note> = []
+    for kept in dashboard.Store.annotations(lens.range) ?? [] {
+        if kept.dashboard_uid != board.uid || notes.len() >= MOST_NOTES { continue }
+        notes.push(Note { id: .Some(kept.id), from_ms: kept.from_ms, text: kept.text.clone(), tags: kept.tags.clone(), author: kept.author.clone() })
+    }
+    for asked in board.annotations {
+        if !asked.enabled { continue }
+        for answer in source.Gateway.run([asked.query.clone()], request_for(lens, 200)) {
+            for table in answer.tables { add_found(mut notes, asked.name, table) }
+        }
+    }
+    notes.sort_by({ (a: Note, b: Note) -> std.Ordering => b.from_ms.cmp(a.from_ms) })
+    notes
+}
+
+priv fn add_found(mut notes: Vec<Note>, name: str, table: frame.Table) {
+    let .Some(times) = table.first_of(.Time) else { return }
+    let texts = table.first_of(.Text)
+    for row in 0..times.cells.len() {
+        if notes.len() >= MOST_NOTES { return }
+        let .Time { ms } = times.cell(row) else { continue }
+        let text = if texts is .Some(field) { cell_text(field.cell(row), display.Style.plain(), 0).text } else { name.clone() }
+        notes.push(Note { id: .None, from_ms: ms, text, tags: [name.clone()], author: "" })
+    }
+}
+
+priv fn note_list(visit: Visit, board: dashboard.Dashboard, lens: Lens, can_edit: bool) -> html.Html needs { dashboard.Store, source.Gateway } {
+    if lens.kiosk { return html.Html.empty() }
+    let notes = notes_of(board, lens)
+    if notes.is_empty() && !can_edit { return html.Html.empty() }
+    let items = [note_item(visit, board, lens, note, can_edit) for note in notes]
+    let form = if can_edit { note_form(visit, board, lens) } else { html.Html.empty() }
+    html"<section class='group section'><h2>Annotations</h2><ul class='list'>$items</ul>$form</section>"
+}
+
+priv fn note_item(visit: Visit, board: dashboard.Dashboard, lens: Lens, note: Note, can_edit: bool) -> html.Html {
+    let tags = [badge(tag, "") for tag in note.tags]
+    let remove = if note.id is .Some(id) {
+        if can_edit { post_button(visit, "/d/${board.uid}/annotations/$id/remove", "Remove", "plain", []) } else { html.Html.empty() }
+    } else { html.Html.empty() }
+    html"<li><span><span class='mono quiet'>${moment(note.from_ms, lens.offset_minutes)}</span> ${note.text}</span><span class='actions'>$tags$remove</span></li>"
+}
+
+priv fn note_form(visit: Visit, board: dashboard.Dashboard, lens: Lens) -> html.Html {
+    html"""
+        <details class="fold"><summary>Add an annotation</summary>
+        ${post_form(visit, "/d/${board.uid}/annotations", html"""
+            <div class="row">
+            ${input("When", "at", moment(visit.now_ms, lens.offset_minutes), required: true)}
+            ${input("Until", "until", "", help: "Leave empty for a single moment")}
+            ${input("What happened", "text", "", required: true)}
+            ${input("Tags", "tags", "", help: "Separated by commas")}
+            <button class="button">Add</button>
+            </div>
+            """)}
+        </details>
+        """
+}
+
+priv fn annotate(visit: Visit) -> http.Response needs { Access, dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let .Some(from_ms) = read_moment(visit.sent("at"), board.offset_minutes, visit.now_ms) else { fail .Invalid { reason: "the moment is not a date" } }
+    let until = visit.sent("until").trim()
+    let to_ms: Option<i64> = if until.is_empty() { .Some(from_ms) } else { read_moment(until, board.offset_minutes, visit.now_ms) }
+    let .Some(end_ms) = to_ms else { fail .Invalid { reason: "the end is not a date" } }
+    if end_ms < from_ms { fail .Invalid { reason: "an annotation ends after it starts" } }
+    if visit.sent("text").trim().is_empty() { fail .Invalid { reason: "say what happened" } }
+    let note = dashboard.Annotation {
+        id: 0, dashboard_uid: board.uid.clone(), panel_id: .None, from_ms, to_ms: end_ms, text: visit.sent("text").trim()
+        tags: words(visit.sent("tags")), author: visit.person.login.clone()
+    }
+    let _ = dashboard.Store.save_annotation(note) catch { failure => fail from_store(failure) }
+    done("/d/${board.uid}", .Added)
+}
+
+priv fn remove_annotation(visit: Visit) -> http.Response needs { Access, dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let id = visit.slot_id(1)?
+    let kept = dashboard.Store.annotations(window.TimeRange { from_ms: 0, to_ms: LATEST_MS }) ?? []
+    let mine = [note.id for note in kept if note.dashboard_uid == board.uid]
+    if !mine.contains(id) { fail .Missing { what: "This annotation" } }
+    dashboard.Store.delete_annotation(id) catch { failure => fail from_store(failure) }
+    done("/d/${board.uid}", .Removed)
+}
+
+priv fn read_moment(text: str, offset_minutes: i64, now_ms: i64) -> Option<i64> {
+    let ms = window.parse_instant(to_instant(text, offset_minutes), now_ms, .Start) catch { std.Malformed { .. } => return .None }
+    if ms < 0 || ms > LATEST_MS { .None } else { .Some(ms) }
+}
+
+priv fn words(text: str) -> Vec<str> {
+    let kept: Vec<str> = []
+    for part in text.split(",") {
+        let word = part.trim()
+        if !word.is_empty() && !kept.contains(word) { kept.push(word) }
+    }
+    kept
+}

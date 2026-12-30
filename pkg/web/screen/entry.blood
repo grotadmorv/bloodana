@@ -1,0 +1,29 @@
+namespace web
+
+priv fn login_page(visit: Visit, reason: str) -> http.Response {
+    let frame = Frame { bare: true, ..Frame.of(.Nowhere, "Sign in") }
+    let next = if visit.has_sent("next") { visit.sent("next") } else { visit.asked("next") }
+    let fields = html"""
+        ${hidden("next", local_path(next))}
+        ${input("Email or username", "login", visit.sent("login"), required: true)}
+        ${input("Password", "password", "", kind: "password", required: true)}
+        <button class="button main">Sign in</button>
+        """
+    page_with(visit, if reason.is_empty() { 200 } else { 401 }, frame, html"""
+        <div class="login">
+        <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c4 5.500 7 9 7 13a7 7 0 0 1-14 0c0-4 3-7.500 7-13z"/></svg><h1>Bloodana</h1></div>
+        ${error_box(reason)}
+        ${post_form(visit, "/login", fields)}
+        </div>
+        """)
+}
+
+priv fn sign_in(settings: Settings, visit: Visit) -> http.Response needs { Access } {
+    let session = Access.enter(visit.sent("login"), visit.sent("password")) catch { Denied { reason } => return login_page(visit, reason) }
+    redirect(visit.sent("next")).with_added_header("Set-Cookie", cookie_line(settings, SESSION_COOKIE, session, SESSION_SECONDS))
+}
+
+priv fn sign_out(settings: Settings, session: str) -> http.Response needs { Access } {
+    Access.leave(session)
+    redirect("/login").with_added_header("Set-Cookie", cookie_line(settings, SESSION_COOKIE, "", 0))
+}

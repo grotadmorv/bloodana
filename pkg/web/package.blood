@@ -1,0 +1,19 @@
+Package {
+    name: "web"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "alerting" }
+        Dep { name: "dashboard" }
+        Dep { name: "display" }
+        Dep { name: "expression" }
+        Dep { name: "frame" }
+        Dep { name: "html", source: .Blood }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "pattern" }
+        Dep { name: "source" }
+        Dep { name: "transform" }
+        Dep { name: "variable" }
+        Dep { name: "window" }
+    ]
+}

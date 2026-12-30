@@ -1,0 +1,73 @@
+namespace web
+
+priv fn rules_page(visit: Visit) -> http.Response needs { Watching } {
+    let rules = Watching.rules()
+    let standings = Watching.standings()
+    let wanted = visit.asked("state")
+    let text = std.text.ascii_lower_str(visit.asked("q").trim())
+    let shown = [rule.clone() for rule in rules if matches_rule(rule, standing_of(standings, rule.uid), wanted, text)]
+    let can_edit = visit.person.role.reaches(.Editor)
+    let add = if can_edit { link_button("New rule", "/alerts/new", "main") } else { html.Html.empty() }
+    let states: Vec<Choice> = [choice("", "Any state"), choice("Firing", "Firing"), choice("Pending", "Pending"), choice("Normal", "Normal"), choice("No data", "No data"), choice("Error", "Error")]
+    let body = if rules.is_empty() {
+        empty_state("No alert rule yet", "A rule asks a question again and again, and tells you when the answer crosses a limit.", add)
+    } else {
+        let list = if shown.is_empty() { html"<p class='quiet'>No rule matches.</p>" } else { html"${grouped_rules(visit, shown, standings)}" }
+        html"""
+            <form class="bar" method="get" action="/alerts" role="search">${input("Search", "q", visit.asked("q"), kind: "search")}
+            ${select("State", "state", states, wanted)}<button class="button">Search</button></form>$list
+            """
+    }
+    page(visit, Frame { actions: if rules.is_empty() { html.Html.empty() } else { add }, ..Frame.of(.Alerts, "Alerts") }, html"${alert_tabs(visit, "/alerts")}$body")
+}
+
+priv fn matches_rule(rule: WatchedRule, standing: Standing, wanted: str, text: str) -> bool {
+    (wanted.is_empty() || state_name(standing.state) == wanted)
+        && (text.is_empty() || std.text.ascii_lower_str("${rule.rule.name} ${rule.rule.folder} ${rule.group} ${label_text(rule.rule.labels)}").contains(text))
+}
+
+priv fn grouped_rules(visit: Visit, rules: [WatchedRule], standings: [Standing]) -> Vec<html.Html> {
+    let groups: Vec<str> = []
+    for rule in rules {
+        let name = group_title(rule)
+        if !groups.contains(name) { groups.push(name) }
+    }
+    let parts: Vec<html.Html> = []
+    for name in groups {
+        let lines = [rule_line(rule, standing_of(standings, rule.uid), visit.now_ms) for rule in rules if group_title(rule) == name]
+        parts.push(html"<section class='section'><h2>$name</h2><ul class='list'>$lines</ul></section>")
+    }
+    parts
+}
+
+priv fn group_title(rule: WatchedRule) -> str {
+    let place = if rule.rule.folder.is_empty() { rule.group.clone() } else { "${rule.rule.folder} / ${rule.group}" }
+    "$place, every ${window.show_duration(rule.every_ms)}"
+}
+
+priv fn rule_line(rule: WatchedRule, standing: Standing, now_ms: i64) -> html.Html {
+    let mark = if rule.paused { badge("Paused", "") } else { state_badge(standing.state) }
+    let firing: u64 = 0
+    for sighting in standing.sightings { if sighting.state.is_firing() { firing += 1 } }
+    let count = if firing > 1 { "$firing firing" } else { "" }
+    let checked = if standing.checked_ms is .Some(ms) { "checked ${ago(ms, now_ms)}" } else { "not checked yet" }
+    let note = if standing.note.is_empty() { html.Html.empty() } else { html"<span class='panel-note'>${standing.note}</span>" }
+    html"<li><span>$mark <a class='name' href='/alerts/rules/${rule.uid}'>${rule.rule.name}</a> <span class='meta'>${rule.summary}</span>$note</span><span class='meta'>$count $checked</span></li>"
+}
+
+priv fn find_rule(uid: str) -> WatchedRule needs { Watching } fails { Problem } {
+    for rule in Watching.rules() { if rule.uid == uid { return rule.clone() } }
+    fail .Missing { what: "This rule" }
+}
+
+priv fn delete_rule(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
+    let rule = find_rule(visit.slot(0))?
+    Watching.delete_rule(rule.uid) catch { Unwatched { reason } => fail .Invalid { reason } }
+    done("/alerts", .Deleted)
+}
+
+priv fn pause_rule(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
+    let rule = find_rule(visit.slot(0))?
+    let _ = Watching.save_rule(WatchedRule { paused: !rule.paused, ..rule.clone() }) catch { Unwatched { reason } => fail .Invalid { reason } }
+    done("/alerts", if rule.paused { .Resumed } else { .Paused })
+}

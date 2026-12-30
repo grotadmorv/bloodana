@@ -1,0 +1,104 @@
+namespace web
+
+priv const CALCULATED: [(str, str); 6] = [
+    ("row", "Reduce each row"), ("binary", "Two values"), ("unary", "One function"), ("cumulative", "Running total or mean")
+    ("window", "Moving window"), ("index", "Row number")
+]
+
+priv const BINARY: [(str, str); 5] = [("add", "+"), ("subtract", "-"), ("multiply", "x"), ("divide", "/"), ("remainder", "remainder")]
+
+priv const UNARY: [(str, str); 5] = [
+    ("abs", "Absolute value"), ("exp", "Exponential"), ("ln", "Natural logarithm"), ("floor", "Round down"), ("ceil", "Round up")
+]
+
+priv fn operand_text(operand: transform.Operand) -> str {
+    match operand {
+        .Field { name } => name.clone()
+        .Constant { value } => display.show_number(value, .None)
+    }
+}
+
+priv fn read_operand(text: str) -> transform.Operand {
+    let trimmed = text.trim()
+    let value = std.num.parse_f64(trimmed) catch { std.Malformed { .. } => return .Field { name: trimmed } }
+    .Constant { value }
+}
+
+priv fn binary_name(operation: transform.BinaryOperation) -> str {
+    match operation {
+        .Add => "add"
+        .Subtract => "subtract"
+        .Multiply => "multiply"
+        .Divide => "divide"
+        .Remainder => "remainder"
+    }
+}
+
+priv fn unary_name(operation: transform.UnaryOperation) -> str {
+    match operation {
+        .Abs => "abs"
+        .Exp => "exp"
+        .Ln => "ln"
+        .Floor => "floor"
+        .Ceil => "ceil"
+    }
+}
+
+priv fn calculate_fields(calculation: transform.Calculated, name: str) -> html.Html {
+    let (mode, fields) = calculated_mode(calculation.mode, name)
+    html"""
+        ${select("Calculate", "$name.mode", pairs_to_choices(CALCULATED), mode, help: "Press Preview after a change to see its settings")}
+        $fields
+        ${input("Name of the new field", "$name.alias", calculation.alias)}
+        ${check("Hide the other fields", "$name.replace", calculation.replace)}
+        """
+}
+
+priv fn calculated_mode(mode: transform.CalculatedMode, name: str) -> (str, html.Html) {
+    match mode {
+        .ReduceRow { fields, calculation } => ("row", html"${input("Fields", "$name.names", commas(fields), help: "Empty: every number")}${calculation_select(calculation, name)}")
+        .Binary { left, operation, right } => ("binary", html"<div class='row'>${input("Field or number", "$name.left", operand_text(left))}${select("Operation", "$name.operation", pairs_to_choices(BINARY), binary_name(operation))}${input("Field or number", "$name.right", operand_text(right))}</div>")
+        .Unary { field, operation } => ("unary", html"<div class='row'>${input("Field", "$name.field", field)}${select("Function", "$name.operation", pairs_to_choices(UNARY), unary_name(operation))}</div>")
+        .Cumulative { field, calculation } => ("cumulative", html"${input("Field", "$name.field", field)}${calculation_select(calculation, name)}")
+        .Window { field, calculation, size, alignment } => ("window", html"${input("Field", "$name.field", field)}${calculation_select(calculation, name)}${number("Rows in the window", "$name.size", "$size")}${check("Center the window", "$name.centered", alignment == .Centered)}")
+        .RowIndex { percentile } => ("index", check("As a share between 0 and 1", "$name.keep", percentile))
+    }
+}
+
+priv fn calculation_select(calculation: frame.Calculation, name: str) -> html.Html {
+    select("Calculation", "$name.calculation", calculation_choices(), calculation.name())
+}
+
+priv fn read_calculated(form: [(str, str)], name: str) -> transform.Calculated {
+    let calculation = frame.Calculation.from_name(value_of(form, "$name.calculation")) ?? .Total
+    let field = value_of(form, "$name.field").trim()
+    let mode: transform.CalculatedMode = match value_of(form, "$name.mode") {
+        "binary" => .Binary { left: read_operand(value_of(form, "$name.left")), operation: binary_named(value_of(form, "$name.operation")), right: read_operand(value_of(form, "$name.right")) }
+        "unary" => .Unary { field, operation: unary_named(value_of(form, "$name.operation")) }
+        "cumulative" => .Cumulative { field, calculation }
+        "window" => .Window { field, calculation, size: whole(form, "$name.size", 5, 1, 10_000).to_u64(), alignment: if is_on(form, "$name.centered") { .Centered } else { .Trailing } }
+        "index" => .RowIndex { percentile: is_on(form, "$name.keep") }
+        _ => .ReduceRow { fields: words(value_of(form, "$name.names")), calculation }
+    }
+    transform.Calculated { mode, alias: value_of(form, "$name.alias").trim(), replace: is_on(form, "$name.replace") }
+}
+
+priv fn binary_named(name: str) -> transform.BinaryOperation {
+    match name {
+        "subtract" => .Subtract
+        "multiply" => .Multiply
+        "divide" => .Divide
+        "remainder" => .Remainder
+        _ => .Add
+    }
+}
+
+priv fn unary_named(name: str) -> transform.UnaryOperation {
+    match name {
+        "exp" => .Exp
+        "ln" => .Ln
+        "floor" => .Floor
+        "ceil" => .Ceil
+        _ => .Abs
+    }
+}

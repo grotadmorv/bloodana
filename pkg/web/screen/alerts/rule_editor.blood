@@ -1,0 +1,170 @@
+namespace web
+
+priv const HANDLINGS: [(alerting.Handling, str, str); 4] = [
+    (.Raise, "raise", "Raise a special alert"), (.Alerting, "alerting", "Fire"), (.Normal, "normal", "Stay normal"), (.KeepLast, "keep", "Keep the last state")
+]
+
+priv fn blank_rule(visit: Visit, configs: [source.Config]) -> WatchedRule {
+    let first = source.Query.new("A", given(visit.asked("source"), default_source(configs), ""), visit.asked("q"))
+    let reduced = source.Query { operation: .Some(blank_operation("reduce", "A")), ..source.Query.new("B", "", "") }
+    let checked = source.Query { operation: .Some(blank_operation("threshold", "B")), ..source.Query.new("C", "", "") }
+    WatchedRule {
+        uid: "", group: "default", every_ms: window.MINUTE, keep_firing_ms: 0, queries: [first, reduced, checked], condition: "C"
+        summary: "", description: "", contact: "", paused: false
+        rule: alerting.Rule {
+            name: "", folder: "", datasource: "", labels: frame.Labels.empty(), pending_ms: 5 * window.MINUTE, on_no_data: .Raise, on_error: .Raise
+            missing_evaluations: alerting.MISSING_EVALUATIONS
+        }
+    }
+}
+
+priv fn new_rule(visit: Visit) -> http.Response needs { Watching, source.Gateway } {
+    rule_page(visit, 200, blank_rule(visit, source.Gateway.sources()), "")
+}
+
+priv fn edit_rule(visit: Visit) -> http.Response needs { Watching, source.Gateway } fails { Problem } {
+    rule_page(visit, 200, find_rule(visit.slot(0))?, "")
+}
+
+priv fn save_rule(visit: Visit) -> http.Response needs { Watching, source.Gateway } fails { Problem } {
+    let uid = visit.sent("uid")
+    let kept = if uid.is_empty() { blank_rule(visit, []) } else { find_rule(uid)? }
+    let configs = source.Gateway.sources()
+    let (rule, wrong) = read_rule_gently(visit.form, kept)?
+    if !wrong.is_empty() { return rule_page(visit, 400, rule, std.text.join(wrong, ". ")) }
+    let step = read_step(visit.sent("step"))
+    rule.queries = rearranged(rule.queries, step, "q")
+    if step.verb == "add" && step.list == "q" { rule.queries.push(source.Query.new(free_ref(rule.queries), default_source(configs), "")) }
+    if step.verb == "add" && step.list == "e" {
+        let last = if rule.queries.is_empty() { "" } else { rule.queries[rule.queries.len() - 1].ref_id.clone() }
+        rule.queries.push(source.Query { operation: .Some(blank_operation(visit.sent("new_operation"), last)), ..source.Query.new(free_ref(rule.queries), "", "") })
+    }
+    if step.verb != "save" { return rule_page(visit, 200, rule, "") }
+    let trouble = rule_trouble(rule)
+    if !trouble.is_empty() { return rule_page(visit, 400, rule, trouble) }
+    let _ = Watching.save_rule(rule) catch { Unwatched { reason } => return rule_page(visit, 400, rule, reason) }
+    done("/alerts", .Saved)
+}
+
+priv fn rule_trouble(rule: WatchedRule) -> str {
+    if rule.rule.name.is_empty() { return "a rule needs a name" }
+    if rule.group.is_empty() { return "a rule needs a group" }
+    let refs = [query.ref_id.clone() for query in rule.queries]
+    if !refs.contains(rule.condition) { return "the condition must be one of the queries" }
+    if rule.every_ms < 10 * window.SECOND { return "a rule is checked every 10 seconds at most" }
+    ""
+}
+
+priv fn read_rule_gently(form: [(str, str)], kept: WatchedRule) -> (WatchedRule, Vec<str>) fails { Problem } {
+    let fields = form.to_vec()
+    let reasons: Vec<str> = []
+    while reasons.len() < 50 {
+        let read = try read_rule(fields, kept)
+        match read {
+            .Ok(rule) => return (rule, reasons)
+            .Err(.Wrong { field, reason }) => {
+                reasons.push(reason)
+                for pair in mut fields { if pair.0 == field { pair.1 = "" } }
+            }
+            .Err(other) => fail other
+        }
+    }
+    (kept.clone(), reasons)
+}
+
+priv fn read_rule(form: [(str, str)], kept: WatchedRule) -> WatchedRule fails { Problem } {
+    let queries = read_queries(form, kept.queries)?
+    let first = if queries.is_empty() { "" } else { queries[0].source_uid.clone() }
+    WatchedRule {
+        uid: kept.uid.clone(), group: value_of(form, "group").trim(), every_ms: duration(form, "every", "the check interval", window.MINUTE)?
+        keep_firing_ms: duration(form, "keep_firing", "the time to keep firing", 0)?, queries, condition: value_of(form, "condition")
+        summary: value_of(form, "summary").trim(), description: value_of(form, "description").trim(), contact: value_of(form, "contact"), paused: kept.paused
+        rule: alerting.Rule {
+            name: value_of(form, "name").trim(), folder: value_of(form, "folder").trim(), datasource: first, labels: read_labels(value_of(form, "labels"))
+            pending_ms: duration(form, "pending", "the pending period", 0)?
+            on_no_data: item_in(HANDLINGS, value_of(form, "no_data")) ?? .Raise, on_error: item_in(HANDLINGS, value_of(form, "error")) ?? .Raise
+            missing_evaluations: whole(form, "missing", 2, 1, 1_000).to_u64()
+        }
+    }
+}
+
+priv fn rule_page(visit: Visit, status: u16, rule: WatchedRule, reason: str) -> http.Response needs { Watching, source.Gateway } {
+    let is_new = rule.uid.is_empty()
+    let title = if is_new { "New rule" } else { rule.rule.name.clone() }
+    let form = html"""
+        <button class="skip" name="step" value="preview" tabindex="-1" aria-hidden="true">Preview</button>
+        ${hidden("uid", rule.uid)}
+        <div class="stack narrow">${input("Name", "name", rule.rule.name, required: true)}</div>
+        <fieldset class="stack"><legend>1. What to watch</legend>${query_rows(rule.queries, source.Gateway.sources())}
+        <div class="row">${submit("Add a query", "add-q-0")}${select("Calculation", "new_operation", pairs_to_choices(OPERATIONS), "threshold")}${submit("Add a calculation", "add-e-0")}</div>
+        ${select("Fire when this is not zero", "condition", [choice(query.ref_id, query.ref_id) for query in rule.queries], rule.condition)}
+        ${rule_preview(visit, rule)}</fieldset>
+        ${rule_timing(rule)}
+        ${rule_message(rule, Watching.contacts())}
+        <div class="actions">${submit("Preview", "preview")}${submit("Save", "save", "main")}${link_button("Cancel", "/alerts")}</div>
+        """
+    let more = if is_new { html.Html.empty() } else { rule_state(visit, rule, standing_of(Watching.standings(), rule.uid)) }
+    page_with(visit, status, alert_frame(title), html"${error_box(reason)}$more${post_form(visit, "/alerts/rules", form)}")
+}
+
+priv fn rule_timing(rule: WatchedRule) -> html.Html {
+    html"""
+        <fieldset class="stack group"><legend>2. When to check</legend>
+        <div class="row">${input("Folder", "folder", rule.rule.folder)}${input("Group", "group", rule.group, help: "Rules of a group are checked together", required: true)}
+        ${input("Check every", "every", window.show_duration(rule.every_ms))}</div>
+        <div class="row">${input("Wait before firing", "pending", window.show_duration(rule.rule.pending_ms), help: "The limit must stay crossed this long. 0: fire at once")}
+        ${input("Keep firing for", "keep_firing", window.show_duration(rule.keep_firing_ms), help: "After the answer is back to normal")}</div>
+        <div class="row">${select("If there is no data", "no_data", triples(HANDLINGS), name_in(HANDLINGS, rule.rule.on_no_data))}
+        ${select("If the query fails", "error", triples(HANDLINGS), name_in(HANDLINGS, rule.rule.on_error))}
+        ${number("Forget a missing series after", "missing", "${rule.rule.missing_evaluations}", help: "Number of checks")}</div>
+        </fieldset>
+        """
+}
+
+priv fn rule_message(rule: WatchedRule, contacts: [ContactPoint]) -> html.Html {
+    let choices: Vec<Choice> = [choice("", "Follow the routing")]
+    for contact in contacts { if !has_choice(choices, contact.name) { choices.push(choice(contact.name, contact.name)) } }
+    html"""
+        <fieldset class="stack group"><legend>3. Who to tell</legend>
+        <div class="row">${select("Send to", "contact", choices, rule.contact)}${input("Labels", "labels", label_text(rule.rule.labels), help: "Used by the routing, for example team=web, severity=high")}</div>
+        ${input("Summary", "summary", rule.summary, help: "One sentence, shown first in the message")}
+        ${area("What to do", "description", rule.description, 3)}
+        </fieldset>
+        """
+}
+
+priv fn rule_preview(visit: Visit, rule: WatchedRule) -> html.Html needs { source.Gateway } {
+    let asked = false
+    for query in rule.queries { if query.operation.is_none() && !query.text.trim().is_empty() { asked = true } }
+    if !asked { return html"<p class='quiet'>Write a query and press Preview to see its answer.</p>" }
+    let lens = Lens.read(visit, dashboard.Dashboard { from: "now-1h", ..dashboard.Dashboard.new("", "") })
+    let request = request_for(lens, 200)
+    let scope = scope_of([], lens)
+    let configs = source.Gateway.sources()
+    let sent = [fill_query(query, scope, configs) for query in rule.queries]
+    let parts: Vec<html.Html> = []
+    for answer in source.Gateway.run(sent, request) {
+        if answer.failure is .Some(failure) { parts.push(error_box("${answer.ref_id}: ${failure.reason}")) }
+        if answer.ref_id != rule.condition { continue }
+        for at in 0..std.num.min(answer.tables.len(), 20) { parts.push(table_of(answer.tables[at], display.Style.plain(), 5)) }
+    }
+    html"<div class='block'><h3>Answer of ${rule.condition} now</h3><p class='quiet'>Anything other than zero would fire.</p>$parts</div>"
+}
+
+priv fn rule_state(visit: Visit, rule: WatchedRule, standing: Standing) -> html.Html {
+    let path = "/alerts/rules/${segment(rule.uid)}"
+    let rows: Vec<html.Html> = []
+    for at in 0..std.num.min(standing.sightings.len(), 100) {
+        let seen = standing.sightings[at].clone()
+        rows.push(html"<tr><td>${state_badge(seen.state)}</td><td>${label_text(seen.labels)}</td><td class='num'>${shown(seen.value)}</td><td>${ago(seen.since_ms, visit.now_ms)}</td></tr>")
+    }
+    let table = if rows.is_empty() { html"<p class='quiet'>No series seen yet.</p>" } else {
+        html"<div class='table'><table><thead><tr><th scope='col'>State</th><th scope='col'>Labels</th><th scope='col' class='num'>Value</th><th scope='col'>Since</th></tr></thead><tbody>$rows</tbody></table></div>"
+    }
+    let mute = address("/alerts/silences", [("match", "alertname=${rule.rule.name}")])
+    html"""
+        <section class="section"><div class="block-head"><h2>Now: ${if rule.paused { badge("Paused", "") } else { state_badge(standing.state) }}</h2>
+        <span class="actions">${link_button("Silence", mute, "tiny")}${post_button(visit, "$path/pause", if rule.paused { "Resume" } else { "Pause" }, "tiny", [])}${post_button(visit, "$path/delete", "Delete", "tiny risk", [])}</span></div>
+        ${error_box(standing.note)}$table</section>
+        """
+}

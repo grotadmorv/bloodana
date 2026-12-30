@@ -1,0 +1,67 @@
+namespace web
+
+priv fn silences_page(visit: Visit) -> http.Response needs { Watching } { silence_list(visit, 200, "") }
+
+priv fn silence_list(visit: Visit, status: u16, reason: str) -> http.Response needs { Watching } {
+    let can_edit = visit.person.role.reaches(.Editor)
+    let held = Watching.silences()
+    let items = [silence_item(visit, item, can_edit) for item in held]
+    let list = if items.is_empty() { html"<p class='quiet section'>No silence. Alerts are sent as the routing says.</p>" } else { html"<ul class='list section'>$items</ul>" }
+    let conditions = if visit.has_sent("match") { visit.sent("match") } else { visit.asked("match") }
+    let form = if can_edit {
+        html"<section class='section narrow'><h2>Silence some alerts</h2><p class='quiet'>Rules are still checked. Only the messages stop.</p>${post_form(visit, "/alerts/silences", html"""
+            ${area("Alerts where", "match", conditions, 3, help: MATCHER_HELP)}
+            <div class="row">${input("From", "from", given(visit.sent("from"), "", "now"))}${input("For", "length", given(visit.sent("length"), "", "2h"), help: "For example 30m, 2h or 1d")}</div>
+            ${input("Why", "comment", visit.sent("comment"), required: true)}
+            <div class="actions"><button class="button main">Silence</button></div>
+            """)}</section>"
+    } else { html.Html.empty() }
+    page_with(visit, status, alert_frame("Silences"), html"${alert_tabs(visit, "/alerts/silences")}${error_box(reason)}$list$form")
+}
+
+priv fn silence_item(visit: Visit, held: HeldSilence, can_edit: bool) -> html.Html {
+    let silence = held.silence
+    let state = if silence.is_active(visit.now_ms) { badge("Active", "warn") } else if visit.now_ms < silence.starts_ms { badge("Planned", "") } else { badge("Ended", "") }
+    let end = if can_edit && visit.now_ms < silence.ends_ms { post_button(visit, "/alerts/silences/${segment(held.id)}/end", "End now", "tiny", []) } else { html.Html.empty() }
+    html"<li><span>$state <code>${matcher_text(silence.matchers).replace("\n", ", ")}</code> <span class='meta'>${silence.comment}, by ${silence.author}, until ${moment(silence.ends_ms, 0)} UTC</span></span>$end</li>"
+}
+
+priv fn add_silence(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
+    let made = try { read_silence(visit)? } catch {
+        Problem.Invalid { reason } | Problem.Wrong { reason, .. } => return silence_list(visit, 400, reason)
+        other => fail other
+    }
+    Watching.add_silence(made) catch { Unwatched { reason } => return silence_list(visit, 400, reason) }
+    done("/alerts/silences", .Created)
+}
+
+priv fn read_silence(visit: Visit) -> alerting.Silence fails { Problem } {
+    let .Some(starts_ms) = read_moment(visit.sent("from"), 0, visit.now_ms) else { fail .Invalid { reason: "the start is not a date" } }
+    let length = duration(visit.form, "length", "the length", 2 * window.HOUR)?
+    let comment = visit.sent("comment").trim()
+    if comment.is_empty() { fail .Invalid { reason: "say why, so that others understand" } }
+    let matchers = read_matchers(visit.sent("match"))?
+    alerting.Silence.new(matchers, starts_ms, starts_ms + length, comment, visit.person.login) catch {
+        alerting.Invalid { reason } => fail .Invalid { reason }
+    }
+}
+
+priv fn end_silence(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
+    Watching.end_silence(visit.slot(0)) catch { Unwatched { reason } => fail .Invalid { reason } }
+    done("/alerts/silences", .Ended)
+}
+
+priv fn alert_history(visit: Visit) -> http.Response needs { Watching } {
+    let text = std.text.ascii_lower_str(visit.asked("q").trim())
+    let rows: Vec<html.Html> = []
+    for event in Watching.history() {
+        if rows.len() >= 500 { break }
+        if !text.is_empty() && !std.text.ascii_lower_str("${event.rule_name} ${label_text(event.labels)}").contains(text) { continue }
+        rows.push(html"<tr><td class='mono'>${moment(event.at_ms, 0)}</td><td><a href='/alerts/rules/${segment(event.rule_uid)}'>${event.rule_name}</a></td><td>${label_text(event.labels)}</td><td>${state_badge(event.from)} to ${state_badge(event.to)}</td><td class='num'>${shown(event.value)}</td></tr>")
+    }
+    let body = if rows.is_empty() { empty_state("Nothing happened", "Each time an alert changes state, it is written here.", html.Html.empty()) } else {
+        html"<div class='table'><table><thead><tr><th scope='col'>When (UTC)</th><th scope='col'>Rule</th><th scope='col'>Labels</th><th scope='col'>Change</th><th scope='col' class='num'>Value</th></tr></thead><tbody>$rows</tbody></table></div>"
+    }
+    let search = html"<form class='bar' method='get' action='/alerts/history' role='search'>${input("Search", "q", visit.asked("q"), kind: "search")}<button class='button'>Search</button></form>"
+    page(visit, alert_frame("History"), html"${alert_tabs(visit, "/alerts/history")}$search$body")
+}

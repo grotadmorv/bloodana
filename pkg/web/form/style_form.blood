@@ -1,0 +1,141 @@
+namespace web
+
+priv fn color_choices() -> Vec<Choice> { [choice(color.name(), sentence(color.name()).replace(".", "")) for color in display.Color.all()] }
+
+priv fn style_fields(style: display.Style) -> html.Html {
+    let units = [choice(unit.id, unit.label) for unit in display.Unit.all()]
+    if !has_choice(units, style.unit) { units.push(choice(style.unit, "Custom: ${style.unit}")) }
+    let decimals = if style.decimals is .Some(count) { "$count" } else { "" }
+    html"""
+        ${select("Unit", "unit", units, style.unit)}
+        ${input("Other unit", "custom_unit", "", help: "Any text to write after the value")}
+        <div class="row">
+        ${number("Decimals", "decimals", decimals, help: "Empty: automatic")}
+        ${number("Min", "low", shown(style.low))}
+        ${number("Max", "high", shown(style.high))}
+        </div>
+        ${input("When there is no value", "no_value", style.no_value)}
+        """
+}
+
+priv fn threshold_fields(thresholds: display.Thresholds) -> html.Html {
+    let steps: Vec<html.Html> = []
+    let count = thresholds.steps.len()
+    for at in 0..count {
+        let step = thresholds.steps[at]
+        steps.push(html"""
+            <div class="row">
+            ${number("From", "s$at.start", display.show_number(step.start, .None))}
+            ${select("Color", "s$at.color", color_choices(), step.color.name())}
+            <button class="button tiny risk" name="step" value="drop-s-$at" aria-label="Remove threshold ${at + 1}">Remove</button>
+            </div>
+            """)
+    }
+    let modes: Vec<Choice> = [choice("absolute", "Values"), choice("percentage", "Percent between min and max")]
+    html"""
+        ${hidden("s", "$count")}
+        <div class="row">
+        ${select("Limits are", "threshold_mode", modes, if thresholds.mode == .Percentage { "percentage" } else { "absolute" })}
+        ${select("Color below", "base", color_choices(), thresholds.base.name())}
+        </div>
+        $steps
+        ${submit("Add a threshold", "add-s-0", "tiny")}
+        """
+}
+
+priv const MAPPING_KINDS: [(str, str); 4] = [
+    ("value", "Exact value"), ("range", "Range"), ("regex", "Regular expression"), ("special", "Special: null, nan, true, false, empty")
+]
+
+priv fn mapping_parts(when: display.Match) -> (str, str, str) {
+    match when {
+        .Value { text } => ("value", text.clone(), "")
+        .Range { low, high } => ("range", shown(low), shown(high))
+        .Regex { expression } => ("regex", expression.clone(), "")
+        .Special { kind } => ("special", special_name(kind), "")
+    }
+}
+
+priv fn special_name(kind: display.Special) -> str {
+    match kind {
+        .Null => "null"
+        .NaN => "nan"
+        .NullOrNaN => "null+nan"
+        .True => "true"
+        .False => "false"
+        .Empty => "empty"
+    }
+}
+
+priv fn special_named(name: str, field: str) -> display.Special fails { Problem } {
+    match std.text.ascii_lower_str(name) {
+        "null" => .Null
+        "nan" => .NaN
+        "null+nan" => .NullOrNaN
+        "true" => .True
+        "false" => .False
+        "empty" => .Empty
+        _ => fail .Wrong { field: field.clone(), reason: "a special value is null, nan, null+nan, true, false or empty" }
+    }
+}
+
+priv fn mapping_fields(mappings: [display.Mapping]) -> html.Html {
+    let rows: Vec<html.Html> = []
+    let colors = after(choice("", "Keep"), color_choices())
+    for at in 0..mappings.len() {
+        let mapping = mappings[at].clone()
+        let (kind, first, second) = mapping_parts(mapping.when)
+        let color = if mapping.color is .Some(chosen) { chosen.name() } else { "" }
+        rows.push(html"""
+            <div class="block"><div class="block-head"><h3>Mapping ${at + 1}</h3>${row_buttons("m", at, mappings.len(), "mapping ${at + 1}")}</div>
+            ${select("When it is", "m$at.kind", pairs_to_choices(MAPPING_KINDS), kind)}
+            <div class="row">${input("Value, or from", "m$at.first", first)}${input("To", "m$at.second", second)}</div>
+            <div class="row">${input("Show", "m$at.text", mapping.text.clone() ?? "")}${select("Color", "m$at.color", colors, color)}</div>
+            </div>
+            """)
+    }
+    html"${hidden("m", "${mappings.len()}")}$rows${submit("Add a mapping", "add-m-0", "tiny")}"
+}
+
+priv fn read_style(form: [(str, str)]) -> display.Style fails { Problem } {
+    let custom = value_of(form, "custom_unit").trim()
+    let places = value_of(form, "decimals").trim()
+    display.Style {
+        unit: if custom.is_empty() { value_of(form, "unit") } else { "suffix:$custom" }
+        decimals: if places.is_empty() { .None } else { .Some(whole(form, "decimals", 0, 0, 15).to_u8()) }
+        low: decimal(form, "low", "the minimum")?
+        high: decimal(form, "high", "the maximum")?
+        no_value: value_of(form, "no_value")
+        thresholds: read_thresholds(form)?
+        mappings: read_mappings(form)?
+    }
+}
+
+priv fn read_thresholds(form: [(str, str)]) -> display.Thresholds fails { Problem } {
+    let steps: Vec<display.Step> = []
+    for at in 0..count_of(form, "s") {
+        let start = decimal(form, "s$at.start", "a threshold")? ?? 0.0
+        steps.push(display.Step { start, color: picked(display.Color.from_name(value_of(form, "s$at.color")), "the color")? })
+    }
+    display.Thresholds {
+        mode: if value_of(form, "threshold_mode") == "percentage" { .Percentage } else { .Absolute }
+        base: display.Color.from_name(value_of(form, "base")) ?? .Green
+        steps
+    }
+}
+
+priv fn read_mappings(form: [(str, str)]) -> Vec<display.Mapping> fails { Problem } {
+    let mappings: Vec<display.Mapping> = []
+    for at in 0..count_of(form, "m") {
+        let first = value_of(form, "m$at.first")
+        let when: display.Match = match value_of(form, "m$at.kind") {
+            "range" => .Range { low: decimal(form, "m$at.first", "the start of the range")?, high: decimal(form, "m$at.second", "the end of the range")? }
+            "regex" => .Regex { expression: first }
+            "special" => .Special { kind: special_named(first, "m$at.first")? }
+            _ => .Value { text: first }
+        }
+        let text = value_of(form, "m$at.text")
+        mappings.push(display.Mapping { when, text: if text.is_empty() { .None } else { .Some(text) }, color: display.Color.from_name(value_of(form, "m$at.color")) })
+    }
+    mappings
+}

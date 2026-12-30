@@ -1,0 +1,87 @@
+namespace web
+
+priv const CHANNELS: [(Channel, str, str, str); 7] = [
+    (.Email, "Email", "Addresses", "Separated by commas"), (.Webhook, "Webhook", "Address", "Receives a JSON message")
+    (.Slack, "Slack", "Webhook address", "From the Slack app settings"), (.Discord, "Discord", "Webhook address", "From the channel settings")
+    (.Teams, "Microsoft Teams", "Webhook address", "From a workflow of the channel"), (.Telegram, "Telegram", "Chat number", "The bot token is the secret")
+    (.PagerDuty, "PagerDuty", "Severity", "critical, error, warning or info. The integration key is the secret")
+]
+
+priv fn channel_label(channel: Channel) -> str {
+    for item in CHANNELS { if item.0 == channel { return item.1.clone() } }
+    ""
+}
+
+priv fn contacts_page(visit: Visit) -> http.Response needs { Watching } {
+    let contacts = Watching.contacts()
+    let items = [html"<li><span><a class='name' href='/alerts/contacts/${segment(contact.uid)}'>${contact.name}</a> <span class='meta'>${channel_label(contact.channel)} ${contact.address}</span></span></li>" for contact in contacts]
+    let kinds = [html"<a class='pick' href='/alerts/contacts/new?channel=${item.0.name()}'><strong>${item.1}</strong><small>${item.3}</small></a>" for item in CHANNELS]
+    let list = if items.is_empty() {
+        html"<section class='empty'><h2>Nobody is told yet</h2><p>A contact point is where alerts are sent. Add one below.</p></section>"
+    } else { html"<ul class='list section'>$items</ul>" }
+    page(visit, alert_frame("Contact points"), html"${alert_tabs(visit, "/alerts/contacts")}$list<section class='section'><h2>Add a contact point</h2><div class='choices'>$kinds</div></section>")
+}
+
+priv fn find_contact(uid: str) -> ContactPoint needs { Watching } fails { Problem } {
+    for contact in Watching.contacts() { if contact.uid == uid { return contact.clone() } }
+    fail .Missing { what: "This contact point" }
+}
+
+priv fn edit_contact(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
+    let uid = visit.slot(0)
+    if uid != "new" { return contact_page(visit, 200, find_contact(uid)?, "", "") }
+    let channel = Channel.from_name(visit.asked("channel")) ?? .Email
+    contact_page(visit, 200, ContactPoint { uid: "", name: channel_label(channel), channel, address: "", secret: "", title: "", message: "", tells_resolved: true }, "", "")
+}
+
+priv fn contact_page(visit: Visit, status: u16, contact: ContactPoint, good: str, bad: str) -> http.Response {
+    let (address_label, address_help) = channel_words(contact.channel)
+    let needs_secret = contact.channel is .Telegram | .PagerDuty | .Webhook
+    let kept = if contact.secret.is_empty() { "" } else { "One is saved. Leave empty to keep it" }
+    let secret = if needs_secret { input(if contact.channel == .Webhook { "Password or token" } else { "Secret" }, "secret", "", kind: "password", help: kept) } else { html.Html.empty() }
+    let form = html"""
+        ${hidden("uid", contact.uid)}${hidden("channel", contact.channel.name())}
+        ${input("Name", "name", contact.name, required: true)}
+        ${input(address_label, "address", contact.address, help: address_help, required: true)}$secret
+        ${check("Also tell when the alert ends", "resolved", contact.tells_resolved)}
+        <details class="fold"><summary>Write my own message</summary><div class="stack">
+        ${input("Title", "title", contact.title, help: "Empty: the usual title")}
+        ${area("Message", "message", contact.message, 5, help: "Empty: the usual message")}</div></details>
+        <div class="actions">${submit("Save", "save", "main")}${submit("Send a test", "test")}${link_button("Cancel", "/alerts/contacts")}</div>
+        """
+    let remove = if contact.uid.is_empty() { html.Html.empty() } else { html"<div class='group'>${post_button(visit, "/alerts/contacts/${segment(contact.uid)}/delete", "Delete", "risk", [])}</div>" }
+    let result = if good.is_empty() { error_box(bad) } else { html"<p class='notice good' role='status'>$good</p>" }
+    let frame = Frame { trail: [("Alerts", "/alerts"), ("Contact points", "/alerts/contacts")], ..Frame.of(.Alerts, if contact.uid.is_empty() { "New contact point" } else { contact.name }) }
+    page_with(visit, status, frame, html"$result<div class='narrow'>${post_form(visit, "/alerts/contacts", form)}$remove</div>")
+}
+
+priv fn channel_words(channel: Channel) -> (str, str) {
+    for item in CHANNELS { if item.0 == channel { return (item.2.clone(), item.3.clone()) } }
+    ("Address", "")
+}
+
+priv fn save_contact(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
+    let uid = visit.sent("uid")
+    let old: Option<ContactPoint> = if uid.is_empty() { .None } else { Option.Some(find_contact(uid)?) }
+    let typed = visit.sent("secret")
+    let place = visit.sent("address").trim()
+    let kept = if old is .Some(contact) { if contact.address == place { contact.secret.clone() } else { "" } } else { "" }
+    let contact = ContactPoint {
+        uid, name: visit.sent("name").trim(), channel: picked(Channel.from_name(visit.sent("channel")), "the channel")?, address: place
+        secret: if typed.is_empty() { kept } else { typed }, title: visit.sent("title"), message: visit.sent("message")
+        tells_resolved: is_on(visit.form, "resolved")
+    }
+    if contact.name.is_empty() || contact.address.is_empty() { return contact_page(visit, 400, contact, "", "a contact point needs a name and an address") }
+    if visit.sent("step") == "test" {
+        Watching.try_contact(contact) catch { Unwatched { reason } => return contact_page(visit, 200, contact, "", "the test did not leave: $reason") }
+        return contact_page(visit, 200, contact, Notice.Sent.text(), "")
+    }
+    Watching.save_contact(contact) catch { Unwatched { reason } => return contact_page(visit, 400, contact, "", reason) }
+    done("/alerts/contacts", .Saved)
+}
+
+priv fn delete_contact(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
+    let contact = find_contact(visit.slot(0))?
+    Watching.delete_contact(contact.uid) catch { Unwatched { reason } => fail .Invalid { reason } }
+    done("/alerts/contacts", .Deleted)
+}

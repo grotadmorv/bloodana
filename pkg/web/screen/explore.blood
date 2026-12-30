@@ -1,0 +1,111 @@
+namespace web
+
+pub struct Side {
+    prefix: str
+    source_uid: str
+    text: str
+    format: source.Format
+}
+
+priv fn read_side(visit: Visit, prefix: str, configs: [source.Config]) -> Side {
+    Side {
+        prefix: prefix.clone(), source_uid: given(visit.asked("${prefix}source"), default_source(configs), "")
+        text: visit.asked("${prefix}q"), format: format_named(visit.asked("${prefix}format"))
+    }
+}
+
+pub fn Side.pairs(side: Side) -> Vec<(str, str)> {
+    [("${side.prefix}source", side.source_uid.clone()), ("${side.prefix}q", side.text.clone()), ("${side.prefix}format", format_name(side.format))]
+}
+
+priv fn explore(visit: Visit) -> http.Response needs { Reach } {
+    let configs = source.Gateway.sources()
+    if configs.is_empty() {
+        return page(visit, Frame.of(.Explore, "Explore"), empty_state("No data source", "Connect one to ask it questions.", link_button("Connect a source", "/connections", "main")))
+    }
+    let board = dashboard.Dashboard { from: "now-1h", ..dashboard.Dashboard.new("", "") }
+    let lens = Lens.read(visit, board)
+    let is_split = visit.asked("split") == "1"
+    let sides: Vec<Side> = [read_side(visit, "", configs)]
+    if is_split { sides.push(read_side(visit, "b.", configs)) }
+    let pairs: Vec<(str, str)> = if is_split { [("split", "1")] } else { [] }
+    for side in sides { for pair in side.pairs() { pairs.push(pair.clone()) } }
+    let path = address("/explore", pairs)
+    let fields = [side_fields(side, configs, is_split) for side in sides]
+    let answers = [side_answer(visit, side, lens, is_split) for side in sides]
+    let split = if is_split { hidden("split", "1") } else { html.Html.empty() }
+    let toggle = if is_split { link_button("Close split", address("/explore", sides[0].pairs())) } else { link_button("Split", address(path, [("split", "1"), ("b.source", sides[0].source_uid.clone()), ("b.q", sides[0].text.clone())])) }
+    let form = html"""
+        <form method="get" action="/explore" class="stack section">$split
+        <div class="split">$fields</div>
+        <div class="bar"><button class="button main">Run</button>$toggle
+        <div class="end">${refresh_choice(lens)}${time_menu(lens, path)}${shift_links(lens, path)}</div></div>
+        </form>
+        """
+    page(visit, Frame { head: refresh_head(lens, path), ..Frame.of(.Explore, "Explore") }, html"$form<div class='split'>$answers</div>")
+}
+
+priv fn side_fields(side: Side, configs: [source.Config], is_split: bool) -> html.Html {
+    let title = if !is_split { "Query" } else if side.prefix.is_empty() { "Left query" } else { "Right query" }
+    html"""
+        <fieldset class="stack"><legend class="skip">$title</legend>
+        <div class="row">${select("Source", "${side.prefix}source", source_choices(configs, side.source_uid), side.source_uid)}
+        ${select("Read as", "${side.prefix}format", pairs_to_choices(FORMATS), format_name(side.format))}</div>
+        ${area(title, "${side.prefix}q", side.text, 3, help: query_help(configs, side.source_uid))}
+        </fieldset>
+        """
+}
+
+priv fn side_answer(visit: Visit, side: Side, lens: Lens, is_split: bool) -> html.Html needs { Reach } {
+    if side.text.trim().is_empty() {
+        return html"<section class='empty'><h2>Ask a question</h2><p>Write a query and press Run. Each run has its own address: use the back button to return to an earlier one, or bookmark it.</p></section>"
+    }
+    let visual: dashboard.Visual = match side.format {
+        .Series => .TimeSeries
+        .Table => .Table
+        .Logs => .Logs
+    }
+    let panel = dashboard.Panel.new(1, side.text, visual, dashboard.Place { x: 0, y: 0, w: if is_split { 12 } else { 24 }, h: 10 })
+    panel.queries = [source.Query { format: side.format, ..source.Query.new("A", side.source_uid, side.text) }]
+    let drawn = run_panel(Placed { panel, bindings: [] }, lens, scope_of([], lens), visit.now_ms)
+    let site = Spot { path: "/explore", lens: lens.clone(), can_edit: false, live: false }
+    let mark = if side.prefix.is_empty() { "left" } else { "right" }
+    let picture = html"<div class='preview'>${panel_card(visit, drawn, site, mark, draw(drawn, if is_split { 600.0 } else { 1_200.0 }, 300.0, visit.now_ms))}</div>"
+    let tables = [html"<section class='section'><h3>${table_name(drawn.tables[at])}</h3>${table_of(drawn.tables[at], drawn.panel.style, 100)}</section>" for at in 0..std.num.min(drawn.tables.len(), 20)]
+    let detail = if side.format == .Series && !tables.is_empty() { html"<details class='fold'><summary>Table</summary>$tables</details>" } else { html.Html.empty() }
+    html"<section class='section'>$picture$detail${explore_keep(visit, side)}</section>"
+}
+
+priv fn explore_keep(visit: Visit, side: Side) -> html.Html needs { dashboard.Store } {
+    let choices: Vec<Choice> = [choice("", "A new dashboard")]
+    for board in dashboard.Store.dashboards() ?? [] { if board.editable { choices.push(choice(board.uid, board.title)) } }
+    html"""
+        <details class="fold"><summary>Add to a dashboard</summary>
+        ${post_form(visit, "/explore/add", html"""
+            ${hidden("source", side.source_uid)}${hidden("q", side.text)}${hidden("format", format_name(side.format))}
+            <div class="row">${input("Panel title", "title", "", required: true)}${select("Dashboard", "board", choices, "")}<button class="button">Add</button></div>
+            """)}
+        </details>
+        """
+}
+
+priv fn explore_to_dashboard(visit: Visit) -> http.Response needs { Access, dashboard.Store, std.sys.Clock } fails { Problem } {
+    let uid = visit.sent("board")
+    let title = given(visit.sent("title"), "", "Explored")
+    let board = if uid.is_empty() { dashboard.Dashboard.new(random_uid("d"), title) } else {
+        dashboard.Store.dashboard(uid) catch { failure => fail from_store(failure) }
+    }
+    visit.wants(if uid.is_empty() { .Create } else { .Edit }, board.folder_uid)?
+    if !board.editable { fail .Invalid { reason: "this dashboard is read-only" } }
+    let format = format_named(visit.sent("format"))
+    let visual: dashboard.Visual = match format {
+        .Series => .TimeSeries
+        .Table => .Table
+        .Logs => .Logs
+    }
+    let panel = dashboard.Panel.new(free_panel_id(board), title, visual, dashboard.Place { x: 0, y: below(board), w: 12, h: 8 })
+    panel.queries = [source.Query { format, ..source.Query.new("A", visit.sent("source"), visit.sent("q")) }]
+    board.panels.push(panel)
+    let saved = save_board(visit, board, board.version, "Add $title from Explore") catch { failure => fail from_store(failure) }
+    done("/d/${saved.uid}", .Added)
+}

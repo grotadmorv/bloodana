@@ -1,0 +1,140 @@
+namespace web
+
+priv fn dashboard_tabs(current: str) -> html.Html {
+    tabs("Dashboards", [("All", "/dashboards"), ("Library panels", "/library"), ("Playlists", "/playlists"), ("Import", "/import")], current)
+}
+
+priv fn dashboards_page(visit: Visit) -> http.Response needs { Access, dashboard.Store } fails { Problem } {
+    let all = visible_boards(visit)?
+    let folders = [folder.clone() for folder in dashboard.Store.folders() ?? [] if Access.may(visit.person, .View, folder.uid)]
+    let words_asked = std.text.ascii_lower_str(visit.asked("q").trim())
+    let tag = visit.asked("tag")
+    let folder = visit.asked("folder")
+    let found = [board.clone() for board in all if matches_search(board, words_asked, tag, folder)]
+    if visit.asked("sort") == "recent" {
+        found.sort_by({ (a: dashboard.Dashboard, b: dashboard.Dashboard) -> std.Ordering => b.updated_ms.cmp(a.updated_ms) })
+    } else {
+        found.sort_by({ (a: dashboard.Dashboard, b: dashboard.Dashboard) -> std.Ordering => std.text.ascii_lower_str(a.title).cmp(std.text.ascii_lower_str(b.title)) })
+    }
+    let can_edit = visit.person.role.reaches(.Editor)
+    let is_search = !words_asked.is_empty() || !tag.is_empty() || !folder.is_empty()
+    let body = if all.is_empty() && folders.is_empty() {
+        let action = if can_edit { html"${link_button("New dashboard", "/dashboards/new", "main")}${link_button("Import", "/import")}" } else { html.Html.empty() }
+        empty_state("No dashboard yet", "A dashboard groups the panels you want to see together.", action)
+    } else if found.is_empty() && is_search {
+        empty_state("Nothing matches", "Try fewer words, or another tag.", link_button("Clear the search", "/dashboards"))
+    } else { grouped(visit, found, folders, is_search) }
+    let actions = if can_edit { link_button("New dashboard", "/dashboards/new", "main") } else { html.Html.empty() }
+    page(visit, Frame { actions, ..Frame.of(.Dashboards, "Dashboards") }, html"${dashboard_tabs("/dashboards")}${search_bar(visit, all, folders)}$body${if can_edit { folder_form(visit) } else { html.Html.empty() }}")
+}
+
+priv fn matches_search(board: dashboard.Dashboard, text: str, tag: str, folder: str) -> bool {
+    (text.is_empty() || std.text.ascii_lower_str("${board.title} ${board.description}").contains(text))
+        && (tag.is_empty() || board.tags.contains(tag)) && (folder.is_empty() || board.folder_uid == folder)
+}
+
+priv fn search_bar(visit: Visit, all: [dashboard.Dashboard], folders: [dashboard.Folder]) -> html.Html {
+    let tags: Vec<str> = []
+    for board in all { for tag in board.tags { if !tags.contains(tag) { tags.push(tag.clone()) } } }
+    tags.sort()
+    let tag_choices = after(choice("", "Any tag"), [choice(tag, tag) for tag in tags])
+    let folder_list = after(choice("", "Any folder"), [choice(folder.uid, folder.title) for folder in folders])
+    html"""
+        <form class="bar" method="get" action="/dashboards" role="search">
+        ${input("Search", "q", visit.asked("q"), kind: "search")}
+        ${select("Tag", "tag", tag_choices, visit.asked("tag"))}
+        ${select("Folder", "folder", folder_list, visit.asked("folder"))}
+        ${select("Order", "sort", [choice("name", "Name"), choice("recent", "Last changed")], visit.asked("sort"))}
+        <button class="button">Search</button></form>
+        """
+}
+
+priv fn grouped(visit: Visit, boards: [dashboard.Dashboard], folders: [dashboard.Folder], is_search: bool) -> html.Html {
+    let parts: Vec<html.Html> = []
+    let known = [folder.uid.clone() for folder in folders]
+    let loose = [board_item(board, visit.now_ms) for board in boards if !known.contains(board.folder_uid)]
+    if !loose.is_empty() { parts.push(html"<section class='section'><ul class='list'>$loose</ul></section>") }
+    for folder in folders {
+        let inside_it = [board_item(board, visit.now_ms) for board in boards if board.folder_uid == folder.uid]
+        if inside_it.is_empty() && is_search { continue }
+        let remove = if inside_it.is_empty() && visit.person.role.reaches(.Editor) {
+            post_button(visit, "/folders/${segment(folder.uid)}/delete", "Delete folder", "plain", [])
+        } else { html.Html.empty() }
+        let content = if inside_it.is_empty() { html"<p class='quiet'>Empty folder.</p>" } else { html"<ul class='list'>$inside_it</ul>" }
+        parts.push(html"<section class='section'><div class='block-head'><h2>${folder_title(folders, folder)}</h2>$remove</div>$content</section>")
+    }
+    html"$parts"
+}
+
+priv fn folder_title(folders: [dashboard.Folder], folder: dashboard.Folder) -> str {
+    for parent in folders { if parent.uid == folder.parent_uid && parent.uid != folder.uid { return "${parent.title} / ${folder.title}" } }
+    folder.title.clone()
+}
+
+priv fn folder_form(visit: Visit) -> html.Html needs { dashboard.Store } {
+    html"""
+        <details class="fold"><summary>Add a folder</summary>
+        ${post_form(visit, "/folders", html"<div class='row'>${input("Name", "title", "", required: true)}${select("Inside", "parent", folder_choices(), "")}<button class='button'>Add</button></div>")}
+        </details>
+        """
+}
+
+priv fn save_folder(visit: Visit) -> http.Response needs { Access, dashboard.Store, std.sys.Clock } fails { Problem } {
+    let title = visit.sent("title").trim()
+    if title.is_empty() { fail .Invalid { reason: "a folder needs a name" } }
+    let parent_uid = visit.sent("parent")
+    visit.wants(.Create, parent_uid)?
+    let folder = dashboard.Folder { uid: random_uid("folder"), title, parent_uid }
+    dashboard.Store.save_folder(folder) catch { failure => fail from_store(failure) }
+    done("/dashboards", .Created)
+}
+
+priv fn delete_folder(visit: Visit) -> http.Response needs { Access, dashboard.Store } fails { Problem } {
+    let uid = visit.slot(0)
+    visit.wants(.Delete, uid)?
+    for board in dashboard.Store.dashboards() ?? [] {
+        if board.folder_uid == uid { fail .Invalid { reason: "move the dashboards out of this folder first" } }
+    }
+    dashboard.Store.delete_folder(uid) catch { failure => fail from_store(failure) }
+    done("/dashboards", .Deleted)
+}
+
+priv fn new_dashboard(visit: Visit) -> http.Response needs { dashboard.Store } {
+    let frame = Frame { trail: [("Dashboards", "/dashboards")], ..Frame.of(.Dashboards, "New dashboard") }
+    page(visit, frame, post_form(visit, "/dashboards", html"""
+        ${input("Title", "title", "", required: true)}
+        ${select("Folder", "folder", folder_choices(), "")}
+        ${input("Tags", "tags", "", help: "Separated by commas. Optional")}
+        <div class="actions"><button class="button main">Create</button>${link_button("Import one instead", "/import")}</div>
+        """, "stack narrow"))
+}
+
+priv fn create_dashboard(visit: Visit) -> http.Response needs { Access, dashboard.Store, std.sys.Clock } fails { Problem } {
+    let title = visit.sent("title").trim()
+    if title.is_empty() { fail .Invalid { reason: "a dashboard needs a title" } }
+    let folder_uid = visit.sent("folder")
+    visit.wants(.Create, folder_uid)?
+    let board = dashboard.Dashboard { folder_uid, tags: words(visit.sent("tags")), ..dashboard.Dashboard.new(random_uid("d"), title) }
+    let saved = save_board(visit, board, 0, "Create") catch { failure => fail from_store(failure) }
+    done("/d/${saved.uid}", .Created)
+}
+
+priv fn copy_dashboard(visit: Visit) -> http.Response needs { Access, dashboard.Store, std.sys.Clock } fails { Problem } {
+    let board = open_board(visit, .View)?
+    visit.wants(.Create, board.folder_uid)?
+    let twin = dashboard.Dashboard { uid: random_uid("d"), title: "${board.title} (copy)", version: 0, editable: true, ..board }
+    let saved = save_board(visit, twin, 0, "Copy") catch { failure => fail from_store(failure) }
+    done("/d/${saved.uid}", .Copied)
+}
+
+priv fn confirm_delete(visit: Visit) -> http.Response needs { Access, dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .Delete)?
+    let form = html"<div class='actions'><button class='button main'>Delete this dashboard</button>${link_button("Keep it", "/d/${board.uid}")}</div>"
+    page(visit, board_frame(board, "Delete ${board.title}?"), html"<div class='stack narrow'><p>Its ${board.panels.len()} panels and every version will be gone. This cannot be undone.</p>${post_form(visit, "/d/${board.uid}/delete", form)}</div>")
+}
+
+priv fn delete_dashboard(visit: Visit) -> http.Response needs { Access, dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .Delete)?
+    dashboard.Store.delete(board.uid) catch { failure => fail from_store(failure) }
+    done("/dashboards", .Deleted)
+}

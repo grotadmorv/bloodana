@@ -1,0 +1,82 @@
+namespace web
+
+priv fn state_name(state: alerting.State) -> str {
+    match state {
+        .Normal => "Normal"
+        .Pending => "Pending"
+        .Alerting => "Firing"
+        .NoData => "No data"
+        .Error => "Error"
+    }
+}
+
+priv fn state_badge(state: alerting.State) -> html.Html {
+    let tone = match state {
+        .Normal => "good"
+        .Pending | .NoData => "warn"
+        .Alerting | .Error => "bad"
+    }
+    badge(state_name(state), tone)
+}
+
+priv fn standing_of(standings: [Standing], uid: str) -> Standing {
+    for standing in standings { if standing.uid == uid { return standing.clone() } }
+    Standing { uid: uid.clone(), state: .Normal, health: .Ok, note: "", checked_ms: .None, sightings: [] }
+}
+
+priv fn alert_tabs(visit: Visit, current: str) -> html.Html {
+    let items: Vec<(str, str)> = [("Rules", "/alerts"), ("Silences", "/alerts/silences"), ("History", "/alerts/history")]
+    if visit.person.role.reaches(.Editor) {
+        items.push(("Contact points", "/alerts/contacts"))
+        items.push(("Routing", "/alerts/policies"))
+        items.push(("Timings", "/alerts/timings"))
+    }
+    tabs("Alerts", items, current)
+}
+
+priv fn alert_frame(title: str) -> Frame { Frame { trail: [("Alerts", "/alerts")], ..Frame.of(.Alerts, title) } }
+
+priv fn label_text(labels: frame.Labels) -> str {
+    std.text.join(["${label.name}=${label.value}" for label in labels.all()], ", ")
+}
+
+priv fn read_labels(text: str) -> frame.Labels {
+    frame.Labels.from_pairs(read_lines(text.replace(",", "\n"), "="))
+}
+
+priv fn matcher_text(matchers: [alerting.Matcher]) -> str {
+    let parts: Vec<str> = []
+    for matcher in matchers {
+        let sign = match matcher.sign {
+            .Equal => "="
+            .Different => "!="
+            .Like => "=~"
+            .Unlike => "!~"
+        }
+        parts.push("${matcher.label}$sign${matcher.value}")
+    }
+    std.text.join(parts, "\n")
+}
+
+priv fn read_matchers(text: str) -> Vec<alerting.Matcher> fails { Problem } {
+    let matchers: Vec<alerting.Matcher> = []
+    for line in text.lines() {
+        if line.trim().is_empty() { continue }
+        if matchers.len() >= MOST_ROWS { fail .Invalid { reason: "there are too many conditions" } }
+        matchers.push(read_matcher(line.trim())?)
+    }
+    matchers
+}
+
+priv fn read_matcher(line: str) -> alerting.Matcher fails { Problem } {
+    let signs: Vec<(str, alerting.Sign)> = [("!=", .Different), ("=~", .Like), ("!~", .Unlike), ("=", .Equal)]
+    for item in signs {
+        let at = line.find(item.0) ?? line.len()
+        if at == line.len() { continue }
+        let value = line[at + item.0.len()..line.len()].trim().clone()
+        return alerting.Matcher.new(line[0..at].trim().clone(), item.1, value) catch { alerting.Invalid { reason } => fail .Invalid { reason } }
+    }
+    fail .Invalid { reason: "$line is not a condition: write label=value" }
+}
+
+priv const MATCHER_HELP: str = "One per line: team=web, team!=web, or with a pattern team=~web|api"

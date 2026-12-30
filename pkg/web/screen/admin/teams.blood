@@ -1,0 +1,43 @@
+namespace web
+
+priv fn teams_page(visit: Visit) -> http.Response needs { Access } { team_list(visit, 200, "") }
+
+priv fn team_list(visit: Visit, status: u16, reason: str) -> http.Response needs { Access } {
+    let people = Access.people()
+    let teams = Access.teams()
+    let items = [team_item(visit, team, people) for team in teams]
+    let list = if items.is_empty() { html"<p class='quiet section'>No team yet. A team gives several people access to the same folders at once.</p>" } else { html"<ul class='list section'>$items</ul>" }
+    let chosen = Team { id: 0, name: visit.sent("name"), email: visit.sent("email"), members: [] }
+    for team in teams { if "${team.id}" == visit.asked("edit") { chosen = team.clone() } }
+    let choices = [choice("${person.id}", if person.name.is_empty() { person.login } else { person.name }) for person in people]
+    let form = html"""
+        ${hidden("id", "${chosen.id}")}
+        ${input("Name", "name", chosen.name, required: true)}${input("Email", "email", chosen.email, kind: "email", help: "Optional")}
+        ${select_many("Members", "member", choices, ["$id" for id in chosen.members], help: "Hold Ctrl to choose several")}
+        <div class="actions"><button class="button main">${if chosen.id == 0 { "Add" } else { "Save" }}</button></div>
+        """
+    page_with(visit, status, Frame.of(.Admin, "Admin"), html"${admin_tabs("/admin/teams")}${error_box(reason)}$list<section class='section narrow'><h2>${if chosen.id == 0 { "Add a team" } else { "Edit ${chosen.name}" }}</h2>${post_form(visit, "/admin/teams", form)}</section>")
+}
+
+priv fn team_item(visit: Visit, team: Team, people: [Person]) -> html.Html {
+    let members = commas([person.login.clone() for person in people if team.members.contains(person.id)])
+    html"<li><span><a class='name' href='/admin/teams?edit=${team.id}'>${team.name}</a> <span class='meta'>${given(members, "", "no member")}</span></span>${post_button(visit, "/admin/teams/${team.id}/remove", "Remove", "plain", [])}</li>"
+}
+
+priv fn save_team(visit: Visit) -> http.Response needs { Access } {
+    let members: Vec<u64> = []
+    for text in values_of(visit.form, "member") {
+        let id: Option<u64> = try std.num.parse_u64(text)
+        if id is .Some(id) { members.push(id) }
+    }
+    let team = Team { id: std.num.parse_u64(visit.sent("id")) ?? 0, name: visit.sent("name").trim(), email: visit.sent("email").trim(), members }
+    if team.name.is_empty() { return team_list(visit, 400, "a team needs a name") }
+    Access.save_team(visit.person, team) catch { Denied { reason } => return team_list(visit, 400, reason) }
+    done("/admin/teams", .Saved)
+}
+
+priv fn remove_team(visit: Visit) -> http.Response needs { Access } fails { Problem } {
+    let id = visit.slot_id(0)?
+    Access.remove_team(visit.person, id) catch { Denied { reason } => return team_list(visit, 400, reason) }
+    done("/admin/teams", .Removed)
+}

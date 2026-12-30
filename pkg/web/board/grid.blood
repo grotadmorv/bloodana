@@ -1,0 +1,53 @@
+namespace web
+
+priv const MOST_SHOWN: u64 = 200
+
+priv fn visible_panels(board: dashboard.Dashboard, flipped: Vec<str>) -> Vec<dashboard.Panel> {
+    let shown: Vec<dashboard.Panel> = []
+    let closed = false
+    for panel in settled(board.panels) {
+        if panel.visual == .Row {
+            closed = panel.collapsed != flipped.contains("${panel.id}")
+            shown.push(dashboard.Panel { collapsed: closed, ..panel.clone() })
+        } else if !closed {
+            shown.push(panel.clone())
+        }
+    }
+    settled(shown)
+}
+
+priv fn grid(visit: Visit, board: dashboard.Dashboard, site: Spot, resolved: [Resolved]) -> html.Html needs { Reach } {
+    let flipped = visit.asked("rows").split(",")
+    let scope = scope_of(resolved, site.lens)
+    let rules = ""
+    let cards: Vec<html.Html> = []
+    for placed in spread(visible_panels(board, flipped), scope) {
+        if cards.len() >= MOST_SHOWN { break }
+        let mark = "p${cards.len()}"
+        rules.push(grid_rule(mark, inside(placed.panel.place)))
+        if placed.panel.visual == .Row {
+            cards.push(row_heading(placed.panel, scope, site, flipped, mark))
+        } else {
+            let drawn = run_panel(placed, site.lens, scope, visit.now_ms)
+            drawn.tables.append_move(local_tables(drawn.panel, visit.now_ms))
+            let place = inside(placed.panel.place)
+            let body = draw(drawn, (place.w * PIXELS / 24 - 32).to_f64(), (place.h * 38 - 60).to_f64(), visit.now_ms)
+            cards.push(panel_card(visit, drawn, site, mark, body))
+        }
+    }
+    let css = html.Css.raw_trusted("@media (min-width:761px){$rules}")
+    html"<style nonce='${visit.nonce}'>$css</style><div class='grid'>$cards</div>"
+}
+
+priv fn grid_rule(mark: str, place: dashboard.Place) -> str {
+    "#$mark{grid-area:${place.y + 1}/${place.x + 1}/span ${place.h}/span ${place.w}}"
+}
+
+priv fn row_heading(row: dashboard.Panel, scope: variable.Scope, site: Spot, flipped: Vec<str>, mark: str) -> html.Html {
+    let id = "${row.id}"
+    let next = [name.clone() for name in flipped if name != id && !name.is_empty()]
+    if !flipped.contains(id) { next.push(id) }
+    let target = site.lens.address(site.path, [("rows", std.text.join(next, ","))])
+    let look = if row.collapsed { "closed" } else { "" }
+    html"<h2 class='grid-row $look' id='$mark'><a href='$target' aria-expanded='${!row.collapsed}'>${scope.fill(row.title, "text")}</a></h2>"
+}

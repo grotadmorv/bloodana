@@ -1,0 +1,35 @@
+namespace contact
+
+priv const PAGERDUTY_URL: str = "https://events.pagerduty.com/v2/enqueue"
+
+priv fn to_pagerduty(letter: Letter) -> Outgoing needs { template.Zones } {
+    let alerts = letter.delivery.notification.alerts
+    let firing = [alert.clone() for alert in alerts if alert.firing]
+    let resolved = [alert.clone() for alert in alerts if !alert.firing]
+    let severity = std.text.lower(written(letter, "severity").trim())
+    let details = filled([
+        ("firing", shorten(alerts_text(letter, firing), 100_000)), ("resolved", shorten(alerts_text(letter, resolved), 100_000))
+        ("num_firing", "${firing.len()}"), ("num_resolved", "${resolved.len()}")
+    ])
+    let summary = shorten(written(letter, "summary"), 1_024)
+    let payload = object([
+        ("summary", text(if summary.trim().is_empty() { "Alert" } else { summary })), ("source", text(written(letter, "source")))
+        ("severity", text(if ["critical", "error", "warning", "info"].to_vec().contains(severity) { severity } else { "critical" }))
+        ("component", text(written(letter, "component"))), ("group", text(written(letter, "group"))), ("class", text(written(letter, "class")))
+        ("custom_details", details)
+    ])
+    let url = setting(letter, "url")
+    post_json(if url.is_empty() { PAGERDUTY_URL } else { url }, object([
+        ("routing_key", text(setting(letter, "integrationKey"))), ("dedup_key", text(incident_key(letter)))
+        ("event_action", text(if is_firing(letter) { "trigger" } else { "resolve" })), ("payload", payload)
+        ("client", text(written(letter, "client"))), ("client_url", text(written(letter, "client_url")))
+    ]))
+}
+
+priv fn incident_key(letter: Letter) -> str { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(letter.delivery.notification.key))) }
+
+priv fn alerts_text(letter: Letter, alerts: [alerting.Alert]) -> str needs { template.Zones } {
+    if alerts.is_empty() { return "" }
+    let dot = template.Value.List { items: [alert_value(letter.delivery, alert) for alert in alerts] }
+    draw(letter, r#"{{ template "__text_alert_list" . }}"#, dot) ?? ""
+}

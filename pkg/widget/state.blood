@@ -1,0 +1,63 @@
+namespace widget
+
+priv const STATE: str = "state."
+
+priv struct Address { path: str, query: Vec<(str, str)> }
+
+priv fn state(panel: dashboard.Panel, name: str) -> str { panel.option("$STATE$name", "") }
+
+priv fn state_prefix(panel: dashboard.Panel) -> str { "p${panel.id}." }
+
+priv fn address(panel: dashboard.Panel, changes: [(str, str)]) -> Address {
+    let base = panel.option("link_base", "")
+    let cut = base.find("#") ?? base.len()
+    let question = base[0..cut].find("?") ?? cut
+    let query: Vec<(str, str)> = []
+    if question < cut {
+        for pair in pairs_in(base[question + 1..cut]) {
+            if !pair.0.starts_with(state_prefix(panel)) { query.push((pair.0.clone(), pair.1.clone())) }
+        }
+    }
+    for entry in panel.options.entries() {
+        if !entry.0.starts_with(STATE) { continue }
+        let name = entry.0[STATE.len()..entry.0.len()].clone()
+        let changed = changes.find_index { change => change.0 == name }
+        if changed.is_none() { add_state(mut query, panel, name, entry.1) }
+    }
+    for change in changes { add_state(mut query, panel, change.0, change.1) }
+    Address { path: base[0..question].clone(), query }
+}
+
+priv fn add_state(mut query: Vec<(str, str)>, panel: dashboard.Panel, name: str, value: str) {
+    if !value.is_empty() { query.push(("${state_prefix(panel)}$name", value.clone())) }
+}
+
+priv fn address_link(address: Address) -> str {
+    let url = html.Url.parse(if address.path.is_empty() { "?" } else { address.path.clone() }) ?? html.Url.parse("?") ?? html.Url.invalid()
+    url.with_query(address.query).into_str()
+}
+
+priv fn put_hidden(mut out: str, address: Address) {
+    for pair in address.query {
+        open(mut out, "input", [("type", "hidden"), ("name", pair.0.clone()), ("value", pair.1.clone())])
+    }
+}
+
+priv fn state_link(panel: dashboard.Panel, changes: [(str, str)]) -> str { address_link(address(panel, changes)) }
+
+priv fn pairs_in(query: str) -> Vec<(str, str)> {
+    let pairs: Vec<(str, str)> = []
+    for part in query.split("&") {
+        if part.is_empty() || pairs.len() == 200 { continue }
+        let equals = part.find("=") ?? part.len()
+        let value = if equals < part.len() { decoded(cut(part, equals + 1, part.len())) } else { "" }
+        pairs.push((decoded(cut(part, 0, equals)), value))
+    }
+    pairs
+}
+
+priv fn decoded(text: str) -> str {
+    let out = ""
+    std.url.decode_component(text, mut out) catch { std.Malformed { .. } => return text.clone() }
+    out
+}

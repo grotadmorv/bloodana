@@ -1,0 +1,27 @@
+namespace grafana
+
+priv const MOST_LINKS: u64 = 100
+
+priv fn read_links(mut draft: Draft, node: Node) -> Vec<dashboard.Link> {
+    [read_link(mut draft, item) for item in draft.items(node, "links", MOST_LINKS)]
+}
+
+priv fn read_link(mut draft: Draft, item: Node) -> dashboard.Link {
+    let kind = draft.text(item, "type")
+    if kind != "" && kind != "link" && kind != "absolute" && kind != "dashboards" && kind != "dashboard" {
+        draft.note(draft.at(item, "type"), "the link type ${quoted(kind)} is not known")
+    }
+    draft.expect(item, "icon", "external link")
+    draft.ignore_all(item, ["$$$$hashKey"])
+    if kind == "dashboards" { draft.ignore(draft.at(item, "url")) }
+    let old = draft.text(item, "dashUri")
+    let url = draft.text(item, "url")
+    dashboard.Link {
+        title: draft.text(item, "title")
+        url: if url.is_empty() && !old.is_empty() { "/dashboard/$old" } else { url }
+        tags: if kind == "dashboards" { draft.texts(item, "tags", MOST_LINKS) } else { [] }
+        keeps_time: draft.flag(item, "keepTime")
+        keeps_variables: draft.flag(item, "includeVars")
+        new_tab: draft.flag(item, "targetBlank")
+    }
+}

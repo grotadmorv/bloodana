@@ -1,0 +1,220 @@
+namespace widget
+
+priv const MOST_GRAPH_NODES: u64 = 5_000
+priv const MOST_GRAPH_EDGES: u64 = 20_000
+
+priv struct Arc { name: str, tint: Tint, share: f64 }
+
+priv struct GraphNode {
+    id: str
+    title: str = ""
+    subtitle: str = ""
+    main: str = ""
+    secondary: str = ""
+    main_value: Option<f64> = .None
+    secondary_value: Option<f64> = .None
+    arcs: Vec<Arc> = []
+    facts: Vec<(str, str)> = []
+    links: Vec<DataLink> = []
+    tint: Tint = Tint { class: "", color: "" }
+    icon: str = ""
+    radius: f64 = 40.0
+    highlighted: bool = false
+    fixed: Option<(f64, f64)> = .None
+}
+
+priv struct GraphEdge {
+    id: str
+    from: u64
+    to: u64
+    main: str
+    secondary: str
+    facts: Vec<(str, str)>
+    links: Vec<DataLink>
+    tint: Tint
+    dash: str
+    thickness: f64
+    highlighted: bool
+}
+
+priv struct Graph { nodes: Vec<GraphNode>, edges: Vec<GraphEdge>, main_name: str, secondary_name: str, dropped: u64 }
+
+priv fn is_edge_table(table: frame.Table) -> bool {
+    position_of(table, ["source"]).is_some() && position_of(table, ["target"]).is_some()
+}
+
+priv fn read_graph(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> Graph {
+    let graph = Graph { nodes: [], edges: [], main_name: "Main stat", secondary_name: "Secondary stat", dropped: 0 }
+    let places: Map<str, u64> = Map.new()
+    for table in tables { if !is_edge_table(table) && table.rows() > 0 { read_nodes(mut graph, mut places, panel, table, view) } }
+    let derived = graph.nodes.is_empty()
+    for table in tables { if is_edge_table(table) { read_edges(mut graph, mut places, panel, table, derived, view) } }
+    if derived {
+        for i in 0..graph.nodes.len() {
+            if graph.nodes[i].main_value is .Some(value) { graph.nodes[i].main = display.Unit.find(panel.option("main_unit", "")).show(value, .None) }
+        }
+    }
+    graph
+}
+
+priv fn columns_with_units(panel: dashboard.Panel, table: frame.Table, prefix: str) -> Vec<Column> {
+    let columns = [column_of(panel, table, at) for at in 0..table.fields.len()]
+    for pair in [("mainstat", "main_unit"), ("secondarystat", "secondary_unit")] {
+        let unit = panel.option("$prefix${pair.1}", "")
+        if position_of(table, [pair.0.clone()]) is .Some(at) { if !unit.is_empty() { columns[at].style.unit = unit } }
+    }
+    columns
+}
+
+priv fn read_nodes(mut graph: Graph, mut places: Map<str, u64>, panel: dashboard.Panel, table: frame.Table, view: dashboard.View) {
+    let .Some(id_at) = position_of(table, ["id"]) else { return }
+    let columns = columns_with_units(panel, table, "")
+    let main = position_of(table, ["mainstat"])
+    let secondary = position_of(table, ["secondarystat"])
+    if main is .Some(at) { graph.main_name = stat_title(columns[at].title, "Main stat") }
+    if secondary is .Some(at) { graph.secondary_name = stat_title(columns[at].title, "Secondary stat") }
+    let sections = arc_sections(panel, table, columns)
+    let own_sections = !panel.option("arc_sections", "").is_empty()
+    for row in 0..table.rows() {
+        let id = text_at(table, .Some(id_at), row)
+        if places.contains(id) { continue }
+        if graph.nodes.len() == MOST_GRAPH_NODES {
+            graph.dropped += table.rows() - row
+            return
+        }
+        let node = GraphNode { id: id.clone() }
+        node.title = text_at(table, position_of(table, ["title"]), row)
+        node.subtitle = text_at(table, position_of(table, ["subtitle"]), row)
+        if main is .Some(at) { node.main = stat_text(columns[at], table, at, row, view) }
+        if secondary is .Some(at) { node.secondary = stat_text(columns[at], table, at, row, view) }
+        node.main_value = number_at(table, main, row)
+        node.secondary_value = number_at(table, secondary, row)
+        node.icon = text_at(table, position_of(table, ["icon"]), row)
+        node.radius = std.f64.clamp(number_at(table, position_of(table, ["nodeRadius", "node_radius"]), row) ?? 40.0, 8.0, 150.0)
+        node.highlighted = truth_at(table, position_of(table, ["highlighted"]), row)
+        node.arcs = arcs_at(table, sections, row)
+        if node.arcs.is_empty() && !own_sections { node.tint = cell_tint(columns, table, row, view) }
+        if number_at(table, position_of(table, ["fixedX", "fixed_x"]), row) is .Some(x) {
+            if number_at(table, position_of(table, ["fixedY", "fixed_y"]), row) is .Some(y) {
+                node.fixed = .Some((std.f64.clamp(x, -50_000.0, 50_000.0), std.f64.clamp(y, -50_000.0, 50_000.0)))
+            }
+        }
+        node.facts = details_at(columns, table, row, view)
+        node.links = links_at(columns, table, row, view)
+        places.insert(id, graph.nodes.len())
+        graph.nodes.push(node)
+    }
+}
+
+priv fn stat_title(title: str, otherwise: str) -> str {
+    if std.text.eq_ignore_ascii_case(title, "mainstat") || std.text.eq_ignore_ascii_case(title, "secondarystat") { otherwise.clone() } else { title.clone() }
+}
+
+priv struct Section { at: u64, name: str, tint: Tint }
+
+priv fn arc_sections(panel: dashboard.Panel, table: frame.Table, columns: [Column]) -> Vec<Section> {
+    let sections: Vec<Section> = []
+    for name in names_in(panel.option("arc_sections", "")) {
+        let colon = name.find(":") ?? name.len()
+        let color = if colon < name.len() { cut(name, colon + 1, name.len()) } else { "s${sections.len() % 10}" }
+        if position_of(table, [cut(name, 0, colon)]) is .Some(at) { sections.push(Section { at, name: arc_name(columns[at].title), tint: tint_of(color) }) }
+    }
+    if !panel.option("arc_sections", "").is_empty() { return sections }
+    for at in 0..table.fields.len() {
+        if !table.fields[at].name.starts_with("arc__") || sections.len() == MOST_NAMES { continue }
+        let name = arc_name(columns[at].title)
+        let fixed = setting(columns[at].settings, "color", "")
+        let color = if fixed.is_empty() { usual_color(name, sections.len()) } else { fixed }
+        sections.push(Section { at, name, tint: tint_of(color) })
+    }
+    sections
+}
+
+priv fn arc_name(title: str) -> str { after(title, "arc__") ?? title.clone() }
+
+priv fn usual_color(name: str, place: u64) -> str {
+    match std.text.ascii_lower_str(name) {
+        "success" | "ok" => "green"
+        "error" | "errors" | "failed" | "fault" | "faults" => "red"
+        "throttled" => "purple"
+        "warning" => "orange"
+        _ => "s${place % 10}"
+    }
+}
+
+priv fn arcs_at(table: frame.Table, sections: [Section], row: u64) -> Vec<Arc> {
+    let arcs: Vec<Arc> = []
+    let sum = 0.0
+    for section in sections {
+        let share = std.f64.clamp(number_at(table, .Some(section.at), row) ?? 0.0, 0.0, 1_000_000_000_000.0)
+        sum += share
+        arcs.push(Arc { name: section.name.clone(), tint: section.tint.clone(), share })
+    }
+    if sum > 1.0 { for i in 0..arcs.len() { arcs[i].share /= sum } }
+    arcs
+}
+
+priv fn cell_tint(columns: [Column], table: frame.Table, row: u64, view: dashboard.View) -> Tint {
+    let .Some(at) = position_of(table, ["color"]) else { return tint_of("") }
+    let cell = table.fields[at].cell(row)
+    if cell is .Text { value } { return tint_of(value) }
+    if cell == .Null { return tint_of("") }
+    Tint { class: paint_of(columns[at], shown_in(columns[at], cell, view)), color: "" }
+}
+
+priv fn details_at(columns: [Column], table: frame.Table, row: u64, view: dashboard.View) -> Vec<(str, str)> {
+    let facts: Vec<(str, str)> = []
+    for at in 0..columns.len() {
+        if !table.fields[at].name.starts_with("detail__") { continue }
+        facts.push((after(columns[at].title, "detail__") ?? columns[at].title.clone(), stat_text(columns[at], table, at, row, view)))
+    }
+    facts
+}
+
+priv fn read_edges(mut graph: Graph, mut places: Map<str, u64>, panel: dashboard.Panel, table: frame.Table, derived: bool, view: dashboard.View) {
+    let columns = columns_with_units(panel, table, "edge_")
+    let main = position_of(table, ["mainstat"])
+    let secondary = position_of(table, ["secondarystat"])
+    for row in 0..table.rows() {
+        if graph.edges.len() == MOST_GRAPH_EDGES { return }
+        let source = text_at(table, position_of(table, ["source"]), row)
+        let target = text_at(table, position_of(table, ["target"]), row)
+        if source.is_empty() || target.is_empty() { continue }
+        let from = place_of(mut graph, mut places, source)
+        let to = place_of(mut graph, mut places, target)
+        if from == graph.nodes.len() || to == graph.nodes.len() { continue }
+        if derived {
+            if number_at(table, main, row) is .Some(value) { graph.nodes[to].main_value = .Some((graph.nodes[to].main_value ?? 0.0) + value) }
+        }
+        let id = text_at(table, position_of(table, ["id"]), row)
+        graph.edges.push(GraphEdge {
+            from, to
+            id: if id.is_empty() { "$from-$to" } else { id }
+            main: if main is .Some(at) { stat_text(columns[at], table, at, row, view) } else { "" }
+            secondary: if secondary is .Some(at) { stat_text(columns[at], table, at, row, view) } else { "" }
+            facts: details_at(columns, table, row, view)
+            links: links_at(columns, table, row, view)
+            tint: cell_tint(columns, table, row, view)
+            dash: dash_in(text_at(table, position_of(table, ["strokeDasharray", "stroke_dasharray"]), row))
+            thickness: std.f64.clamp(number_at(table, position_of(table, ["thickness"]), row) ?? 1.0, 0.5, 30.0)
+            highlighted: truth_at(table, position_of(table, ["highlighted"]), row)
+        })
+    }
+}
+
+priv fn place_of(mut graph: Graph, mut places: Map<str, u64>, id: str) -> u64 {
+    if places.lookup(id) is .Some(place) { return place }
+    let place = graph.nodes.len()
+    if place == MOST_GRAPH_NODES {
+        graph.dropped += 1
+        return place
+    }
+    places.insert(id.clone(), place)
+    graph.nodes.push(GraphNode { id: id.clone(), title: id.clone() })
+    place
+}
+
+priv fn dash_in(text: str) -> str {
+    if text.len() > 40 || !every_byte(text, { byte => std.text.is_ascii_digit(byte) || byte == ' ' || byte == ',' || byte == '.' }) { return "" }
+    text.trim()
+}

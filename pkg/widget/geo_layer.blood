@@ -1,0 +1,271 @@
+namespace widget
+
+priv const MOST_MARKERS: u64 = 5_000
+priv const MOST_LAYERS: u64 = 12
+
+priv struct GeoLayer {
+    name: str
+    kind: str
+    place: u64
+    settings: Map<str, str>
+    table: Option<u64>
+    spots: Vec<GeoSpot>
+}
+
+priv struct Marker { spot: Spot2, row: u64, size: f64, tint: Tint, turn: f64, label: str }
+
+priv fn layers_of_map(panel: dashboard.Panel, tables: [frame.Table]) -> Vec<GeoLayer> fails { NoPlace } {
+    let all = groups(panel.options, "layer")
+    if all.is_empty() { all.push(panel.options.clone()) }
+    let layers: Vec<GeoLayer> = []
+    for settings in all {
+        if layers.len() == MOST_LAYERS { break }
+        let kind = setting(settings, "type", "markers")
+        let layer = GeoLayer { name: setting(settings, "name", "Layer ${layers.len() + 1}"), kind: kind.clone(), place: layers.len(), settings: settings.clone(), table: .None, spots: [] }
+        let wanted = setting(settings, "data", "0")
+        let at = std.num.parse_u64(wanted) ?? tables.to_vec().find_index { table => table.source == wanted || table.name == wanted } ?? tables.len()
+        if kind == "network" { at = tables.to_vec().find_index { table => !is_edge_table(table) } ?? tables.len() }
+        if at < tables.len() && kind != "night_day" {
+            layer.table = .Some(at)
+            if tables[at].rows() > 0 { layer.spots = spots_of(tables[at], settings)? }
+        }
+        layers.push(layer)
+    }
+    layers
+}
+
+priv fn scaled_by(settings: Map<str, str>, table: frame.Table, option: str, fixed: f64, least: f64, most: f64) -> Vec<f64> {
+    let column = position_of(table, [setting(settings, "${option}_field", "")])
+    let otherwise = real(settings, option, fixed, 0.0, 200.0)
+    if column.is_none() { return [otherwise for _ in 0..table.rows()] }
+    let low = real(settings, "${option}_min", least, 0.0, 200.0)
+    let high = real(settings, "${option}_max", most, 0.0, 200.0)
+    let values = [number_at(table, column, row) for row in 0..table.rows()]
+    let first = frame.Calculation.Min.apply(values) ?? 0.0
+    let last = frame.Calculation.Max.apply(values) ?? 0.0
+    [low + (high - low) * display.share_of(value ?? first, first, last) for value in values]
+}
+
+priv fn markers_of(panel: dashboard.Panel, layer: GeoLayer, table: frame.Table, camera: Camera, size: f64, view: dashboard.View) -> Vec<Marker> {
+    let settings = layer.settings
+    let sizes = scaled_by(settings, table, "size", size, 2.0, 15.0)
+    let color_at = position_of(table, [setting(settings, "color_field", "")])
+    let turn_at = position_of(table, [setting(settings, "rotation_field", "")])
+    let label_at = position_of(table, [setting(settings, "label_field", "")])
+    let columns = [column_of(panel, table, at) for at in 0..table.fields.len()]
+    let fixed = tint_of(setting(settings, "color", "s${layer.place % 10}"))
+    let markers: Vec<Marker> = []
+    for spot in layer.spots {
+        if markers.len() == MOST_MARKERS { break }
+        let place = seen_place(camera, spot.longitude, spot.latitude)
+        let tint = if color_at is .Some(at) { Tint { class: paint_of(columns[at], shown_in(columns[at], table.fields[at].cell(spot.row), view)), color: "" } } else { fixed.clone() }
+        let label = if label_at is .Some(at) { stat_text(columns[at], table, at, spot.row, view) } else { setting(settings, "label", "") }
+        let turn = std.f64.clamp(number_at(table, turn_at, spot.row) ?? real(settings, "rotation", 0.0, -360.0, 360.0), -3_600.0, 3_600.0)
+        markers.push(Marker { spot: place, row: spot.row, size: sizes[spot.row], tint, turn, label })
+    }
+    markers
+}
+
+priv fn point_words(panel: dashboard.Panel, table: frame.Table, row: u64, view: dashboard.View) -> Vec<(str, str)> {
+    [(table.fields[at].title(), stat_text(column_of(panel, table, at), table, at, row, view)) for at in 0..std.num.min(table.fields.len(), 40)]
+}
+
+priv fn put_markers(mut out: str, panel: dashboard.Panel, layer: GeoLayer, table: frame.Table, camera: Camera, view: dashboard.View) {
+    let hovers = panel.option("tooltip", "details") != "none" && flag(layer.settings, "show_tooltip", true)
+    let opacity = num(real(layer.settings, "opacity", 0.6, 0.0, 1.0))
+    let symbol = setting(layer.settings, "symbol", "circle")
+    let columns = [column_of(panel, table, at) for at in 0..std.num.min(table.fields.len(), 12)]
+    for marker in markers_of(panel, layer, table, camera, 6.0, view) {
+        if !sees(camera, marker.spot, 220.0) { continue }
+        open_painted(mut out, "wd-marker", marker.tint)
+        open(mut out, "a", [("href", state_link(panel, [("point", "${layer.place}-${marker.row}")])), ("aria-label", "${layer.name}, point ${marker.row + 1}")])
+        if hovers { titled(mut out, std.text.join(["${columns[at].title}: ${stat_text(columns[at], table, at, marker.row, view)}" for at in 0..columns.len()], "\n")) }
+        let x = match setting(layer.settings, "symbol_align_x", "center") {
+            "left" => -marker.size
+            "right" => marker.size
+            _ => 0.0
+        }
+        let y = match setting(layer.settings, "symbol_align_y", "center") {
+            "top" => -marker.size
+            "bottom" => marker.size
+            _ => 0.0
+        }
+        let turn = if marker.turn == 0.0 { "" } else { " rotate(${num(marker.turn)})" }
+        open(mut out, "g", [("transform", "translate(${num(marker.spot.x)} ${num(marker.spot.y)})$turn"), ("fill-opacity", opacity.clone())])
+        put_symbol_shape(mut out, symbol, x, y, marker.size)
+        out.push("</g>")
+        if !marker.label.is_empty() { put_at(mut out, "wd-geo-label", marker.spot.x, marker.spot.y + marker.size + 13.0, shorten(marker.label, 40)) }
+        out.push("</a></g>")
+    }
+}
+
+priv fn put_symbol_shape(mut out: str, symbol: str, x: f64, y: f64, size: f64) {
+    let points: Vec<(f64, f64)> = match symbol {
+        "square" => [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+        "triangle" => [(0.0, -1.1), (1.1, 0.9), (-1.1, 0.9)]
+        "star" => [on_star(i) for i in 0..10]
+        "cross" => [(-0.35, -1.0), (0.35, -1.0), (0.35, -0.35), (1.0, -0.35), (1.0, 0.35), (0.35, 0.35), (0.35, 1.0), (-0.35, 1.0), (-0.35, 0.35), (-1.0, 0.35), (-1.0, -0.35), (-0.35, -0.35)]
+        "x" => [(-1.0, -0.6), (-0.6, -1.0), (0.0, -0.4), (0.6, -1.0), (1.0, -0.6), (0.4, 0.0), (1.0, 0.6), (0.6, 1.0), (0.0, 0.4), (-0.6, 1.0), (-1.0, 0.6), (-0.4, 0.0)]
+        "arrow" => [(0.0, -1.2), (0.8, 1.0), (0.0, 0.5), (-0.8, 1.0)]
+        _ => []
+    }
+    if !points.is_empty() {
+        let path = std.text.join(["${num(x + point.0 * size)},${num(y + point.1 * size)}" for point in points], " ")
+        out.push("<polygon points=\"$path\"/>")
+        return
+    }
+    if has_icon(symbol) {
+        out.push("<circle class=\"wd-reach\" cx=\"${num(x)}\" cy=\"${num(y)}\" r=\"${num(size)}\"/>")
+        put_icon(mut out, symbol, x, y, size * 2.2)
+        return
+    }
+    let image = if symbol.contains("/") { image_source(symbol) } else { "" }
+    if !image.is_empty() {
+        out.push("<image href=\"${html.escape_attr(image)}\" x=\"${num(x - size)}\" y=\"${num(y - size)}\" width=\"${num(size * 2.0)}\" height=\"${num(size * 2.0)}\"/>")
+        return
+    }
+    out.push("<circle cx=\"${num(x)}\" cy=\"${num(y)}\" r=\"${num(size)}\"/>")
+}
+
+priv fn on_star(i: u64) -> (f64, f64) {
+    let reach = if i % 2 == 0 { 1.2 } else { 0.5 }
+    let turn = i.to_f64() / 10.0 * TURN
+    (reach * std.f64.sin(turn), -reach * std.f64.cos(turn))
+}
+
+priv fn put_heat(mut out: str, panel: dashboard.Panel, layer: GeoLayer, table: frame.Table, camera: Camera) {
+    let radius = real(layer.settings, "radius", 8.0, 1.0, 100.0)
+    let blur = real(layer.settings, "blur", 12.0, 0.0, 100.0)
+    let weights = scaled_by(layer.settings, table, "weight", 1.0, 0.0, 1.0)
+    let name = "wd-heat-${panel.id}-${layer.place}"
+    out.push("<defs><radialGradient id=\"$name-g\"><stop offset=\"${percent(radius / (radius + blur) * 0.6)}\" stop-color=\"#000\" stop-opacity=\"1\"/><stop offset=\"100%\" stop-color=\"#000\" stop-opacity=\"0\"/></radialGradient>")
+    out.push("<filter id=\"$name-f\" color-interpolation-filters=\"sRGB\" x=\"0\" y=\"0\" width=\"100%\" height=\"100%\" filterUnits=\"userSpaceOnUse\"><feColorMatrix values=\"0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0\"/><feComponentTransfer>")
+    out.push("<feFuncR type=\"table\" tableValues=\".25 .55 .95 1 1\"/><feFuncG type=\"table\" tableValues=\"0 .05 .2 .7 .95\"/><feFuncB type=\"table\" tableValues=\".1 .08 .1 .25 .75\"/><feFuncA type=\"table\" tableValues=\"0 .75 .85 .9 .95\"/></feComponentTransfer></filter></defs>")
+    out.push("<g filter=\"url(#$name-f)\" opacity=\"${num(real(layer.settings, "opacity", 0.8, 0.0, 1.0))}\">")
+    let drawn_count: u64 = 0
+    for spot in layer.spots {
+        let place = seen_place(camera, spot.longitude, spot.latitude)
+        if !sees(camera, place, 200.0) || drawn_count == MOST_MARKERS { continue }
+        drawn_count += 1
+        out.push("<circle cx=\"${num(place.x)}\" cy=\"${num(place.y)}\" r=\"${num(radius + blur)}\" fill=\"url(#$name-g)\" fill-opacity=\"${num(std.f64.clamp(weights[spot.row], 0.0, 1.0))}\"/>")
+    }
+    out.push("</g>")
+}
+
+priv fn put_route(mut out: str, panel: dashboard.Panel, layer: GeoLayer, table: frame.Table, camera: Camera, view: dashboard.View) {
+    let markers = markers_of(panel, layer, table, camera, 2.0, view)
+    let arrow = setting(layer.settings, "arrow", "none")
+    out.push("<g class=\"wd-route\" opacity=\"${num(real(layer.settings, "opacity", 1.0, 0.0, 1.0))}\">")
+    for i in 1..markers.len() {
+        let from = markers[i - 1].spot
+        let to = markers[i].spot
+        if !sees(camera, from, 4_000.0) && !sees(camera, to, 4_000.0) { continue }
+        open_painted(mut out, "", markers[i].tint)
+        out.push("<line x1=\"${num(from.x)}\" y1=\"${num(from.y)}\" x2=\"${num(to.x)}\" y2=\"${num(to.y)}\" stroke-width=\"${num(std.f64.max(markers[i].size, 0.5))}\"/>")
+        if arrow != "none" { put_arrow(mut out, from, to, 0.5, markers[i].size, arrow == "reverse") }
+        out.push("</g>")
+    }
+    if !markers.is_empty() && !markers[0].label.is_empty() { put_at(mut out, "wd-geo-label", markers[0].spot.x, markers[0].spot.y - 8.0, shorten(markers[0].label, 40)) }
+    out.push("</g>")
+}
+
+priv fn put_arrow(mut out: str, from: Spot2, to: Spot2, share: f64, thick: f64, reversed: bool) {
+    let middle_spot = Spot2 { x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share }
+    let size = 5.0 + thick
+    if std.f64.abs(to.x - from.x) + std.f64.abs(to.y - from.y) < size * 2.0 { return }
+    let turn = std.f64.atan2(to.y - from.y, to.x - from.x) * 180.0 / HALF_TURN + if reversed { 180.0 } else { 0.0 }
+    out.push("<polygon transform=\"translate(${num(middle_spot.x)} ${num(middle_spot.y)}) rotate(${num(turn)})\" points=\"${num(size)},0 ${num(-size * 0.7)},${num(size * 0.8)} ${num(-size * 0.7)},${num(-size * 0.8)}\"/>")
+}
+
+priv fn put_network(mut out: str, panel: dashboard.Panel, tables: [frame.Table], layer: GeoLayer, table: frame.Table, camera: Camera, view: dashboard.View) {
+    let graph = read_graph(panel, tables, view)
+    let id_at = position_of(table, ["id"])
+    let places: Map<str, Spot2> = Map.new()
+    for spot in layer.spots { places.insert(text_at(table, id_at, spot.row), seen_place(camera, spot.longitude, spot.latitude)) }
+    let arrow = setting(layer.settings, "arrow", "forward")
+    let tint = tint_of(setting(layer.settings, "edge_color", "gray"))
+    out.push("<g class=\"wd-route\" opacity=\"${num(real(layer.settings, "edge_opacity", 0.8, 0.0, 1.0))}\">")
+    for edge in graph.edges {
+        let .Some(from) = places.lookup(graph.nodes[edge.from].id) else { continue }
+        let .Some(to) = places.lookup(graph.nodes[edge.to].id) else { continue }
+        let thick = real(layer.settings, "edge_size", edge.thickness, 0.2, 30.0)
+        open_painted(mut out, "", if is_plain(edge.tint) { tint } else { edge.tint })
+        titled(mut out, "${graph.nodes[edge.from].id} → ${graph.nodes[edge.to].id} ${edge.main} ${edge.secondary}".trim())
+        out.push("<line x1=\"${num(from.x)}\" y1=\"${num(from.y)}\" x2=\"${num(to.x)}\" y2=\"${num(to.y)}\" stroke-width=\"${num(thick)}\"/>")
+        if arrow == "forward" || arrow == "both" { put_arrow(mut out, from, to, 0.6, thick, false) }
+        if arrow == "reverse" || arrow == "both" { put_arrow(mut out, from, to, 0.4, thick, true) }
+        if flag(layer.settings, "edge_label", false) { put_at(mut out, "wd-geo-label", (from.x + to.x) / 2.0, (from.y + to.y) / 2.0 - 6.0, shorten(edge.main, 40)) }
+        out.push("</g>")
+    }
+    out.push("</g>")
+    put_markers(mut out, panel, layer, table, camera, view)
+}
+
+priv fn put_photos(mut out: str, panel: dashboard.Panel, layer: GeoLayer, table: frame.Table, camera: Camera) {
+    let settings = layer.settings
+    let column = position_of(table, [setting(settings, "image_field", "image")])
+    let radius = real(settings, "radius", 20.0, 4.0, 200.0)
+    let border = real(settings, "border", 2.0, 0.0, 40.0)
+    let kind = setting(settings, "kind", "square")
+    let fit = if flag(settings, "crop", true) { "xMidYMid slice" } else { "xMidYMid meet" }
+    let name = "wd-photo-${panel.id}-${layer.place}"
+    let corner = if kind == "circle" { radius } else { 2.0 }
+    out.push("<defs><clipPath id=\"$name\"><rect x=\"${num(-radius)}\" y=\"${num(-radius)}\" width=\"${num(radius * 2.0)}\" height=\"${num(radius * 2.0)}\" rx=\"${num(corner)}\"/></clipPath></defs>")
+    let count: u64 = 0
+    for spot in layer.spots {
+        let source = image_source(text_at(table, column, spot.row))
+        let place = seen_place(camera, spot.longitude, spot.latitude)
+        if source.is_empty() || !sees(camera, place, 220.0) || count == 200 { continue }
+        count += 1
+        let up = if kind == "anchored" { radius + border + 8.0 } else { 0.0 }
+        open(mut out, "a", [("href", state_link(panel, [("point", "${layer.place}-${spot.row}")])), ("aria-label", "${layer.name}, photo ${spot.row + 1}")])
+        open(mut out, "g", [("class", "wd-photo"), ("transform", "translate(${num(place.x)} ${num(place.y - up)})")])
+        let reach = radius + border
+        let foot = if kind == "folio" { radius * 0.35 } else { 0.0 }
+        let edge = "x=\"${num(-reach)}\" y=\"${num(-reach)}\" width=\"${num(reach * 2.0)}\" height=\"${num(reach * 2.0 + foot)}\" rx=\"${num(corner + border)}\""
+        if flag(settings, "shadow", true) { out.push("<rect class=\"wd-shadow\" transform=\"translate(2 3)\" $edge/>") }
+        open_painted(mut out, "wd-frame", tint_of(setting(settings, "border_color", "white")))
+        out.push("<rect $edge/>")
+        if kind == "anchored" { out.push("<polygon points=\"-7,${num(reach - 1.0)} 7,${num(reach - 1.0)} 0,${num(reach + 8.0)}\"/>") }
+        out.push("</g><image clip-path=\"url(#$name)\" href=\"${html.escape_attr(source)}\" x=\"${num(-radius)}\" y=\"${num(-radius)}\" width=\"${num(radius * 2.0)}\" height=\"${num(radius * 2.0)}\" preserveAspectRatio=\"$fit\"/></g></a>")
+    }
+}
+
+priv fn sun_at(ms: i64) -> (f64, f64) {
+    let days = (std.num.clamp(ms, 0, LATEST) - 946_728_000_000).to_f64() / 86_400_000.0
+    let turn = HALF_TURN / 180.0
+    let anomaly = (357.528 + 0.985_600_3 * days) * turn
+    let longitude = (280.46 + 0.985_647_4 * days + 1.915 * std.f64.sin(anomaly) + 0.02 * std.f64.sin(2.0 * anomaly)) * turn
+    let tilt = 23.439 * turn
+    let height = std.f64.asin(std.f64.sin(tilt) * std.f64.sin(longitude))
+    let ascension = std.f64.atan2(std.f64.cos(tilt) * std.f64.sin(longitude), std.f64.cos(longitude)) / turn
+    let sidereal = 280.460_618_37 + 360.985_647_366_29 * days
+    let place = ascension - sidereal
+    (place - 360.0 * std.f64.floor((place + 180.0) / 360.0), height / turn)
+}
+
+priv fn put_night(mut out: str, layer: GeoLayer, camera: Camera, view: dashboard.View) {
+    let sun = sun_at(if setting(layer.settings, "show", "to") == "from" { view.range.from_ms } else { view.range.to_ms })
+    let turn = HALF_TURN / 180.0
+    let height = if std.f64.abs(sun.1) < 0.05 { 0.05 } else { sun.1 }
+    let pole = if height > 0.0 { -85.05 } else { 85.05 }
+    let first = seen_place(camera, -540.0, pole)
+    let path = "M${num(first.x)} ${num(first.y)}"
+    for i in 0..=540 {
+        let longitude = -540.0 + i.to_f64() * 2.0
+        let latitude = std.f64.atan(-std.f64.cos((longitude - sun.0) * turn) / std.f64.tan(height * turn)) / turn
+        let spot = seen_place(camera, longitude, latitude)
+        path.push("L${num(spot.x)} ${num(spot.y)}")
+    }
+    let last = seen_place(camera, 540.0, pole)
+    path.push("L${num(last.x)} ${num(last.y)}Z")
+    open_painted(mut out, "wd-night", tint_of(setting(layer.settings, "color", "#000000")))
+    out.push("<path fill-opacity=\"${num(real(layer.settings, "opacity", 0.45, 0.0, 1.0))}\" d=\"$path\"/></g>")
+    if flag(layer.settings, "show_sun", false) {
+        let place = seen_place(camera, sun.0, sun.1)
+        out.push("<g class=\"wd-sun c-yellow\">")
+        titled(mut out, "The sun is overhead at ${num(sun.1)}°, ${num(sun.0)}°")
+        put_icon(mut out, "sun", place.x, place.y, 24.0)
+        out.push("</g>")
+    }
+}

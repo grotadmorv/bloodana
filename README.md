@@ -11,16 +11,18 @@ The goal: query, visualize and alert on your metrics, wherever they are stored. 
 
 **Written and tested**
 
-- **Expressions:** math on labelled series, reduce, resample and thresholds.
-- **Transformations:** joins, group by, pivot, calculated fields, histograms, trendlines and more.
-- **Template variables:** Grafana's syntax and formatting options.
-- **Alerting:** rule states, notification policies, grouping, silences, timings and inhibition.
-- **Display:** units, thresholds and value mappings.
+- **Panels:** 26 kinds, from time series, gauges and heatmaps to logs, traces, maps and canvases, all drawn on the server without JavaScript.
+- **Data sources:** this machine, Prometheus, Loki, CSV, JSON and test data. Prometheus and Loki have only met stand-ins so far.
+- **Transformations:** 34, such as joins, group by, pivot, calculated fields and trendlines. Expressions combine and reduce queries.
+- **Dashboards:** variables, folders, versions, library panels, playlists, snapshots, annotations and provisioning.
+- **Alerting:** rules, policies, silences, timings, templates and 10 kinds of contact points, tested without calling the real services.
+- **Access:** users, teams, roles, permissions, service accounts and public links.
+- **Grafana import and export:** each setting that Bloodana cannot keep is named.
 
 **Next**
 
-- Data sources, dashboards and visualizations drawn by the server.
-- Explore, contact points, roles and permissions.
+- The server and its screens, then Explore.
+- A benchmark against Grafana.
 
 [docs/parity.md](docs/parity.md) compares Bloodana with Grafana, line by line.
 
@@ -37,7 +39,7 @@ blood test
 
 Each folder in `pkg` is a package that declares its dependencies and the host access it may use. The domain packages declare `caps: []`: the compiler refuses any file, network or clock access in them.
 
-Every outside format will be translated at the edge by its own package, so the domain never sees the vocabulary of Prometheus or Grafana.
+Every outside format is translated at the edge by its own package, so the domain never sees the vocabulary of Prometheus or Grafana.
 
 ## Contributing
 

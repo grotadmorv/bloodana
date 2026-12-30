@@ -1,0 +1,74 @@
+namespace grafana
+
+priv fn read_old_table(mut draft: Draft, item: Node, mut looks: OldLooks, mut panel: dashboard.Panel) {
+    draft.ignore_all(item, [
+        "scroll", "fontSize", "options", "aliasColors", "bars", "dashLength", "dashes", "fill", "legend", "lines", "linewidth", "nullPointMode"
+        "percentage", "pointradius", "points", "seriesOverrides", "spaceLength", "stack", "steppedLine", "thresholds", "tooltip", "xaxis", "yaxes"
+        "hideTimeOverride"
+    ])
+    keep(mut looks, "options.showHeader", draft.text(item, "showHeader"))
+    if draft.whole(item, "pageSize", 1, 10_000) is .Some(size) {
+        looks.options.insert("pagination", "true")
+        looks.options.insert("page_size", "$size")
+    }
+    let sort = draft.at(item, "sort")
+    if draft.has(sort, "col") { draft.note(sort, "the sort by column number is left out, choose the column by its name") }
+    draft.ignore(sort)
+    let columns = [draft.text(column, "value") for column in draft.items(item, "columns", MOST_FIELDS)]
+    draft.ignore(draft.at(item, "columns"))
+    match draft.text(item, "transform") {
+        "timeseries_to_rows" => panel.transforms.push(.SeriesToRows)
+        "timeseries_to_columns" => panel.transforms.push(.JoinByField { field: frame.TIME, mode: .Outer })
+        "timeseries_aggregations" => {
+            let calculations: Vec<frame.Calculation> = []
+            for column in columns { if known_calculation(column) is .Some(found) { calculations.push(found) } }
+            panel.transforms.push(.Reduce { calculations, keep_shape: false })
+        }
+        "table" => if panel.queries.len() > 1 { panel.transforms.push(.Merge) }
+        "" => {}
+        other => draft.note(draft.at(item, "transform"), "the table transformation ${quoted(other)} does not exist here")
+    }
+    for style in draft.items(item, "styles", MOST_OVERRIDES) { read_column_style(mut draft, style, mut panel.overrides) }
+}
+
+priv fn read_column_style(mut draft: Draft, node: Node, mut overrides: Vec<dashboard.Override>) {
+    draft.ignore_all(node, ["$$$$hashKey", "mappingType", "sanitize", "preserveFormat", "linkTooltip"])
+    let written = draft.text(node, "pattern")
+    let changes: Map<str, str> = Map.new()
+    let alias = draft.text(node, "alias")
+    if !alias.is_empty() { changes.insert("display_name", alias) }
+    match draft.text(node, "type") {
+        "hidden" => changes.insert("hidden", "true")
+        "date" => changes.insert("unit", "time:${draft.text(node, "dateFormat")}")
+        "number" => {
+            changes.insert("unit", read_unit(mut draft, draft.at(node, "unit")))
+            if read_decimals(mut draft, node, "decimals") is .Some(count) { changes.insert("decimals", "$count") }
+        }
+        _ => {}
+    }
+    draft.ignore_all(node, ["dateFormat", "unit", "decimals"])
+    match draft.text(node, "colorMode") {
+        "cell" => changes.insert("cell", "color_background")
+        "row" => {
+            changes.insert("cell", "color_background")
+            changes.insert("apply_to_row", "true")
+        }
+        "value" => changes.insert("cell", "color_text")
+        _ => {}
+    }
+    if changes.contains("cell") { write_thresholds(old_steps(mut draft, node), mut changes) }
+    draft.ignore_all(node, ["colors", "thresholds"])
+    let align = draft.text(node, "align")
+    if !align.is_empty() && align != "auto" { changes.insert("align", align) }
+    if draft.flag(node, "link") {
+        changes.insert("link.1.title", draft.text(node, "linkTooltip"))
+        changes.insert("link.1.url", draft.text(node, "linkUrl"))
+        changes.insert("link.1.new_tab", if draft.flag(node, "linkTargetBlank") { "true" } else { "false" })
+    }
+    draft.ignore_all(node, ["linkUrl", "linkTargetBlank"])
+    write_mappings(read_old_maps(mut draft, node), mut changes)
+    if changes.is_empty() || written.is_empty() { return }
+    let is_pattern = written.starts_with("/") && written.len() > 1 && written.ends_with("/")
+    let when: dashboard.FieldMatch = if is_pattern { .Like { pattern: bare_pattern(written) } } else { .Named { name: written } }
+    overrides.push(dashboard.Override { when, settings: changes })
+}

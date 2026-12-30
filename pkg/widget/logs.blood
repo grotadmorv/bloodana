@@ -1,0 +1,215 @@
+namespace widget
+
+priv const MOST_LINES: u64 = 5_000
+
+priv fn draw_logs(mut out: str, panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) {
+    let options = panel.options
+    let lines: Vec<LogLine> = []
+    for table in tables {
+        if table.rows() == 0 { continue }
+        let .Some(body) = body_column(table) else {
+            missing_column(mut out, "logs panel", ["body", "line", "message"], table)
+            return
+        }
+        read_lines(mut lines, table, body)
+    }
+    if lines.is_empty() {
+        no_data(mut out)
+        return
+    }
+    let oldest_first = panel.option("order", "newest") == "oldest"
+    sort_lines(mut lines, oldest_first)
+    let counts = [lines.filter { line => line.level == level }.len() for level in all_levels()]
+    let chosen = state(panel, "level")
+    if !chosen.is_empty() { lines = lines.filter { line => level_name(line.level) == chosen } }
+    lines = merge_alike(lines, alike_from(panel.option("deduplication", "none")))
+    let total = lines.len()
+    lines.truncate(std.num.min(total, whole(options, "limit", 1_000, 1, MOST_LINES)))
+    let small = if panel.option("font_size", "default") == "small" { " wd-tiny" } else { "" }
+    let wrapped = if flag(options, "wrap_lines", false) { " wd-wrapped" } else { "" }
+    open(mut out, "div", [("class", "wd-sheet wd-logs$small$wrapped")])
+    if flag(options, "show_controls", false) { put_log_controls(mut out, panel, counts, chosen) }
+    if lines.is_empty() {
+        notice(mut out, "No line at this level", "Choose another level, or all of them.")
+    } else {
+        put_log_lines(mut out, panel, lines, view)
+    }
+    if total > lines.len() { put(mut out, "p", "wd-foot", "${lines.len()} of $total lines shown. Narrow the time range or the query to see the others.") }
+    out.push("</div>")
+}
+
+priv fn body_column(table: frame.Table) -> Option<u64> {
+    if position_of(table, ["body", "line", "message", "msg", "content"]) is .Some(at) { return .Some(at) }
+    table.fields.find_index { field => field.kind == .Text }
+}
+
+priv fn read_lines(mut lines: Vec<LogLine>, table: frame.Table, body: u64) {
+    let severity = position_of(table, LEVEL_LABELS)
+    let labels = position_of(table, ["labels"]) ?? table.fields.len()
+    let when = position_of(table, ["timestamp"]) ?? time_column(table) ?? table.fields.len()
+    for row in 0..table.rows() {
+        if lines.len() >= MOST_LINES * 4 { return }
+        let text = text_at(table, .Some(body), row)
+        let own = table.fields[body].labels.clone()
+        if labels < table.fields.len() {
+            for pair in pairs_of(text_at(table, .Some(labels), row)) { own.set(pair.name, pair.value) }
+        }
+        let fields: Vec<(str, str)> = []
+        for at in 0..table.fields.len() {
+            if at == body || at == when || at == labels || table.fields[at].cell(row) == .Null { continue }
+            if fields.len() < MOST_PAIRS { fields.push((table.fields[at].name.clone(), text_at(table, .Some(at), row))) }
+        }
+        lines.push(LogLine {
+            at_ms: if when < table.fields.len() { time_at(table, .Some(when), row) } else { .None }
+            level: level_of(own, text_at(table, severity, row), text)
+            body: shorten(text, LONGEST_TEXT), labels: own, fields, times: 1
+        })
+    }
+}
+
+priv fn sort_lines(mut lines: Vec<LogLine>, oldest_first: bool) {
+    let places = [i for i in 0..lines.len()]
+    let moments = [line.at_ms ?? 0 for line in lines]
+    places.sort_by({ (a: u64, b: u64) -> std.Ordering =>
+        if moments[a] == moments[b] { in_order(a < b, a > b, false) } else { in_order(moments[a] < moments[b], true, !oldest_first) }
+    })
+    lines = [lines[place].clone() for place in places]
+}
+
+priv fn put_log_controls(mut out: str, panel: dashboard.Panel, counts: [u64], chosen: str) {
+    out.push("<nav class=\"wd-levels\" aria-label=\"Levels\">")
+    put_level(mut out, panel, "", "All", chosen.is_empty())
+    let levels = all_levels()
+    for i in 0..levels.len() {
+        if counts[i] == 0 { continue }
+        let name = level_name(levels[i])
+        open(mut out, "span", [("class", level_color(levels[i]))])
+        put_level(mut out, panel, name, "$name ${counts[i]}", chosen == name)
+        out.push("</span>")
+    }
+    put_link(mut out, "wd-step wd-end", "#wd-${panel.id}-first", false, "First line")
+    put_link(mut out, "wd-step", "#wd-${panel.id}-last", false, "Last line")
+    out.push("</nav>")
+}
+
+priv fn put_level(mut out: str, panel: dashboard.Panel, name: str, text: str, on: bool) {
+    put_link(mut out, if on { "wd-step wd-on" } else { "wd-step" }, state_link(panel, [("level", name.clone())]), false, text)
+}
+
+priv fn put_log_lines(mut out: str, panel: dashboard.Panel, lines: [LogLine], view: dashboard.View) {
+    let options = panel.options
+    let details = flag(options, "details", true)
+    let columns = names_in(panel.option("displayed_fields", ""))
+    let common = common_labels(lines)
+    let shares: Map<str, u64> = Map.new()
+    if details { shares = count_values(lines) }
+    open(mut out, "div", [("class", "wd-scroll"), ("tabindex", "0"), ("role", "log"), ("aria-label", panel.title.clone())])
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let tag = if details { "details" } else { "div" }
+        let spot = if i == 0 { "wd-${panel.id}-first" } else if i + 1 == lines.len() { "wd-${panel.id}-last" } else { "" }
+        open(mut out, tag, [("class", "wd-log ${level_color(line.level)}"), ("id", spot)])
+        out.push(if details { "<summary>" } else { "<div class=\"wd-log-line\">" })
+        if flag(options, "show_time", false) {
+            let precise = panel.option("time_resolution", "ms") != "s"
+            put(mut out, "time", "wd-dim", if line.at_ms is .Some(ms) { moment_text(ms, view, precise) } else { "-" })
+        }
+        if flag(options, "show_level", true) { put(mut out, "span", "wd-level", level_name(line.level)) }
+        if flag(options, "unique_labels", false) { put_unique_labels(mut out, line, common) }
+        if columns.is_empty() { put_body_text(mut out, options, line.body) } else { put_log_columns(mut out, line, columns) }
+        if line.times > 1 { put(mut out, "span", "wd-times", "×${line.times}") }
+        out.push(if details { "</summary>" } else { "</div>" })
+        if details { put_log_details(mut out, line, shares, lines.len()) }
+        close(mut out, tag)
+    }
+    out.push("</div>")
+}
+
+priv fn put_body_text(mut out: str, options: Map<str, str>, body: str) {
+    let pretty = if flag(options, "prettify_json", false) { pretty_json(body) } else { Option<str>.None }
+    out.push("<code class=\"wd-body\">")
+    if pretty is .Some(text) {
+        put_code(mut out, text, "json")
+    } else if flag(options, "highlight", true) {
+        put_code(mut out, body, if body.trim().starts_with("{") { "json" } else { "log" })
+    } else {
+        say(mut out, body)
+    }
+    out.push("</code>")
+}
+
+priv fn put_unique_labels(mut out: str, line: LogLine, common: frame.Labels) {
+    out.push("<span class=\"wd-labels\">")
+    for label in line.labels.all() {
+        if common.get(label.name).is_none() { put(mut out, "span", "wd-label", "${label.name}=${label.value}") }
+    }
+    out.push("</span>")
+}
+
+priv fn put_log_columns(mut out: str, line: LogLine, columns: [str]) {
+    let known = values_of(line)
+    out.push("<span class=\"wd-columns\">")
+    for column in columns {
+        let found = known.find_index { pair => pair.0 == column }
+        out.push("<span class=\"wd-body\">")
+        if column == "line" { say(mut out, line.body) } else if found is .Some(i) { say(mut out, known[i].1) } else { out.push("-") }
+        out.push("</span>")
+    }
+    out.push("</span>")
+}
+
+priv fn values_of(line: LogLine) -> Vec<(str, str)> {
+    let all = [(label.name.clone(), label.value.clone()) for label in line.labels.all()]
+    for field in line.fields { if !all.contains(field) { all.push(field.clone()) } }
+    for found in detected(line.body) { if !all.contains(found) { all.push(found.clone()) } }
+    all
+}
+
+priv fn detected(body: str) -> Vec<(str, str)> {
+    if body.trim().starts_with("{") { return [(pair.name.clone(), pair.value.clone()) for pair in json_pairs(body.trim())] }
+    let found: Vec<(str, str)> = []
+    let at: u64 = 0
+    while at < body.len() && found.len() < MOST_PAIRS {
+        let equals = body.find_from("=", at) ?? body.len()
+        if equals == body.len() { break }
+        let start = equals
+        while start > at && is_key_byte(body.byte(start - 1)) { start -= 1 }
+        let quoted = equals + 1 < body.len() && body.byte(equals + 1) == '"'
+        let (value, next) = if quoted {
+            read_value(body, equals + 1)
+        } else {
+            let end = std.text.skip_bytes(body, equals + 1, { byte => !std.text.is_ascii_space(byte) })
+            (cut(body, equals + 1, end), end)
+        }
+        if start < equals { found.push((cut(body, start, equals), value)) }
+        at = std.num.max(next, equals + 1)
+    }
+    found
+}
+
+priv fn is_key_byte(byte: u8) -> bool { std.text.is_ascii_alnum(byte) || byte == '_' || byte == '.' || byte == '-' }
+
+priv fn count_values(lines: [LogLine]) -> Map<str, u64> {
+    let counts: Map<str, u64> = Map.new()
+    for line in lines {
+        for pair in values_of(line) {
+            let key = "${pair.0}\n${shorten(pair.1, 200)}"
+            let before = counts.lookup(key) ?? 0
+            counts.insert(key, before + 1)
+        }
+    }
+    counts
+}
+
+priv fn put_log_details(mut out: str, line: LogLine, shares: Map<str, u64>, total: u64) {
+    out.push("<dl class=\"wd-facts\">")
+    for pair in values_of(line) {
+        let count = shares.lookup("${pair.0}\n${shorten(pair.1, 200)}") ?? 0
+        put(mut out, "dt", "", pair.0)
+        out.push("<dd>")
+        say(mut out, pair.1)
+        put(mut out, "span", "wd-share", "$count of $total lines")
+        out.push("</dd>")
+    }
+    out.push("</dl>")
+}

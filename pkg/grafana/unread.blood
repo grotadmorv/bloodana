@@ -1,0 +1,44 @@
+namespace grafana
+
+priv const LINE_ONLY: [str; 6] = ["interpolation", "line_style", "dash", "points", "bar_align", "bar_most"]
+priv const TIME_ONLY: [str; 4] = ["connect_nulls", "disconnect", "time_zones", "annotation_clusters"]
+priv const BANDS: [str; 14] = [
+    "draw", "gradient", "point_size", "bar_width", "transform", "stacking", "stack_group", "axis_label", "soft_min", "soft_max"
+    "axis_color", "axis_border", "centered_zero", "grid"
+]
+priv const SCALES: [str; 3] = ["scale", "log_base", "linear_threshold"]
+priv const MANY_ROWS: [str; 3] = ["legend_values", "tooltip_sort", "tooltip_zeros"]
+priv const LEGEND_SIZES: [str; 3] = ["legend_width", "legend_overflow", "legend_limit"]
+priv const POINTS_UNREAD: [str; 13] = [
+    "interpolation", "gradient", "bar_align", "bar_width", "bar_most", "values", "tooltip_sort", "tooltip_zeros", "draw", "points"
+    "stacking", "stack_group", "thresholds"
+]
+priv const HEAT_UNREAD: [str; 13] = [
+    "draw", "line_width", "gradient", "point_size", "bar_width", "values", "stacking", "stack_group", "soft_min", "soft_max"
+    "centered_zero", "grid", "transform"
+]
+
+priv fn unread_keys(visual: dashboard.Visual) -> Vec<str> {
+    match visual {
+        .BarChart => gathered([LINE_ONLY.to_vec(), TIME_ONLY.to_vec(), ["point_size", "draw"]])
+        .Histogram => gathered([LINE_ONLY.to_vec(), TIME_ONLY.to_vec(), ["point_size", "bar_width", "draw", "thresholds"]])
+        .XyChart => gathered([TIME_ONLY.to_vec(), POINTS_UNREAD.to_vec()])
+        .StateTimeline => gathered([LINE_ONLY.to_vec(), BANDS.to_vec(), SCALES.to_vec(), MANY_ROWS.to_vec(), ["thresholds", "column_width"]])
+        .StatusHistory => gathered([
+            LINE_ONLY.to_vec(), BANDS.to_vec(), SCALES.to_vec(), MANY_ROWS.to_vec(), ["thresholds", "merge", "connect_nulls", "disconnect"]
+        ])
+        .Heatmap => gathered([LINE_ONLY.to_vec(), HEAT_UNREAD.to_vec(), MANY_ROWS.to_vec(), LEGEND_SIZES.to_vec(), ["connect_nulls", "disconnect", "fill", "thresholds"]])
+        .PieChart => ["title_size", "value_size", "percent_size", "tooltip_sort", "tooltip_zeros"]
+        .Trend => ["annotation_clusters"]
+        .Stat => gathered([LEGEND_SIZES.to_vec(), ["legend_values"]])
+        .Gauge => gathered([LEGEND_SIZES.to_vec(), ["legend_values", "percent_size"]])
+        .BarGauge => ["legend_values", "percent_size"]
+        _ => []
+    }
+}
+
+priv fn gathered(lists: [Vec<str>]) -> Vec<str> {
+    let all: Vec<str> = []
+    for list in lists { all.append_cloned(list) }
+    all
+}

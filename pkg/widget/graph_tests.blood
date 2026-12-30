@@ -1,0 +1,90 @@
+namespace widget
+
+priv fn edge_table(pairs: [(str, str)]) -> frame.Table {
+    frame.Table.new("edges", [
+        texts("id", ["${pair.0}>${pair.1}" for pair in pairs]), texts("source", [pair.0.clone() for pair in pairs])
+        texts("target", [pair.1.clone() for pair in pairs]), numbers("mainstat", [2.0 for _ in pairs])
+    ])
+}
+
+priv fn links_of(pairs: [(u64, u64)]) -> Vec<Link2> { [Link2 { from: pair.0, to: pair.1 } for pair in pairs] }
+
+test "layers follow the edges" {
+    assert layers_of(4, links_of([(0, 1), (1, 2), (0, 2), (3, 2)])) == [0, 1, 2, 0]
+}
+
+test "cycles are turned around, never followed" {
+    let cases: Vec<Vec<(u64, u64)>> = [[(0, 1), (1, 2), (2, 0)], [(0, 0), (0, 0), (0, 0)], [(0, 1), (1, 0), (2, 2)]]
+    for pairs in cases {
+        let straight = without_cycles(3, links_of(pairs))
+        let layers = layers_of(3, straight)
+        for link in straight { assert layers[link.from] < layers[link.to] }
+        assert layered_plan(3, links_of(pairs), 10.0, 10.0).spots.len() == 3
+    }
+}
+
+test "nodes of one layer never overlap" {
+    let pairs = [((i * 7) % 23, (i * 11 + 3) % 40) for i in 0u64..80]
+    let plan = layered_plan(40, links_of(pairs), 100.0, 10.0)
+    for a in 0..40 {
+        for b in a + 1..40 {
+            assert plan.spots[a].x != plan.spots[b].x || std.f64.abs(plan.spots[a].y - plan.spots[b].y) > 9.9
+        }
+    }
+}
+
+test "alone nodes sit one row under the others" {
+    let plan = layered_plan(4, links_of([(0, 1), (0, 2)]), 10.0, 10.0)
+    assert plan.spots[3].y == std.f64.max(plan.spots[1].y, plan.spots[2].y) + 10.0
+}
+
+test "a graph is computed from its edges alone" {
+    let markup = drawn(test_panel(.NodeGraph, [("main_unit", "reqps")]), [edge_table([("a", "c"), ("b", "c"), ("c", "a")])])
+    assert count_of(markup, "class=\"wd-node") == 3 && count_of(markup, "class=\"wd-edge\"") == 3
+    assert markup.contains("aria-label=\"c, 4 req/s\"")
+}
+
+test "hidden nodes leave a marker to follow" {
+    let edges = edge_table([("a", "b$i") for i in 0..50])
+    let markup = drawn(test_panel(.NodeGraph, [("node_limit", "10")]), [edges.clone()])
+    assert count_of(markup, "class=\"wd-node") == 10 && markup.contains(">+41</text>") && markup.contains("10 of 51 nodes shown")
+    let moved = drawn(test_panel(.NodeGraph, [("node_limit", "2"), ("state.root", "b40")]), [edges])
+    assert count_of(moved, "class=\"wd-node") == 2 && moved.contains("aria-label=\"b40")
+}
+
+test "the grid has no edge and sorts by a stat" {
+    let nodes = frame.Table.new("nodes", [
+        texts("id", ["low", "high"]), numbers("mainstat", [1.0, 9.0]), numbers("arc__errors", [0.7, 0.9]), numbers("arc__success", [0.7, 0.9])
+    ])
+    let edges = edge_table([("low", "high")])
+    let markup = drawn(test_panel(.NodeGraph, [("layout", "grid"), ("state.sort", "-main")]), [nodes.clone(), edges.clone()])
+    assert !markup.contains("wd-edge") && comes_before(markup, "aria-label=\"high", "aria-label=\"low") && markup.contains("Main stat ↓")
+    assert markup.contains("errors 50%, success 50%")
+    let sectioned = drawn(test_panel(.NodeGraph, [("arc_sections", "arc__errors:blue")]), [nodes, edges])
+    assert sectioned.contains("wd-arc c-blue") && !sectioned.contains("success")
+}
+
+test "a chosen node shows its details and links" {
+    let nodes = frame.Table.new("nodes", [texts("id", ["a"]), texts("detail__zone", ["eu"]), texts("color", ["#0f0"])])
+    let options = [("state.node", "a"), ("link.1.title", "Go"), ("link.1.url", "/x?id=$${__data.fields.id}"), ("link.2.url", "javascript:alert(1)")]
+    let markup = drawn(test_panel(.NodeGraph, options), [nodes])
+    assert markup.contains("<dt>zone</dt><dd>eu</dd>") && markup.contains("href=\"/x?id=a\"") && markup.contains("color=\"#0f0\"")
+    assert !markup.contains("javascript")
+}
+
+test "graphs survive hostile and huge data" {
+    assert is_harmless(drawn(test_panel(.NodeGraph, [("state.node", HOSTILE)]), [edge_table([(HOSTILE, HOSTILE), (HOSTILE, "b")])]))
+    assert drawn(test_panel(.NodeGraph, []), []).contains("No data")
+    assert drawn(test_panel(.NodeGraph, []), [frame.Table.new("A", [texts("name", ["x"])])]).contains("&quot;id&quot;")
+    assert drawn(test_panel(.NodeGraph, []), [frame.Table.new("A", [texts("source", ["x"])])]).contains("&quot;target&quot;")
+    let edges = edge_table([("n${(i * 7) % 5_999}", "n${(i * 31 + 1) % 6_007}") for i in 0..12_000])
+    for layout in ["layered", "force", "grid"] {
+        let markup = drawn(test_panel(.NodeGraph, [("layout", layout.clone()), ("node_limit", "400")]), [edges.clone()])
+        assert count_of(markup, "class=\"wd-node") == 400
+    }
+    let odd = frame.Table.new("nodes", [
+        texts("id", ["a", "b"]), numbers("nodeRadius", [1e300, -5.0]), numbers("fixedX", [1e300, 0.0]), numbers("fixedY", [-1e300, 0.0])
+        numbers("arc__x", [1e300, -1.0])
+    ])
+    assert !drawn(test_panel(.NodeGraph, []), [odd]).contains("inf")
+}

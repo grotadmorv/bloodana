@@ -1,0 +1,96 @@
+namespace widget
+
+priv fn profile_table(rows: [(f64, str, f64, f64)]) -> frame.Table {
+    frame.Table.new("A", [
+        numbers("level", [row.0 for row in rows]), texts("label", [row.1.clone() for row in rows])
+        numbers("value", [row.2 for row in rows]), numbers("self", [row.3 for row in rows])
+    ])
+}
+
+priv fn small_profile() -> frame.Table {
+    profile_table([
+        (0.0, "all", 100.0, 0.0), (1.0, "a", 60.0, 10.0), (2.0, "b", 50.0, 20.0), (3.0, "a", 30.0, 30.0), (1.0, "b", 40.0, 40.0)
+    ])
+}
+
+priv fn read_calls(table: frame.Table) -> Vec<Call> { read_profile(test_panel(.FlameGraph, []), table, (0, 2, 3, 1)).calls }
+
+test "calls are nested by their level" {
+    let calls = read_calls(small_profile())
+    assert calls[4].start == 60.0 && calls[1].end == 4 && calls[0].end == 5
+    assert calls[3].parent == .Some(2) && calls[4].parent == .Some(0)
+    let broken = read_calls(profile_table([(7.0, "x", 1.0, 1.0), (-4.0, "y", 1.0, 1.0), (1e300, "z", 1.0, 1.0)]))
+    assert broken[0].level == 0 && broken[1].level == 0 && broken[2].level == 1
+}
+
+test "recursive calls are counted once in the top table" {
+    let totals = totals_of(read_calls(small_profile()))
+    assert totals[1].label == "a" && totals[1].value == 60.0 && totals[1].own == 40.0
+    assert totals[2].label == "b" && totals[2].value == 90.0 && totals[2].own == 60.0
+    let markup = drawn(test_panel(.FlameGraph, [("view", "table")]), [small_profile()])
+    assert comes_before(markup, "title=\"b\"", "title=\"a\"")
+    let by_total = drawn(test_panel(.FlameGraph, [("view", "table"), ("state.sort", "-total")]), [small_profile()])
+    assert comes_before(by_total, "title=\"all\"", "title=\"b\"") && by_total.contains("aria-sort=\"descending\"")
+}
+
+test "the sandwich view merges callers and callees" {
+    let calls = read_calls(small_profile())
+    let callees = callees_of(calls, "b")
+    assert callees[0].value == 90.0 && callees[1].label == "a" && callees[1].value == 30.0
+    let callers = callers_of(calls, "b")
+    assert callers[0].value == 90.0 && callers.len() == 4 && callers[1].label == "a" && callers[1].value == 50.0
+    let markup = drawn(test_panel(.FlameGraph, [("view", "graph"), ("state.sandwich", "b")]), [small_profile()])
+    assert comes_before(markup, "Callers", "Callees")
+    assert drawn(test_panel(.FlameGraph, [("view", "graph"), ("state.sandwich", "zz")]), [small_profile()]).contains("Function not found")
+}
+
+test "focus gives a block the whole width" {
+    let markup = drawn(test_panel(.FlameGraph, [("view", "graph"), ("state.focus", "2")]), [small_profile()])
+    assert count_of(markup, "wd-above") == 2 && markup.contains("width=\"60%\"") && !markup.contains("block=4")
+}
+
+test "calls of the same value are grouped until they are opened" {
+    let table = profile_table([(0.0, "all", 9.0, 0.0), (1.0, "a", 9.0, 0.0), (2.0, "b", 9.0, 0.0), (3.0, "c", 9.0, 9.0)])
+    let grouped = drawn(test_panel(.FlameGraph, [("view", "graph")]), [table.clone()])
+    assert grouped.contains("(3) a</text>") && count_of(grouped, "wd-block ") == 2
+    for opened in ["all", "1"] { assert count_of(drawn(test_panel(.FlameGraph, [("view", "graph"), ("state.group", opened.clone())]), [table.clone()]), "wd-block ") > 2 }
+    assert count_of(drawn(test_panel(.FlameGraph, [("view", "graph"), ("state.search", "C")]), [table]), "wd-off") == 1
+}
+
+test "a difference shows both profiles" {
+    let table = small_profile()
+    table.fields.push(numbers("valueRight", [100.0, 80.0, 70.0, 30.0, 20.0]))
+    table.fields.push(numbers("selfRight", [0.0, 10.0, 40.0, 30.0, 20.0]))
+    let markup = drawn(test_panel(.FlameGraph, []), [table])
+    assert markup.contains("Baseline: 60 (60%)\nComparison: 80 (80%)\nDiff: +33.33%") && markup.contains(">Comparison</a>")
+}
+
+test "very deep profiles stay bounded" {
+    let deep = profile_table([(i.to_f64(), "f$i", 5_000.0 - i.to_f64(), 1.0) for i in 0..5_000])
+    let graph = drawn(test_panel(.FlameGraph, [("view", "graph")]), [deep.clone()])
+    assert graph.contains("levels are drawn") && count_of(graph, "class=\"wd-block") <= MOST_ROWS_DRAWN
+    let tree = drawn(test_panel(.FlameGraph, [("view", "tree")]), [deep.clone()])
+    assert count_of(tree, "<details") == DEEPEST_BRANCH && count_of(tree, "</details>") == DEEPEST_BRANCH && tree.contains("Open from here")
+    assert drawn(test_panel(.FlameGraph, [("view", "graph"), ("state.sandwich", "f900")]), [deep]).contains("Callers")
+}
+
+test "large profiles stay bounded" {
+    let wide = profile_table([(if i == 0 { 0.0 } else { 1.0 + (i % 3).to_f64() }, "f${i % 900}", if i == 0 { 60_000.0 } else { 1.0 }, 1.0) for i in 0..60_000])
+    for view in ["graph", "table", "tree"] {
+        let markup = drawn(test_panel(.FlameGraph, [("view", view.clone())]), [wide.clone()])
+        assert markup.len() < 4_000_000 && is_harmless(markup)
+    }
+}
+
+test "flame graphs survive missing and hostile data" {
+    assert drawn(test_panel(.FlameGraph, []), []).contains("No data")
+    assert drawn(test_panel(.FlameGraph, []), [frame.Table.new("A", [numbers("level", [0.0]), numbers("value", [1.0])])]).contains("&quot;self&quot;")
+    let hostile = profile_table([(0.0, HOSTILE, 0.0, -1.0), (1.0, HOSTILE, 1e308, 1e308), (1.0, "", 5.0, 5.0)])
+    for view in ["graph", "table,tree"] {
+        for name in ["state.sandwich", "state.search", "state.focus", "state.block", "state.group"] {
+            for value in [HOSTILE, "0", "1", "18446744073709551615"] {
+                assert is_harmless(drawn(test_panel(.FlameGraph, [("view", view.clone()), (name.clone(), value.clone())]), [hostile.clone()]))
+            }
+        }
+    }
+}

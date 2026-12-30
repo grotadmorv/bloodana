@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-if grep -rnE '(^|[^:"])//' --include='*.blood' apps pkg; then
+if grep -rnE '(^|[^:"])//' --include='*.blood' .; then
     echo "check: comments are not allowed in the code" >&2
     exit 1
 fi

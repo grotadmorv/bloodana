@@ -1,0 +1,394 @@
+namespace widget
+
+priv const MOST_DRAWN_NODES: u64 = 1_000
+priv const TURN: f64 = 6.283_185_307_179_586
+
+priv fn draw_node_graph(mut out: str, panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) {
+    let filled = tables.to_vec().filter { table => table.rows() > 0 }
+    if filled.is_empty() {
+        no_data(mut out)
+        return
+    }
+    for table in filled {
+        if is_edge_table(table) || position_of(table, ["id"]).is_some() { continue }
+        if position_of(table, ["source"]).is_some() { missing_column(mut out, "node graph", ["target"], table) } else { missing_column(mut out, "node graph", ["id"], table) }
+        return
+    }
+    let graph = read_graph(panel, filled, view)
+    if graph.nodes.is_empty() {
+        no_data(mut out)
+        return
+    }
+    let chosen = state(panel, "layout")
+    let layout = if chosen.is_empty() { panel.option("layout", "layered") } else { chosen }
+    let is_grid = layout == "grid"
+    let picked = picked_nodes(graph, whole(panel.options, "node_limit", 200, 1, MOST_DRAWN_NODES), state(panel, "root"))
+    if is_grid { sort_nodes(mut picked, graph, state(panel, "sort")) }
+    out.push("<div class=\"wd-sheet wd-graph\">")
+    put_graph_bar(mut out, panel, graph, picked.len(), layout)
+    put_graph_picture(mut out, panel, graph, picked, layout, view)
+    put_graph_legend(mut out, panel, graph, is_grid)
+    put_graph_card(mut out, panel, graph, layout)
+    out.push("</div>")
+}
+
+priv fn picked_nodes(graph: Graph, limit: u64, root: str) -> Vec<u64> {
+    let count = graph.nodes.len()
+    let near: Vec<Vec<u64>> = [[] for _ in 0..count]
+    let entered = Vec.filled(count, false)
+    for edge in graph.edges {
+        near[edge.from].push(edge.to)
+        near[edge.to].push(edge.from)
+        if edge.from != edge.to { entered[edge.to] = true }
+    }
+    let starts = [i for i in 0..count if !root.is_empty() && graph.nodes[i].id == root]
+    for i in 0..count { if !entered[i] { starts.push(i) } }
+    for i in 0..count { starts.push(i) }
+    let seen = Vec.filled(count, false)
+    let picked: Vec<u64> = []
+    let at: u64 = 0
+    for start in starts {
+        if picked.len() >= limit { break }
+        if seen[start] { continue }
+        seen[start] = true
+        picked.push(start)
+        while at < picked.len() && picked.len() < limit {
+            for next in near[picked[at]] {
+                if seen[next] || picked.len() == limit { continue }
+                seen[next] = true
+                picked.push(next)
+            }
+            at += 1
+        }
+    }
+    picked
+}
+
+priv fn sort_nodes(mut picked: Vec<u64>, graph: Graph, wanted: str) {
+    let down = wanted.starts_with("-")
+    let name = if down { cut(wanted, 1, wanted.len()) } else { wanted.clone() }
+    if name.is_empty() { return }
+    let values = [sort_value(node, name) for node in graph.nodes]
+    let words = [if name == "main" { node.main.clone() } else { node.secondary.clone() } for node in graph.nodes]
+    picked.sort_by({ (a: u64, b: u64) -> std.Ordering =>
+        let left = values[a] ?? -std.f64.INFINITY
+        let right = values[b] ?? -std.f64.INFINITY
+        let first = if left == right { in_order(words[a] < words[b], words[a] > words[b], down) } else { in_order(left < right, true, down) }
+        if first == .Equal { in_order(a < b, a > b, false) } else { first }
+    })
+}
+
+priv fn sort_value(node: GraphNode, name: str) -> Option<f64> {
+    if name == "main" { return node.main_value }
+    if name == "secondary" { return node.secondary_value }
+    for arc in node.arcs { if arc.name == name { return .Some(arc.share) } }
+    .None
+}
+
+priv fn put_graph_bar(mut out: str, panel: dashboard.Panel, graph: Graph, shown: u64, layout: str) {
+    out.push("<nav class=\"wd-bar-line\" aria-label=\"Graph\">")
+    let total = graph.nodes.len() + graph.dropped
+    if total > shown { put(mut out, "span", "wd-dim", "$shown of $total nodes shown. Follow a +N marker to see the others.") }
+    if !state(panel, "root").is_empty() { put_link(mut out, "wd-step", state_link(panel, [("root", "")]), false, "Back to the start") }
+    out.push("<span class=\"wd-end\"></span>")
+    for name in ["layered", "force", "grid"] {
+        put_link(mut out, if layout == name { "wd-step wd-on" } else { "wd-step" }, state_link(panel, [("layout", name.clone())]), false, if name == "layered" { "Layered" } else if name == "force" { "Force" } else { "Grid" })
+    }
+    put_zoom(mut out, panel)
+    out.push("</nav>")
+}
+
+priv fn zoom_of(panel: dashboard.Panel) -> u64 { std.num.clamp(std.num.parse_u64(state(panel, "zoom")) ?? 100, 25, 800) }
+
+priv fn put_zoom(mut out: str, panel: dashboard.Panel) {
+    let zoom = zoom_of(panel)
+    for step in [("Zoom out", "−", zoom * 2 / 3), ("Zoom in", "+", zoom * 3 / 2)] {
+        let next = std.num.clamp(step.2, 25, 800)
+        open(mut out, "a", [("class", "wd-step"), ("href", state_link(panel, [("zoom", if next > 92 && next < 110 { "" } else { "$next" })])), ("aria-label", step.0.clone())])
+        out.push(step.1)
+        out.push("</a>")
+    }
+    if zoom != 100 { put_link(mut out, "wd-step", state_link(panel, [("zoom", "")]), false, "Fit") }
+}
+
+priv fn graph_plan(graph: Graph, picked: [u64], links: [Link2], layout: str, view: dashboard.View) -> Plan {
+    let widest = 0.0
+    let fixed: Vec<Spot2> = []
+    for at in picked {
+        widest = std.f64.max(widest, graph.nodes[at].radius)
+        if graph.nodes[at].fixed is .Some(spot) { fixed.push(Spot2 { x: spot.0, y: spot.1 }) }
+    }
+    let gap_x = widest * 2.0 + 70.0
+    let gap_y = widest * 2.0 + 56.0
+    if layout == "grid" {
+        let fits = std.f64.max(view.width / gap_x, 1.0).to_u64()
+        let square = std.f64.ceil(std.f64.sqrt(picked.len().to_f64() * std.f64.max(view.width, 100.0) / std.f64.max(view.height, 100.0))).to_u64()
+        return Plan { spots: grid_spots(picked.len(), std.num.max(fits, square), gap_x, gap_y), routes: [[] for _ in links] }
+    }
+    if fixed.len() == picked.len() { return Plan { spots: fixed, routes: [[] for _ in links] } }
+    if layout == "force" { return force_plan(picked.len(), links, gap_x * 1.1) }
+    layered_plan(picked.len(), links, gap_x + 50.0, gap_y)
+}
+
+@derive(Copy)
+priv struct Frame { x: f64, y: f64, width: f64, height: f64 }
+
+priv fn frame_around(graph: Graph, picked: [u64], plan: Plan, view: dashboard.View) -> Frame {
+    let left = std.f64.INFINITY
+    let right = -std.f64.INFINITY
+    let top = std.f64.INFINITY
+    let bottom = -std.f64.INFINITY
+    for i in 0..picked.len() {
+        let reach = graph.nodes[picked[i]].radius + 30.0
+        left = std.f64.min(left, plan.spots[i].x - reach)
+        right = std.f64.max(right, plan.spots[i].x + reach)
+        top = std.f64.min(top, plan.spots[i].y - reach + 10.0)
+        bottom = std.f64.max(bottom, plan.spots[i].y + reach + 26.0)
+    }
+    for route in plan.routes {
+        for spot in route {
+            top = std.f64.min(top, spot.y - 10.0)
+            bottom = std.f64.max(bottom, spot.y + 10.0)
+        }
+    }
+    let width = std.f64.max(right - left, std.f64.clamp(view.width, 200.0, 4_000.0))
+    let height = std.f64.max(bottom - top, std.f64.clamp(view.height - 70.0, 100.0, 4_000.0))
+    Frame { x: (left + right - width) / 2.0, y: (top + bottom - height) / 2.0, width, height }
+}
+
+priv fn put_graph_picture(mut out: str, panel: dashboard.Panel, graph: Graph, picked: [u64], layout: str, view: dashboard.View) {
+    let place = Vec.filled(graph.nodes.len(), picked.len())
+    for i in 0..picked.len() { place[picked[i]] = i }
+    let drawn_edges = [edge.clone() for edge in graph.edges if layout != "grid" && place[edge.from] < picked.len() && place[edge.to] < picked.len()]
+    let links = [Link2 { from: place[edge.from], to: place[edge.to] } for edge in drawn_edges]
+    let plan = graph_plan(graph, picked, links, layout, view)
+    let box_of = frame_around(graph, picked, plan, view)
+    let size = picture_size(box_of, if layout == "force" { 0.35 } else { 0.7 }, zoom_of(panel).to_f64() / 100.0, view)
+    out.push("<div class=\"wd-scroll\" tabindex=\"0\">")
+    open(mut out, "svg", [
+        ("class", "wd-picture"), ("role", "group"), ("aria-label", "${panel.title}: ${picked.len()} nodes, ${drawn_edges.len()} edges")
+        ("viewBox", "${num(box_of.x)} ${num(box_of.y)} ${num(box_of.width)} ${num(box_of.height)}"), ("width", size.0.clone()), ("height", size.1.clone())
+    ])
+    let twins: Map<str, u64> = Map.new()
+    for link in links {
+        let key = pair_key(link)
+        let known = twins.lookup(key) ?? 0
+        twins.insert(key, known + 1)
+    }
+    let used: Map<str, u64> = Map.new()
+    for i in 0..drawn_edges.len() {
+        let key = pair_key(links[i])
+        let turn = used.lookup(key) ?? 0
+        used.insert(key.clone(), turn + 1)
+        let side = (turn.to_f64() - ((twins.lookup(key) ?? 1) - 1).to_f64() / 2.0) * 44.0
+        let ends = (graph.nodes[picked[links[i].from]].radius, graph.nodes[picked[links[i].to]].radius)
+        put_edge(mut out, panel, drawn_edges[i], plan.spots[links[i].from], plan.spots[links[i].to], plan.routes[i], ends, if links[i].from < links[i].to { side } else { -side })
+    }
+    let hidden = Vec.filled(graph.nodes.len(), 0u64)
+    if layout != "grid" {
+        for edge in graph.edges {
+            if place[edge.from] < picked.len() && place[edge.to] == picked.len() { hidden[edge.from] += 1 }
+            if place[edge.to] < picked.len() && place[edge.from] == picked.len() { hidden[edge.to] += 1 }
+        }
+    }
+    for i in 0..picked.len() { put_node(mut out, panel, graph.nodes[picked[i]], plan.spots[i], hidden[picked[i]]) }
+    out.push("</svg></div>")
+}
+
+priv fn picture_size(box_of: Frame, least_scale: f64, zoom: f64, view: dashboard.View) -> (str, str) {
+    let fitted = std.f64.min(view.width / box_of.width, (view.height - 70.0) / box_of.height)
+    if fitted >= least_scale { return (sized(zoom * 100.0, "%"), sized(zoom * 100.0, "%")) }
+    (sized(box_of.width * least_scale * zoom, ""), sized(box_of.height * least_scale * zoom, ""))
+}
+
+priv fn sized(value: f64, unit: str) -> str { "${num(value)}$unit" }
+
+priv fn pair_key(link: Link2) -> str { "${std.num.min(link.from, link.to)}-${std.num.max(link.from, link.to)}" }
+
+priv fn toward(from: Spot2, to: Spot2, reach: f64) -> Spot2 {
+    let dx = to.x - from.x
+    let dy = to.y - from.y
+    let length = std.f64.max(std.f64.sqrt(dx * dx + dy * dy), 0.001)
+    Spot2 { x: from.x + dx / length * reach, y: from.y + dy / length * reach }
+}
+
+priv fn middle(a: Spot2, b: Spot2) -> Spot2 { Spot2 { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 } }
+
+priv fn put_edge(mut out: str, panel: dashboard.Panel, edge: GraphEdge, from: Spot2, to: Spot2, route: [Spot2], radii: (f64, f64), side: f64) {
+    let bends = route.to_vec()
+    let looped = edge.from == edge.to
+    if looped { bends = [Spot2 { x: from.x + radii.0 * 2.2, y: from.y - radii.0 * 1.6 }, Spot2 { x: from.x + radii.0 * 1.0, y: from.y - radii.0 * 2.6 }] }
+    if bends.is_empty() && side != 0.0 {
+        let center = middle(from, to)
+        let aside = toward(Spot2 { x: 0.0, y: 0.0 }, Spot2 { x: from.y - to.y, y: to.x - from.x }, side)
+        bends.push(Spot2 { x: center.x + aside.x, y: center.y + aside.y })
+    }
+    let thick = if edge.highlighted { std.f64.max(edge.thickness, 2.5) } else { edge.thickness }
+    let head = 8.0 + thick * 1.5
+    let first = if bends.is_empty() { to } else { bends[0] }
+    let last = if bends.is_empty() { from } else { bends[bends.len() - 1] }
+    let start = toward(from, first, radii.0 + 3.0)
+    let tip = toward(to, last, radii.1 + 4.0)
+    let end = toward(to, last, radii.1 + 4.0 + head)
+    let path = "M${num(start.x)} ${num(start.y)}"
+    for i in 0..bends.len() {
+        let stop = if i + 1 == bends.len() { end } else { middle(bends[i], bends[i + 1]) }
+        path.push("Q${num(bends[i].x)} ${num(bends[i].y)} ${num(stop.x)} ${num(stop.y)}")
+    }
+    if bends.is_empty() { path.push("L${num(end.x)} ${num(end.y)}") }
+    let label = if bends.is_empty() { middle(start, end) } else if bends.len() == 1 { middle(bends[0], middle(start, end)) } else { bends[bends.len() / 2] }
+    open_painted(mut out, "wd-edge${if edge.highlighted { " wd-lit" } else { "" }}", edge.tint)
+    open(mut out, "a", [("href", state_link(panel, [("edge", edge.id.clone()), ("node", "")])), ("aria-label", "Edge ${edge.id}")])
+    out.push("<path class=\"wd-reach\" d=\"$path\"/>")
+    open(mut out, "path", [("class", "wd-wire"), ("d", path.clone()), ("stroke-width", num(thick)), ("stroke-dasharray", edge.dash.clone())])
+    close(mut out, "path")
+    let wing = toward(Spot2 { x: 0.0, y: 0.0 }, Spot2 { x: tip.y - end.y, y: end.x - tip.x }, head * 0.45)
+    out.push("<path class=\"wd-tip-end\" d=\"M${num(tip.x)} ${num(tip.y)}L${num(end.x + wing.x)} ${num(end.y + wing.y)}L${num(end.x - wing.x)} ${num(end.y - wing.y)}Z\"/>")
+    if !edge.main.is_empty() || !edge.secondary.is_empty() {
+        let lines: u64 = if edge.main.is_empty() || edge.secondary.is_empty() { 1 } else { 2 }
+        let wide = std.num.max(short_of(edge.main, 24).len(), short_of(edge.secondary, 24).len()).to_f64() * 7.0 + 16.0
+        out.push("<g class=\"wd-edge-stat\"><rect rx=\"4\" x=\"${num(label.x - wide / 2.0)}\" y=\"${num(label.y - 3.0 - lines.to_f64() * 8.0)}\" width=\"${num(wide)}\" height=\"${num(lines.to_f64() * 16.0 + 6.0)}\"/>")
+        let y = label.y + 4.0 - (lines - 1).to_f64() * 8.0
+        for text in [edge.main.clone(), edge.secondary.clone()] {
+            if text.is_empty() { continue }
+            put_at(mut out, "", label.x, y, short_of(text, 24))
+            y += 16.0
+        }
+        out.push("</g>")
+    }
+    out.push("</a></g>")
+}
+
+priv fn short_of(text: str, most: u64) -> str { shorten(text, most) }
+
+priv fn put_node(mut out: str, panel: dashboard.Panel, node: GraphNode, spot: Spot2, hidden: u64) {
+    let picked = state(panel, "node") == node.id
+    open_painted(mut out, "wd-node${if node.highlighted { " wd-lit" } else { "" }}${if picked { " wd-on" } else { "" }}", node.tint)
+    let name = if node.title.is_empty() { node.id.clone() } else { node.title.clone() }
+    open(mut out, "a", [("href", state_link(panel, [("node", node.id.clone()), ("edge", "")])), ("aria-label", node_words(node, name))])
+    titled(mut out, node_words(node, name))
+    let r = node.radius
+    out.push("<circle class=\"wd-disc${if is_plain(node.tint) { "" } else { " wd-ring" }}\" cx=\"${num(spot.x)}\" cy=\"${num(spot.y)}\" r=\"${num(r)}\"/>")
+    let from = 0.0
+    for arc in node.arcs {
+        put_arc(mut out, spot, r, from, from + arc.share, arc.tint)
+        from += arc.share
+    }
+    let fits = std.num.max((r / 4.2).to_u64(), 3)
+    if has_icon(node.icon) {
+        put_icon(mut out, node.icon, spot.x, spot.y, r * 0.8)
+    } else if node.secondary.is_empty() || node.main.is_empty() {
+        put_at(mut out, "wd-main", spot.x, spot.y + 4.0, short_of(if node.main.is_empty() { node.secondary } else { node.main }, fits))
+    } else {
+        put_at(mut out, "wd-main", spot.x, spot.y - 2.0, short_of(node.main, fits))
+        put_at(mut out, "wd-second", spot.x, spot.y + 13.0, short_of(node.secondary, fits + 2))
+    }
+    put_at(mut out, "wd-name", spot.x, spot.y + r + 17.0, short_of(name, 20))
+    if !node.subtitle.is_empty() { put_at(mut out, "wd-second", spot.x, spot.y + r + 32.0, short_of(node.subtitle, 22)) }
+    out.push("</a>")
+    if hidden > 0 {
+        let x = spot.x + r * 0.75
+        let y = spot.y - r * 0.75
+        open(mut out, "a", [("class", "wd-hidden"), ("href", state_link(panel, [("root", node.id.clone())])), ("aria-label", "Show $hidden hidden nodes next to $name")])
+        out.push("<circle cx=\"${num(x)}\" cy=\"${num(y)}\" r=\"13\"/>")
+        put_at(mut out, "", x, y + 4.0, "+$hidden")
+        out.push("</a>")
+    }
+    out.push("</g>")
+}
+
+priv fn node_words(node: GraphNode, name: str) -> str {
+    let words = name.clone()
+    for text in [node.subtitle.clone(), node.main.clone(), node.secondary.clone()] { if !text.is_empty() { words.push(", $text") } }
+    for arc in node.arcs { words.push(", ${arc.name} ${percent(arc.share)}") }
+    words
+}
+
+priv fn put_arc(mut out: str, center: Spot2, radius: f64, from: f64, to: f64, tint: Tint) {
+    if to - from < 0.000_1 { return }
+    open_painted(mut out, "wd-arc", tint)
+    if to - from > 0.999_9 {
+        out.push("<circle cx=\"${num(center.x)}\" cy=\"${num(center.y)}\" r=\"${num(radius)}\"/>")
+    } else {
+        let start = on_circle(center, radius, from)
+        let end = on_circle(center, radius, to)
+        out.push("<path d=\"M${num(start.x)} ${num(start.y)}A${num(radius)} ${num(radius)} 0 ${if to - from > 0.5 { "1" } else { "0" }} 1 ${num(end.x)} ${num(end.y)}\"/>")
+    }
+    out.push("</g>")
+}
+
+priv fn on_circle(center: Spot2, radius: f64, share: f64) -> Spot2 {
+    Spot2 { x: center.x + radius * std.f64.sin(share * TURN), y: center.y - radius * std.f64.cos(share * TURN) }
+}
+
+priv fn put_graph_legend(mut out: str, panel: dashboard.Panel, graph: Graph, is_grid: bool) {
+    let marks: Vec<(str, str, Tint)> = []
+    let known: Vec<str> = []
+    let has_main = graph.nodes.find_index { node => !node.main.is_empty() }
+    let has_secondary = graph.nodes.find_index { node => !node.secondary.is_empty() }
+    if has_main.is_some() { marks.push(("main", graph.main_name.clone(), tint_of(""))) }
+    if has_secondary.is_some() { marks.push(("secondary", graph.secondary_name.clone(), tint_of(""))) }
+    for node in graph.nodes {
+        for arc in node.arcs {
+            if known.contains(arc.name) || known.len() > 20 { continue }
+            known.push(arc.name.clone())
+            marks.push((arc.name.clone(), arc.name.clone(), arc.tint.clone()))
+        }
+    }
+    if known.is_empty() && !is_grid { return }
+    let sort = state(panel, "sort")
+    out.push("<div class=\"wd-legend\">")
+    for mark in marks {
+        if is_plain(mark.2) && !is_grid { continue }
+        out.push("<span>")
+        if !is_plain(mark.2) { put_swatch(mut out, mark.2) }
+        let on = sort == mark.0 || sort == "-${mark.0}"
+        let text = "${mark.1}${if !on { "" } else if sort.starts_with("-") { " ↓" } else { " ↑" }}"
+        put_link(mut out, "wd-legend-name", if is_grid { state_link(panel, [("sort", if sort == "-${mark.0}" { mark.0.clone() } else { "-${mark.0}" })]) } else { "" }, false, text)
+        out.push("</span>")
+    }
+    out.push("</div>")
+}
+
+priv fn put_swatch(mut out: str, tint: Tint) {
+    out.push("<svg class=\"wd-swatch\" width=\"10\" height=\"10\" aria-hidden=\"true\">")
+    open_painted(mut out, "", tint)
+    out.push("<rect width=\"10\" height=\"10\" rx=\"2\"/></g></svg>")
+}
+
+priv fn put_graph_card(mut out: str, panel: dashboard.Panel, graph: Graph, layout: str) {
+    let node_id = state(panel, "node")
+    let edge_id = state(panel, "edge")
+    if !node_id.is_empty() {
+        let .Some(at) = graph.nodes.find_index { node => node.id == node_id } else { return }
+        let node = graph.nodes[at]
+        open_card(mut out, panel, if node.title.is_empty() { node.id } else { node.title }, [("node", "")])
+        let facts: Vec<(str, str)> = []
+        for fact in [("Type", node.subtitle.clone()), (graph.main_name.clone(), node.main.clone()), (graph.secondary_name.clone(), node.secondary.clone())] { if !fact.1.is_empty() { facts.push(fact.clone()) } }
+        for arc in node.arcs { facts.push((arc.name.clone(), percent(arc.share))) }
+        for fact in node.facts { facts.push(fact.clone()) }
+        put_facts(mut out, facts)
+        put_links(mut out, node.links)
+        let other = if layout == "grid" { ("layered", "Show in Graph layout") } else { ("grid", "Show in Grid layout") }
+        out.push("<p>")
+        put_link(mut out, "wd-link", state_link(panel, [("layout", other.0.clone())]), false, other.1)
+        out.push("</p></aside>")
+        return
+    }
+    let .Some(at) = graph.edges.find_index { edge => !edge_id.is_empty() && edge.id == edge_id } else { return }
+    let edge = graph.edges[at]
+    open_card(mut out, panel, "${graph.nodes[edge.from].title} → ${graph.nodes[edge.to].title}", [("edge", "")])
+    let facts: Vec<(str, str)> = []
+    for fact in [("Main stat", edge.main.clone()), ("Secondary stat", edge.secondary.clone())] { if !fact.1.is_empty() { facts.push(fact.clone()) } }
+    for fact in edge.facts { facts.push(fact.clone()) }
+    put_facts(mut out, facts)
+    put_links(mut out, edge.links)
+    out.push("</aside>")
+}
+
+priv fn open_card(mut out: str, panel: dashboard.Panel, title: str, closing: [(str, str)]) {
+    out.push("<aside class=\"wd-card\"><header>")
+    put(mut out, "strong", "", title)
+    open(mut out, "a", [("class", "wd-step"), ("href", state_link(panel, closing)), ("aria-label", "Close")])
+    out.push("×</a></header>")
+}

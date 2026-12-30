@@ -1,0 +1,138 @@
+namespace widget
+
+@derive(Copy, Eq, Show)
+priv enum Level { Critical, Error, Warning, Info, Debug, Trace, Unknown }
+
+priv struct LogLine { at_ms: Option<i64>, body: str, level: Level, labels: frame.Labels, fields: Vec<(str, str)>, times: u64 }
+
+priv const LEVEL_LABELS: [str; 5] = ["level", "detected_level", "lvl", "loglevel", "severity"]
+
+priv fn all_levels() -> Vec<Level> { [.Critical, .Error, .Warning, .Info, .Debug, .Trace, .Unknown] }
+
+priv fn level_name(level: Level) -> str {
+    match level {
+        .Critical => "critical"
+        .Error => "error"
+        .Warning => "warning"
+        .Info => "info"
+        .Debug => "debug"
+        .Trace => "trace"
+        .Unknown => "unknown"
+    }
+}
+
+priv fn level_color(level: Level) -> str {
+    match level {
+        .Critical => "c-purple"
+        .Error => "c-red"
+        .Warning => "c-yellow"
+        .Info => "c-green"
+        .Debug => "c-blue"
+        .Trace => "c-white"
+        .Unknown => "c-gray"
+    }
+}
+
+priv fn level_in(word: str) -> Level {
+    match std.text.ascii_lower_str(word) {
+        "critical" | "crit" | "fatal" | "alert" | "emerg" | "emergency" | "panic" => .Critical
+        "error" | "err" | "eror" => .Error
+        "warning" | "warn" => .Warning
+        "info" | "information" | "informational" | "notice" => .Info
+        "debug" | "dbug" => .Debug
+        "trace" => .Trace
+        _ => .Unknown
+    }
+}
+
+priv fn level_of(labels: frame.Labels, stated: str, body: str) -> Level {
+    if level_in(stated) != .Unknown { return level_in(stated) }
+    for name in LEVEL_LABELS {
+        let found = level_in(labels.get(name) ?? "")
+        if found != .Unknown { return found }
+    }
+    level_in_body(shorten(body, 1_000))
+}
+
+priv fn level_in_body(body: str) -> Level {
+    let first: Level = .Unknown
+    let previous = ""
+    let at: u64 = 0
+    while at < body.len() {
+        let start = std.text.skip_bytes(body, at, { byte => !std.text.is_ascii_alpha(byte) && byte != '_' })
+        let end = std.text.skip_bytes(body, start, { byte => std.text.is_ascii_alpha(byte) || byte == '_' })
+        if start == end { break }
+        let word = cut(body, start, end)
+        let found = level_in(word)
+        if found != .Unknown {
+            if has(LEVEL_LABELS, previous) { return found }
+            if first == .Unknown { first = found }
+        }
+        previous = std.text.ascii_lower_str(word)
+        at = end
+    }
+    first
+}
+
+priv enum Alike { Never, Exact { moments: Option<pattern.Pattern> }, Numbers, Signature }
+
+priv const MOMENT_PATTERN: str = "\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}([.,]\\d+)?(Z|[+-]\\d{2}:?\\d{2})?"
+
+priv fn alike_from(name: str) -> Alike {
+    match name {
+        "exact" => {
+            let moments = pattern.Pattern.compile(MOMENT_PATTERN) catch { pattern.Invalid { .. } => return .Exact { moments: .None } }
+            .Exact { moments: .Some(moments) }
+        }
+        "numbers" => .Numbers
+        "signature" => .Signature
+        _ => .Never
+    }
+}
+
+priv fn trace_of(alike: Alike, body: str) -> str {
+    match alike {
+        .Never => ""
+        .Exact { moments } => if moments is .Some(matcher) { matcher.replace(body, "") } else { body.clone() }
+        .Numbers => without_bytes(body, { byte => std.text.is_ascii_digit(byte) })
+        .Signature => without_bytes(body, { byte => std.text.is_ascii_alnum(byte) || byte >= 128 })
+    }
+}
+
+priv fn without_bytes(text: str, drops: u8 -> bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() { if !drops(text.byte(i)) { out.push_byte(text.byte(i)) } }
+    out.to_str() ?? text.clone()
+}
+
+priv fn merge_alike(lines: [LogLine], alike: Alike) -> Vec<LogLine> {
+    let kept: Vec<LogLine> = []
+    if alike is .Never {
+        return lines.to_vec()
+    }
+    let previous = ""
+    for line in lines {
+        let trace = trace_of(alike, line.body)
+        if !kept.is_empty() && trace == previous {
+            let last = kept.len() - 1
+            kept[last].times += line.times
+        } else {
+            kept.push(line.clone())
+            previous = trace
+        }
+    }
+    kept
+}
+
+priv fn common_labels(lines: [LogLine]) -> frame.Labels {
+    if lines.is_empty() { return frame.Labels.empty() }
+    let common = lines[0].labels.clone()
+    for line in lines {
+        for label in line.labels.all() {
+            if common.get(label.name) is .Some(value) { if value != label.value { common = common.without(label.name) } }
+        }
+        let shared = common.clone()
+        for label in shared.all() { if line.labels.get(label.name).is_none() { common = common.without(label.name) } }
+    }
+    common
+}

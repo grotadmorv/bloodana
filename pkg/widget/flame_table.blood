@@ -1,0 +1,125 @@
+namespace widget
+
+priv const MOST_SYMBOLS: u64 = 500
+priv const MOST_BRANCHES: u64 = 2_000
+priv const DEEPEST_BRANCH: u64 = 150
+
+priv fn put_top_table(mut out: str, panel: dashboard.Panel, profile: Profile, search: str, totals: (f64, f64), view: dashboard.View) {
+    let symbols = totals_of(profile.calls)
+    if !search.is_empty() { symbols = symbols.filter { symbol => std.text.lower(symbol.label).contains(search) } }
+    let wanted = state(panel, "sort")
+    let sort = if wanted.is_empty() { "-self" } else { wanted }
+    let down = sort.starts_with("-")
+    let name = if down { cut(sort, 1, sort.len()) } else { sort.clone() }
+    symbols.sort_by({ (a: Total, b: Total) -> std.Ordering =>
+        let first: std.Ordering = match name {
+            "symbol" => in_order(a.label < b.label, a.label > b.label, down)
+            "total" => in_order(a.value + a.right < b.value + b.right, a.value + a.right > b.value + b.right, down)
+            "diff" => in_order(growth(a, totals) < growth(b, totals), growth(a, totals) > growth(b, totals), down)
+            _ => in_order(a.own + a.own_right < b.own + b.own_right, a.own + a.own_right > b.own + b.own_right, down)
+        }
+        if first == .Equal { in_order(a.label < b.label, a.label > b.label, false) } else { first }
+    })
+    open(mut out, "table", [("class", if profile.is_diff { "wd-table wd-top wd-diff" } else { "wd-table wd-top" })])
+    out.push("<thead><tr><th class=\"wd-acts\"><span class=\"wd-only-read\">Actions</span></th>")
+    let heads: Vec<(str, str)> = if profile.is_diff { [("symbol", "Symbol"), ("self", "Baseline"), ("total", "Comparison"), ("diff", "Diff")] } else { [("symbol", "Symbol"), ("self", "Self"), ("total", "Total")] }
+    for head in heads {
+        let on = head.0 == name
+        open(mut out, "th", [("scope", "col"), ("class", if head.0 == "symbol" { "" } else { "wd-right" }), ("aria-sort", if !on { "none" } else if down { "descending" } else { "ascending" })])
+        let next = if on && down || !on && head.0 == "symbol" { head.0.clone() } else { "-${head.0}" }
+        put_link(mut out, "wd-sort", state_link(panel, [("sort", next)]), false, "${head.1}${if !on { "" } else if down { " ↓" } else { " ↑" }}")
+        out.push("</th>")
+    }
+    out.push("</tr></thead><tbody>")
+    for i in 0..std.num.min(symbols.len(), MOST_SYMBOLS) { put_symbol(mut out, panel, profile, symbols[i], totals, view) }
+    out.push("</tbody></table>")
+    if symbols.is_empty() { put(mut out, "p", "wd-foot", "No function matches the search.") }
+    if symbols.len() > MOST_SYMBOLS { put(mut out, "p", "wd-foot", "$MOST_SYMBOLS of ${symbols.len()} functions shown. Search to find the others.") }
+}
+
+priv fn growth(symbol: Total, totals: (f64, f64)) -> f64 { share_in(symbol.right, totals.1) - share_in(symbol.value, totals.0) }
+
+priv fn put_symbol(mut out: str, panel: dashboard.Panel, profile: Profile, symbol: Total, totals: (f64, f64), view: dashboard.View) {
+    out.push("<tr><td class=\"wd-acts\">")
+    for act in [("search", "⌕", "Search for"), ("sandwich", "⇅", "Show the sandwich view of")] {
+        open(mut out, "a", [("class", "wd-act"), ("href", state_link(panel, [(act.0.clone(), symbol.label.clone())])), ("title", "${act.2} this function"), ("aria-label", "${act.2} ${shorten(symbol.label, 200)}")])
+        out.push(act.1)
+        out.push("</a>")
+    }
+    out.push("</td><td>")
+    open(mut out, "div", [("class", "wd-cut"), ("title", shorten(symbol.label, 1_000))])
+    say(mut out, symbol.label)
+    out.push("</div></td>")
+    if profile.is_diff {
+        put(mut out, "td", "wd-right", percent(share_in(symbol.value, totals.0)))
+        put(mut out, "td", "wd-right", percent(share_in(symbol.right, totals.1)))
+        let change = growth(symbol, totals)
+        put(mut out, "td", "wd-right ${if change > 0.0 { "c-red" } else if change < 0.0 { "c-green" } else { "" }}", diff_text(share_in(symbol.value, totals.0), share_in(symbol.right, totals.1)))
+    } else {
+        for value in [symbol.own, symbol.value] { put_amount(mut out, profile, value, totals.0, view) }
+    }
+    out.push("</tr>")
+}
+
+priv fn put_amount(mut out: str, profile: Profile, value: f64, total: f64, view: dashboard.View) {
+    out.push("<td class=\"wd-right\">")
+    say(mut out, amount_text(profile.column, value, view))
+    out.push(" ")
+    put(mut out, "span", "wd-dim", percent(share_in(value, total)))
+    out.push("</td>")
+}
+
+priv fn put_call_tree(mut out: str, panel: dashboard.Panel, profile: Profile, calls: [Call], scene: Scene, view: dashboard.View) {
+    let base = calls[scene.from].level
+    let least = least_call(calls, scene.from, scene.to, 0.0, MOST_BRANCHES)
+    out.push("<div class=\"wd-tree\"><div class=\"wd-tree-head\"><span>Function</span><span>Self</span><span>Total</span></div>")
+    let opened: u64 = 0
+    let left_out: u64 = 0
+    let at = scene.from
+    while at < scene.to {
+        let call = calls[at]
+        let level = call.level - base
+        while opened > level {
+            out.push("</div></details>")
+            opened -= 1
+        }
+        if width_of_call(call) < least {
+            left_out += call.end - at
+            at = call.end
+            continue
+        }
+        let has_children = call.end > at + 1
+        let too_deep = level >= DEEPEST_BRANCH
+        if has_children && !too_deep {
+            out.push(if level < 2 { "<details open><summary>" } else { "<details><summary>" })
+        } else {
+            out.push("<div class=\"wd-leaf\">")
+        }
+        put_branch(mut out, panel, profile, call, scene, has_children && too_deep, view)
+        if has_children && !too_deep {
+            out.push("</summary><div>")
+            opened += 1
+            at += 1
+        } else {
+            out.push("</div>")
+            at = call.end
+        }
+    }
+    for _ in 0..opened { out.push("</div></details>") }
+    out.push("</div>")
+    if left_out > 0 { put(mut out, "p", "wd-foot", "$left_out small calls are left out. Focus a block to see them.") }
+}
+
+priv fn put_branch(mut out: str, panel: dashboard.Panel, profile: Profile, call: Call, scene: Scene, goes_deeper: bool, view: dashboard.View) {
+    let lit = scene.search.is_empty() || std.text.lower(call.label).contains(scene.search)
+    open(mut out, "span", [("class", if lit { "wd-cut" } else { "wd-cut wd-dim" }), ("title", shorten(call.label, 1_000))])
+    say(mut out, call.label)
+    out.push("</span>")
+    if goes_deeper { put_link(mut out, "wd-link", state_link(panel, [("focus", "${call.source}")]), false, "Open from here") }
+    let total = scene.totals.0 + scene.totals.1
+    put(mut out, "span", "wd-num", amount_text(profile.column, call.own + call.own_right, view))
+    out.push("<span class=\"wd-num wd-total\">")
+    put_meter(mut out, "wd-heat", share_in(width_of_call(call), total))
+    say(mut out, amount_text(profile.column, width_of_call(call), view))
+    out.push("</span>")
+}

@@ -20,24 +20,29 @@ pub struct Shown {
 pub fn Style.plain() -> Style { Style { thresholds: Thresholds.none() } }
 
 pub fn Style.show(style: Style, cell: frame.Cell, low: f64, high: f64) -> Shown {
+    style.show_at(cell, low, high, Clock.utc())
+}
+
+pub fn Style.show_at(style: Style, cell: frame.Cell, low: f64, high: f64, clock: Clock) -> Shown {
     let color = match cell {
         .Number { value } | .Sparkline { value: .Some(value), .. } => style.thresholds.color_at(value, style.low ?? low, style.high ?? high)
         _ => style.thresholds.base
     }
     let mapping = find_mapping(style.mappings, cell)
     if mapping is .Some(found) {
-        let text = replaced_text(found, cell) ?? format(style, cell)
+        let text = replaced_text(found, cell) ?? format(style, cell, clock)
         return Shown { text, color: found.color ?? color }
     }
-    Shown { text: format(style, cell), color }
+    Shown { text: format(style, cell, clock), color }
 }
 
-priv fn format(style: Style, cell: frame.Cell) -> str {
+priv fn format(style: Style, cell: frame.Cell, clock: Clock) -> str {
     match cell {
-        .Number { value } => Unit.find(style.unit).show(value, style.decimals)
-        .Sparkline { value, .. } => format(style, frame.Cell.of(value))
+        .Number { value } => Unit.find(style.unit).show_at(value, style.decimals, clock)
+        .Sparkline { value, .. } => format(style, frame.Cell.of(value), clock)
         .Null => style.no_value.clone()
         .Nested { .. } => ""
-        .Text { .. } | .Truth { .. } | .Time { .. } => plain_text(cell)
+        .Time { ms } => show_moment(ms.to_f64(), .Iso, false, clock)
+        .Text { .. } | .Truth { .. } => plain_text(cell)
     }
 }

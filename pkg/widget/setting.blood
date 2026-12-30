@@ -1,0 +1,68 @@
+namespace widget
+
+priv const MOST_NAMES: u64 = 100
+priv const MOST_GROUPS: u64 = 200
+
+priv fn setting(settings: Map<str, str>, name: str, otherwise: str) -> str {
+    let found = settings.lookup(name) ?? ""
+    if found.is_empty() { otherwise.clone() } else { found }
+}
+
+priv fn flag(settings: Map<str, str>, name: str, otherwise: bool) -> bool {
+    match setting(settings, name, "") {
+        "true" | "on" | "1" => true
+        "false" | "off" | "0" => false
+        _ => otherwise
+    }
+}
+
+priv fn whole(settings: Map<str, str>, name: str, otherwise: u64, least: u64, most: u64) -> u64 {
+    let found = std.num.parse_u64(setting(settings, name, "")) ?? otherwise
+    std.num.clamp(found, least, most)
+}
+
+priv fn real(settings: Map<str, str>, name: str, otherwise: f64, least: f64, most: f64) -> f64 {
+    std.f64.clamp(number_in(setting(settings, name, "")) ?? otherwise, least, most)
+}
+
+priv fn number_in(text: str) -> Option<f64> {
+    let value = std.num.parse_f64(text.trim()) catch { std.Malformed { .. } => return .None }
+    if std.f64.is_finite(value) { .Some(value) } else { .None }
+}
+
+priv fn names_in(text: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for part in text.split(if text.contains("\n") { "\n" } else { "," }) {
+        let name = part.trim()
+        if !name.is_empty() && names.len() < MOST_NAMES && !names.contains(name) { names.push(name) }
+    }
+    names
+}
+
+priv fn pack_names(names: [str]) -> str {
+    if names.is_empty() { return "" }
+    if names.len() == 1 && !names[0].contains(",") { return names[0].clone() }
+    "${std.text.join(names.to_vec(), "\n")}\n"
+}
+
+priv fn groups(settings: Map<str, str>, kind: str) -> Vec<Map<str, str>> {
+    let numbered: Vec<(u64, Map<str, str>)> = []
+    let prefix = "$kind."
+    for entry in settings.entries() {
+        if !entry.0.starts_with(prefix) { continue }
+        let rest = entry.0[prefix.len()..entry.0.len()].clone()
+        let dot = rest.find(".") ?? 0
+        if dot == 0 { continue }
+        let number = std.num.parse_u64(rest[0..dot]) ?? 0
+        if number == 0 { continue }
+        let name = rest[dot + 1..rest.len()].clone()
+        let at = numbered.find_index { group => group.0 == number } ?? numbered.len()
+        if at == numbered.len() {
+            if at == MOST_GROUPS { continue }
+            numbered.push((number, Map.new()))
+        }
+        numbered[at].1.insert(name, entry.1.clone())
+    }
+    numbered.sort_by_key { group => group.0 }
+    [group.1.clone() for group in numbered]
+}

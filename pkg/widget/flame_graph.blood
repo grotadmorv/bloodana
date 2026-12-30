@@ -1,0 +1,178 @@
+namespace widget
+
+priv fn draw_flame_graph(mut out: str, panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) {
+    let filled = tables.to_vec().filter { table => table.rows() > 0 }
+    if filled.is_empty() {
+        no_data(mut out)
+        return
+    }
+    let table = filled[0]
+    let places: Vec<u64> = []
+    for name in ["level", "value", "self", "label"] {
+        let .Some(at) = position_of(table, [name.clone()]) else {
+            missing_column(mut out, "flame graph", [name.clone()], table)
+            return
+        }
+        places.push(at)
+    }
+    let profile = read_profile(panel, table, (places[0], places[1], places[2], places[3]))
+    let calls = profile.calls.clone()
+    fold_calls(mut calls, state(panel, "group"))
+    let totals: (f64, f64) = (0.0, 0.0)
+    for call in calls {
+        if call.level == 0 {
+            totals.0 += call.value
+            totals.1 += call.right
+        }
+    }
+    let panes = panes_of(panel)
+    let scene = whole_scene(panel, calls, totals, view.width / panes.len().to_f64())
+    out.push("<div class=\"wd-sheet wd-graph\">")
+    put_flame_bar(mut out, panel, panes)
+    put_flame_status(mut out, panel, profile, calls, scene, view)
+    open(mut out, "div", [("class", if panes.len() == 2 { "wd-panes wd-split" } else { "wd-panes" })])
+    for i in 0..panes.len() {
+        open(mut out, "section", [("class", "wd-pane")])
+        if panes.len() == 2 { put_pane_choice(mut out, panel, panes, i) }
+        out.push("<div class=\"wd-scroll\" tabindex=\"0\">")
+        match panes[i] {
+            "table" => put_top_table(mut out, panel, profile, scene.search, totals, view)
+            "tree" => put_call_tree(mut out, panel, profile, calls, scene, view)
+            _ => put_graph_pane(mut out, panel, profile, calls, scene, view)
+        }
+        out.push("</div></section>")
+    }
+    out.push("</div>")
+    put_block_card(mut out, panel, profile, calls, totals, view)
+    out.push("</div>")
+}
+
+priv fn panes_of(panel: dashboard.Panel) -> Vec<str> {
+    let chosen = state(panel, "view")
+    let names = [name.trim() for name in (if chosen.is_empty() { panel.option("view", "table,graph") } else { chosen }).split(",")]
+    let panes = [name.clone() for name in names if name == "table" || name == "graph" || name == "tree"]
+    if panes.is_empty() { panes.push("graph") }
+    panes.truncate(std.num.min(panes.len(), 2))
+    panes
+}
+
+priv fn state_or_option(panel: dashboard.Panel, name: str, otherwise: str) -> str {
+    let chosen = state(panel, name)
+    if chosen.is_empty() { panel.option(name, otherwise) } else { chosen }
+}
+
+priv fn whole_scene(panel: dashboard.Panel, calls: [Call], totals: (f64, f64), pixels: f64) -> Scene {
+    let focus = calls.to_vec().find_index { call => "${call.source}" == state(panel, "focus") }
+    let from: u64 = 0
+    let to = calls.len()
+    let wide = totals.0 + totals.1
+    if focus is .Some(at) {
+        from = at
+        to = calls[at].end
+        wide = width_of_call(calls[at])
+    }
+    Scene {
+        from, to, scale: if wide > 0.0 { 1.0 / wide } else { 0.0 }, origin: calls[from].start, pixels: std.f64.clamp(pixels, 100.0, 4_000.0)
+        flipped: false, links: true, search: std.text.lower(state(panel, "search")), totals
+        scheme: state_or_option(panel, "color_scheme", "value"), align: state_or_option(panel, "text_align", "left")
+    }
+}
+
+priv fn put_choice(mut out: str, panel: dashboard.Panel, name: str, value: str, text: str, on: bool) {
+    put_link(mut out, if on { "wd-step wd-on" } else { "wd-step" }, state_link(panel, [(name.clone(), value.clone())]), false, text)
+}
+
+priv fn pane_title(name: str) -> str { if name == "table" { "Top table" } else if name == "tree" { "Call tree" } else { "Flame graph" } }
+
+priv fn put_pane_choice(mut out: str, panel: dashboard.Panel, panes: [str], at: u64) {
+    open(mut out, "nav", [("class", "wd-bar-line"), ("aria-label", if at == 0 { "First pane" } else { "Second pane" })])
+    for name in ["table", "graph", "tree"] {
+        let next = if panes.len() == 1 { name.clone() } else if at == 0 { "$name,${panes[1]}" } else { "${panes[0]},$name" }
+        put_choice(mut out, panel, "view", next, pane_title(name), panes[at] == name)
+    }
+    out.push("</nav>")
+}
+
+priv fn put_search(mut out: str, panel: dashboard.Panel, label: str) {
+    let rest = address(panel, [("search", "")])
+    open(mut out, "form", [("class", "wd-search"), ("method", "get"), ("action", rest.path.clone()), ("role", "search")])
+    put_hidden(mut out, rest)
+    open(mut out, "input", [("type", "search"), ("name", "${state_prefix(panel)}search"), ("value", state(panel, "search")), ("placeholder", label.clone()), ("aria-label", label.clone())])
+    out.push("</form>")
+}
+
+priv fn put_flame_bar(mut out: str, panel: dashboard.Panel, panes: [str]) {
+    out.push("<div class=\"wd-bar-line\">")
+    put_search(mut out, panel, "Search functions")
+    if !state(panel, "focus").is_empty() || !state(panel, "sandwich").is_empty() { put_link(mut out, "wd-step", state_link(panel, [("focus", ""), ("sandwich", ""), ("block", "")]), false, "Reset") }
+    out.push("<span class=\"wd-end\"></span>")
+    if panes.len() == 1 { put_pane_choice(mut out, panel, panes, 0) }
+    let other = if panes.len() == 2 { panes[1].clone() } else if panes[0] == "table" { "table,graph" } else { "table,${panes[0]}" }
+    put_choice(mut out, panel, "view", other, if panes.len() == 2 { "Single" } else { "Split" }, false)
+    let scheme = state_or_option(panel, "color_scheme", "value")
+    put_choice(mut out, panel, "color_scheme", if scheme == "package" { "value" } else { "package" }, if scheme == "package" { "Color: package" } else { "Color: value" }, false)
+    let align = state_or_option(panel, "text_align", "left")
+    put_choice(mut out, panel, "text_align", if align == "right" { "left" } else { "right" }, "Text: $align", false)
+    let grouped = state(panel, "group") != "all"
+    put_choice(mut out, panel, "group", if grouped { "all" } else { "" }, if grouped { "Expand all groups" } else { "Collapse all groups" }, false)
+    out.push("</div>")
+}
+
+priv fn put_flame_status(mut out: str, panel: dashboard.Panel, profile: Profile, calls: [Call], scene: Scene, view: dashboard.View) {
+    out.push("<div class=\"wd-bar-line wd-status\">")
+    put(mut out, "span", "wd-dim", "${amount_text(profile.column, scene.totals.0 + scene.totals.1, view)} in ${calls.len()} calls")
+    if profile.left_out > 0 { put(mut out, "span", "wd-dim", "${profile.left_out} rows over the limit are not read") }
+    if scene.from > 0 { put_modifier(mut out, panel, "focus", "Focus: ${calls[scene.from].label}, ${percent(share_in(width_of_call(calls[scene.from]), scene.totals.0 + scene.totals.1))}") }
+    if !state(panel, "sandwich").is_empty() { put_modifier(mut out, panel, "sandwich", "Sandwich: ${state(panel, "sandwich")}") }
+    if !scene.search.is_empty() { put_modifier(mut out, panel, "search", "Search: ${state(panel, "search")}") }
+    out.push("</div>")
+}
+
+priv fn put_modifier(mut out: str, panel: dashboard.Panel, name: str, text: str) {
+    out.push("<span class=\"wd-label\">")
+    say(mut out, shorten(text, 120))
+    open(mut out, "a", [("href", state_link(panel, [(name.clone(), "")])), ("aria-label", "Remove $name")])
+    out.push("×</a></span>")
+}
+
+priv fn put_graph_pane(mut out: str, panel: dashboard.Panel, profile: Profile, calls: [Call], scene: Scene, view: dashboard.View) {
+    let label = state(panel, "sandwich")
+    if label.is_empty() {
+        put_flames(mut out, panel, profile, calls, scene, view)
+        return
+    }
+    let callers = callers_of(profile.calls, label)
+    if callers.is_empty() {
+        notice(mut out, "Function not found", "No call in this profile has this name.")
+        return
+    }
+    put(mut out, "h3", "wd-heading", "Callers")
+    put_flames(mut out, panel, profile, callers, side_scene(callers, scene, true), view)
+    let callees = callees_of(profile.calls, label)
+    put(mut out, "h3", "wd-heading", "Callees")
+    put_flames(mut out, panel, profile, callees, side_scene(callees, scene, false), view)
+}
+
+priv fn side_scene(calls: [Call], scene: Scene, flipped: bool) -> Scene {
+    let wide = width_of_call(calls[0])
+    Scene { from: 0, to: calls.len(), scale: if wide > 0.0 { 1.0 / wide } else { 0.0 }, origin: 0.0, flipped, ..scene.clone() }
+}
+
+priv fn put_block_card(mut out: str, panel: dashboard.Panel, profile: Profile, calls: [Call], totals: (f64, f64), view: dashboard.View) {
+    let .Some(at) = calls.to_vec().find_index { call => "${call.source}" == state(panel, "block") } else { return }
+    let call = calls[at]
+    open_card(mut out, panel, "Function", [("block", "")])
+    put(mut out, "code", "wd-copy", call.label)
+    let facts: Vec<(str, str)> = []
+    for line in call_words(profile, call, totals, view).split("\n") {
+        let colon = line.find(": ") ?? 0
+        if colon > 0 && line != call.label && !call.label.contains(line) { facts.push((cut(line, 0, colon), cut(line, colon + 2, line.len()))) }
+    }
+    put_facts(mut out, facts)
+    out.push("<nav class=\"wd-links\" aria-label=\"Actions\">")
+    put_link(mut out, "wd-link", state_link(panel, [("focus", "${call.source}"), ("block", "")]), false, "Focus block")
+    put_link(mut out, "wd-link", state_link(panel, [("sandwich", call.label.clone()), ("block", "")]), false, "Sandwich view")
+    if call.folded > 0 { put_link(mut out, "wd-link", state_link(panel, [("group", "${call.source}")]), false, "Expand group") }
+    if state(panel, "group") == "${call.source}" { put_link(mut out, "wd-link", state_link(panel, [("group", "")]), false, "Collapse group") }
+    out.push("</nav></aside>")
+}

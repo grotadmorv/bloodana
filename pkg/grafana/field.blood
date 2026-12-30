@@ -1,0 +1,151 @@
+namespace grafana
+
+priv const MOST_MAPPINGS: u64 = 500
+priv const MOST_STEPS: u64 = 50
+
+priv fn read_style(mut draft: Draft, defaults: Node) -> display.Style {
+    let style = display.Style.plain()
+    style.unit = read_unit(mut draft, draft.at(defaults, "unit"))
+    style.decimals = read_decimals(mut draft, defaults, "decimals")
+    style.low = draft.number(defaults, "min")
+    style.high = draft.number(defaults, "max")
+    let missing = draft.text(defaults, "noValue")
+    if !missing.is_empty() { style.no_value = missing }
+    style.thresholds = read_thresholds(mut draft, draft.at(defaults, "thresholds"))
+    style.mappings = read_mappings(mut draft, draft.at(defaults, "mappings"))
+    style
+}
+
+priv fn read_decimals(mut draft: Draft, node: Node, name: str) -> Option<u8> {
+    if draft.whole(node, name, 0, 15) is .Some(count) { .Some(count.to_u8()) } else { .None }
+}
+
+priv fn read_unit(mut draft: Draft, node: Node) -> str {
+    let id = draft.scalar(node)
+    if id.is_empty() { return "none" }
+    if id.len() > 100 {
+        draft.note(node, "this unit is too long")
+        return "none"
+    }
+    if !display.Unit.is_known(id) && !is_custom_unit(id) {
+        draft.note(node, "the unit ${quoted(id)} is not known, it is written after the number")
+    }
+    id
+}
+
+priv fn is_custom_unit(id: str) -> bool {
+    ["suffix:", "prefix:", "time:", "count:", "currency:", "si:"].any { start => id.starts_with(start) }
+}
+
+priv fn read_thresholds(mut draft: Draft, node: Node) -> display.Thresholds {
+    let thresholds = display.Thresholds.none()
+    let mode = draft.text(node, "mode")
+    match mode {
+        "" | "absolute" => {}
+        "percentage" => thresholds.mode = .Percentage
+        _ => draft.note(draft.at(node, "mode"), "the mode ${quoted(mode)} is not known, absolute is used")
+    }
+    let has_base = false
+    let steps = if draft.is_object(node) { draft.items(node, "steps", MOST_STEPS) } else { draft.items_of(node, MOST_STEPS) }
+    for step in steps {
+        let color = read_color(mut draft, draft.at(step, "color")) ?? .Green
+        draft.ignore_all(step, ["index", "state", "op", "yaxis"])
+        if draft.number(step, "value") is .Some(start) {
+            thresholds.steps.push(display.Step { start, color })
+        } else if !has_base {
+            thresholds.base = color
+            has_base = true
+        } else {
+            draft.note(step, "a second base color is left out")
+        }
+    }
+    thresholds
+}
+
+priv fn read_mappings(mut draft: Draft, node: Node) -> Vec<display.Mapping> {
+    let mappings: Vec<display.Mapping> = []
+    for item in draft.items_of(node, MOST_MAPPINGS) {
+        let room = MOST_MAPPINGS - mappings.len()
+        for mapping in read_mapping(mut draft, item, room) { mappings.push(mapping.clone()) }
+    }
+    mappings
+}
+
+priv fn read_mapping(mut draft: Draft, item: Node, room: u64) -> Vec<display.Mapping> {
+    draft.ignore_all(item, ["id", "op", "operator", "$$$$hashKey"])
+    let kind = draft.text(item, "type")
+    let options = draft.at(item, "options")
+    match kind {
+        "value" => value_mappings(mut draft, options, room)
+        "range" => {
+            let when = display.Match.Range { low: draft.number(options, "from"), high: draft.number(options, "to") }
+            [mapped(mut draft, when, draft.at(options, "result"))]
+        }
+        "regex" => {
+            let when = display.Match.Regex { expression: draft.text(options, "pattern") }
+            [mapped(mut draft, when, draft.at(options, "result"))]
+        }
+        "special" => {
+            let name = draft.text(options, "match")
+            let .Some(special) = special_named(name) else {
+                draft.note(draft.at(options, "match"), "the special value ${quoted(name)} is not known")
+                draft.ignore(options)
+                return []
+            }
+            [mapped(mut draft, .Special { kind: special }, draft.at(options, "result"))]
+        }
+        "1" | "2" | "" => old_mapping(mut draft, item, kind)
+        _ => {
+            draft.note(item, "the mapping type ${quoted(kind)} is not known")
+            draft.ignore(item)
+            []
+        }
+    }
+}
+
+priv fn value_mappings(mut draft: Draft, options: Node, room: u64) -> Vec<display.Mapping> {
+    let mappings: Vec<display.Mapping> = []
+    for member in draft.members(options) {
+        if mappings.len() == room {
+            draft.note(options, "only the first $MOST_MAPPINGS mappings are kept")
+            draft.ignore(options)
+            break
+        }
+        mappings.push(mapped(mut draft, .Value { text: member.0.clone() }, member.1))
+    }
+    mappings
+}
+
+priv fn old_mapping(mut draft: Draft, item: Node, kind: str) -> Vec<display.Mapping> {
+    let text = Option.Some(draft.text(item, "text"))
+    if kind == "2" || (kind.is_empty() && draft.has(item, "from")) {
+        draft.ignore(draft.at(item, "value"))
+        let start = draft.at(item, "from")
+        if draft.scalar(start) == "null" { return [display.Mapping { when: .Special { kind: .Null }, text, color: .None }] }
+        let when = display.Match.Range { low: draft.number(item, "from"), high: draft.number(item, "to") }
+        return [display.Mapping { when, text, color: .None }]
+    }
+    draft.ignore_all(item, ["from", "to"])
+    let value = draft.text(item, "value")
+    if value.is_empty() && (text ?? "").is_empty() { return [] }
+    let when: display.Match = if value == "null" { .Special { kind: .Null } } else { .Value { text: value } }
+    [display.Mapping { when, text, color: .None }]
+}
+
+priv fn mapped(mut draft: Draft, when: display.Match, result: Node) -> display.Mapping {
+    draft.ignore_all(result, ["index"])
+    let text: Option<str> = if draft.has(result, "text") { .Some(draft.text(result, "text")) } else { .None }
+    display.Mapping { when: when.clone(), text, color: read_color(mut draft, draft.at(result, "color")) }
+}
+
+priv fn special_named(name: str) -> Option<display.Special> {
+    match name {
+        "null" | "" => .Some(.Null)
+        "nan" => .Some(.NaN)
+        "null+nan" => .Some(.NullOrNaN)
+        "true" => .Some(.True)
+        "false" => .Some(.False)
+        "empty" => .Some(.Empty)
+        _ => .None
+    }
+}

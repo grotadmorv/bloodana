@@ -1,0 +1,207 @@
+namespace widget
+
+priv const MOST_CALLS: u64 = 100_000
+priv const DEEPEST_CALL: u64 = 1_000
+
+priv struct Call {
+    label: str
+    level: u64
+    row: u64
+    value: f64
+    own: f64
+    right: f64
+    own_right: f64
+    start: f64 = 0.0
+    parent: Option<u64> = .None
+    end: u64 = 0
+    source: u64 = 0
+    folded: u64 = 0
+}
+
+priv struct Profile { calls: Vec<Call>, column: Column, is_diff: bool, left_out: u64 }
+
+priv fn read_profile(panel: dashboard.Panel, table: frame.Table, places: (u64, u64, u64, u64)) -> Profile {
+    let right = position_of(table, ["valueRight", "value_right"])
+    let own_right = position_of(table, ["selfRight", "self_right"])
+    let rows = std.num.min(table.rows(), MOST_CALLS)
+    let calls: Vec<Call> = []
+    for row in 0..rows {
+        let level = std.f64.clamp(number_at(table, .Some(places.0), row) ?? 0.0, 0.0, DEEPEST_CALL.to_f64()).to_u64()
+        calls.push(Call {
+            label: text_at(table, .Some(places.3), row), level, row: level, source: row
+            value: amount_at(table, .Some(places.1), row), own: amount_at(table, .Some(places.2), row)
+            right: amount_at(table, right, row), own_right: amount_at(table, own_right, row)
+        })
+    }
+    place_calls(mut calls)
+    Profile { calls, column: column_of(panel, table, places.1), is_diff: right.is_some(), left_out: table.rows() - rows }
+}
+
+priv fn amount_at(table: frame.Table, column: Option<u64>, row: u64) -> f64 {
+    std.f64.clamp(number_at(table, column, row) ?? 0.0, 0.0, 1_000_000_000_000_000_000.0)
+}
+
+priv fn width_of_call(call: Call) -> f64 { call.value + call.right }
+
+priv fn place_calls(mut calls: Vec<Call>) {
+    let path: Vec<u64> = []
+    let filled = Vec.filled(calls.len(), 0.0f64)
+    let edge = 0.0
+    for i in 0..calls.len() {
+        if calls[i].level > path.len() { calls[i].level = path.len() }
+        while path.len() > calls[i].level {
+            calls[path[path.len() - 1]].end = i
+            path.truncate(path.len() - 1)
+        }
+        if path.is_empty() {
+            calls[i].start = edge
+            edge += width_of_call(calls[i])
+        } else {
+            let parent = path[path.len() - 1]
+            calls[i].parent = .Some(parent)
+            calls[i].start = calls[parent].start + filled[parent]
+            filled[parent] += width_of_call(calls[i])
+        }
+        calls[i].row = calls[i].level
+        path.push(i)
+    }
+    for at in path { calls[at].end = calls.len() }
+}
+
+priv fn fold_calls(mut calls: Vec<Call>, opened: str) {
+    if opened == "all" { return }
+    let kept = std.num.parse_u64(opened) ?? std.u64.MAX
+    let heads = [i for i in 0..calls.len()]
+    for i in 0..calls.len() {
+        let .Some(parent) = calls[i].parent else { continue }
+        let same = calls[i].value == calls[parent].value && calls[i].right == calls[parent].right && width_of_call(calls[i]) > 0.0
+        if same && calls[parent].level > 0 && calls[heads[parent]].source != kept {
+            heads[i] = heads[parent]
+            calls[i].row = calls[parent].row
+            calls[heads[i]].folded += 1
+        } else {
+            calls[i].row = calls[parent].row + 1
+        }
+    }
+}
+
+priv fn is_fold_member(calls: [Call], at: u64) -> bool {
+    let .Some(parent) = calls[at].parent else { return false }
+    calls[at].row == calls[parent].row
+}
+
+priv fn least_call(calls: [Call], from: u64, to: u64, least: f64, most: u64) -> f64 {
+    let bound = least
+    for _ in 0..60 {
+        let count: u64 = 0
+        let at = from
+        while at < to && count <= most {
+            if width_of_call(calls[at]) < bound {
+                at = calls[at].end
+            } else {
+                count += 1
+                at += 1
+            }
+        }
+        if count <= most { return bound }
+        bound = std.f64.max(bound * 2.0, 0.000_001)
+    }
+    bound
+}
+
+priv struct Merged { label: str, value: f64, own: f64, right: f64, own_right: f64, source: u64, near: Vec<u64> }
+
+priv fn add_merged(mut nodes: Vec<Merged>, mut places: Map<(u64, str), u64>, parent: u64, call: Call, weight: Call) -> u64 {
+    let key = (parent, call.label.clone())
+    let at = places.lookup(key) ?? nodes.len()
+    if at == nodes.len() {
+        places.insert(key, at)
+        nodes.push(Merged { label: call.label.clone(), value: 0.0, own: 0.0, right: 0.0, own_right: 0.0, source: call.source, near: [] })
+        if parent < at { nodes[parent].near.push(at) }
+    }
+    nodes[at].value += weight.value
+    nodes[at].right += weight.right
+    nodes[at].own += call.own
+    nodes[at].own_right += call.own_right
+    at
+}
+
+priv fn callees_of(calls: [Call], label: str) -> Vec<Call> {
+    let nodes: Vec<Merged> = []
+    let places: Map<(u64, str), u64> = Map.new()
+    let at: u64 = 0
+    while at < calls.len() {
+        if calls[at].label != label {
+            at += 1
+            continue
+        }
+        let trail: Vec<u64> = [add_merged(mut nodes, mut places, std.u64.MAX, calls[at], calls[at])]
+        for i in at + 1..calls[at].end {
+            trail.truncate(calls[i].level - calls[at].level)
+            trail.push(add_merged(mut nodes, mut places, trail[trail.len() - 1], calls[i], calls[i]))
+        }
+        at = calls[at].end
+    }
+    unfold(nodes)
+}
+
+priv fn callers_of(calls: [Call], label: str) -> Vec<Call> {
+    let nodes: Vec<Merged> = []
+    let places: Map<(u64, str), u64> = Map.new()
+    let steps: u64 = 0
+    let at: u64 = 0
+    while at < calls.len() && steps < MOST_CALLS * 4 {
+        if calls[at].label != label {
+            at += 1
+            continue
+        }
+        let place = add_merged(mut nodes, mut places, std.u64.MAX, calls[at], calls[at])
+        let above = calls[at].parent
+        while above is .Some(parent) {
+            place = add_merged(mut nodes, mut places, place, calls[parent], calls[at])
+            above = calls[parent].parent
+            steps += 1
+        }
+        at = calls[at].end
+    }
+    unfold(nodes)
+}
+
+priv fn unfold(nodes: [Merged]) -> Vec<Call> {
+    let calls: Vec<Call> = []
+    if nodes.is_empty() { return calls }
+    let waiting: Vec<(u64, u64)> = [(0, 0)]
+    while !waiting.is_empty() {
+        let (at, level) = waiting[waiting.len() - 1]
+        waiting.truncate(waiting.len() - 1)
+        let node = nodes[at]
+        calls.push(Call { label: node.label.clone(), level, row: level, value: node.value, own: node.own, right: node.right, own_right: node.own_right, source: node.source })
+        for i in 0..node.near.len() { waiting.push((node.near[node.near.len() - 1 - i], level + 1)) }
+    }
+    place_calls(mut calls)
+    calls
+}
+
+priv struct Total { label: str, value: f64, own: f64, right: f64, own_right: f64 }
+
+priv fn totals_of(calls: [Call]) -> Vec<Total> {
+    let totals: Vec<Total> = []
+    let places: Map<str, u64> = Map.new()
+    let busy_until: Vec<u64> = []
+    for i in 0..calls.len() {
+        let call = calls[i]
+        let at = places.lookup(call.label) ?? totals.len()
+        if at == totals.len() {
+            places.insert(call.label.clone(), at)
+            totals.push(Total { label: call.label.clone(), value: 0.0, own: 0.0, right: 0.0, own_right: 0.0 })
+            busy_until.push(0)
+        }
+        totals[at].own += call.own
+        totals[at].own_right += call.own_right
+        if i < busy_until[at] { continue }
+        busy_until[at] = call.end
+        totals[at].value += call.value
+        totals[at].right += call.right
+    }
+    totals
+}

@@ -1,0 +1,90 @@
+namespace widget
+
+priv fn close_to(got: f64, want: f64, slack: f64) -> bool { std.f64.abs(got - want) <= slack }
+
+priv fn city_table() -> frame.Table {
+    frame.Table.new("A", [texts("name", ["Paris", "Sydney"]), numbers("latitude", [48.85, -33.87]), numbers("lng", [2.35, 151.21]), numbers("value", [10.0, 20.0])])
+}
+
+test "a geohash points at the middle of its cell" {
+    let place = geohash_center("ezs42") ?? (0.0, 0.0)
+    assert close_to(place.0, -5.603, 0.001) && close_to(place.1, 42.605, 0.001)
+    for wrong in ["", "aaa", "é", "ezs42!", std.text.repeat("e", 400)] { assert geohash_center(wrong).is_none() }
+}
+
+test "the projection goes both ways" {
+    assert world_x(0.0) == 0.5 && close_to(world_y(0.0), 0.5, 0.000_001)
+    for latitude in [-80.0f64, -12.5, 0.0, 48.85, 80.0] { assert close_to(latitude_at(world_y(latitude)), latitude, 0.000_1) }
+    assert std.f64.is_finite(world_y(90.0)) && std.f64.is_finite(world_y(-90.0))
+}
+
+test "codes and names find a place" {
+    let countries = gazetteer("countries")
+    for name in ["fr", "fra", "france"] {
+        let place = countries.lookup(name) ?? (0.0, 0.0)
+        assert close_to(place.0, 2.55, 0.01) && close_to(place.1, 46.7, 0.01)
+    }
+    let airport = gazetteer("airports").lookup("cdg") ?? (0.0, 0.0)
+    assert close_to(airport.1, 49.01, 0.01)
+    let state = gazetteer("us_states").lookup("ca") ?? (0.0, 0.0)
+    assert close_to(state.0, -119.59, 0.01)
+}
+
+test "the sun is over the tropics at the solstice and near the equator at the equinox" {
+    let summer = sun_at(1_718_916_660_000)
+    assert close_to(summer.1, 23.44, 0.05)
+    let spring = sun_at(1_710_903_960_000)
+    assert close_to(spring.1, 0.0, 0.1)
+    let noon = sun_at(1_713_182_400_000)
+    assert close_to(noon.0, 0.0, 1.5)
+}
+
+test "the first view holds every point" {
+    let panel = test_panel(.Geomap, [])
+    let tables = [city_table()]
+    let layers = layers_of_map(panel, tables)?
+    let camera = camera_of(panel, layers, test_view())
+    for spot in layers[0].spots { assert sees(camera, seen_place(camera, spot.longitude, spot.latitude), 0.0) }
+    assert layers[0].spots.len() == 2
+}
+
+test "a layer draws its own kind" {
+    let cases = [("markers", "class=\"wd-marker"), ("heatmap", "radialGradient"), ("route", "class=\"wd-route\""), ("night_day", "class=\"wd-night"), ("unknown", "class=\"wd-marker")]
+    for case in cases {
+        let markup = drawn(test_panel(.Geomap, [("layer.1.type", case.0.clone())]), [city_table()])
+        assert markup.contains(case.1)
+        assert markup.contains("class=\"wd-land\"")
+    }
+}
+
+test "a chosen point shows its row" {
+    let markup = drawn(test_panel(.Geomap, [("state.point", "0-1")]), [city_table()])
+    assert markup.contains("<aside") && markup.contains("Sydney")
+    for wrong in ["0-9", "7-0", "-", "a-b", "0-99999999999999999999"] { assert !drawn(test_panel(.Geomap, [("state.point", wrong.clone())]), [city_table()]).contains("<aside") }
+}
+
+test "a map without places says so" {
+    assert drawn(test_panel(.Geomap, []), [frame.Table.new("A", [texts("city", ["x"])])]).contains("latitude")
+    assert drawn(test_panel(.Geomap, []), [frame.Table.new("A", [texts("lookup", ["nowhere"])])]).contains("No row has a known place")
+    assert drawn(test_panel(.Geomap, []), []).contains("No data")
+}
+
+test "a hostile map stays harmless" {
+    let bad = "\"><script>alert(1)</script>"
+    let table = frame.Table.new("A", [
+        texts("name", [bad.clone(), bad.clone(), bad.clone()]), numbers("lat", [91.0, 1e308, 10.0]), numbers("lon", [0.0, 0.0, 10.0]), texts("image", ["javascript:alert(1)", bad.clone(), "javascript:x"])
+    ])
+    for kind in ["markers", "heatmap", "route", "photos", "network", "night_day"] {
+        let markup = drawn(test_panel(.Geomap, [
+            ("type", kind.clone()), ("name", bad.clone()), ("color", bad.clone()), ("symbol", "javascript:/x"), ("label_field", "name"), ("size", "1e300"), ("radius", "-5"), ("rotation", "nan"), ("opacity", "x")
+            ("state.map", "1e308,-1e308,900"), ("state.point", "0-2")
+        ]), [table.clone()])
+        assert is_harmless(markup) && !markup.contains("NaN") && !markup.contains("inf,")
+    }
+}
+
+test "a crowded map stays bounded" {
+    let table = frame.Table.new("A", [numbers("lat", [(i % 160).to_f64() - 80.0 for i in 0u64..20_000]), numbers("lon", [(i % 340).to_f64() - 170.0 for i in 0u64..20_000])])
+    let markup = drawn(test_panel(.Geomap, []), [table])
+    assert count_of(markup, "class=\"wd-marker") <= MOST_MARKERS
+}

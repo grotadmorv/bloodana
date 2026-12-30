@@ -1,0 +1,109 @@
+namespace grafana
+
+pub fn import(text: str) -> Imported fails { Invalid } {
+    let draft = Draft.new(Tree.parse(text)?)
+    let root = dashboard_node(draft)?
+    let known_uid = draft.scalar(draft.reach(ROOT, "metadata.name"))
+    read_inputs(mut draft, root)
+    let library_panels = read_library(mut draft)
+    let title = clip(draft.text(root, "title")).trim().clone()
+    let given = draft.text(root, "uid")
+    let uid = safe_uid(if given.is_empty() { known_uid } else { given }, title)
+    if !given.is_empty() && uid != given { draft.note(draft.at(root, "uid"), "this uid cannot be an address, it becomes ${quoted(uid)}") }
+    if title.is_empty() { draft.note_as("title", "a dashboard needs a title") }
+    let board = dashboard.Dashboard.new(uid, if title.is_empty() { "Untitled" } else { title })
+    board.description = draft.text(root, "description")
+    board.tags = draft.texts(root, "tags", 50)
+    board.editable = draft.flag_or(root, "editable", true)
+    board.links = read_links(mut draft, root)
+    read_clock(mut draft, root, mut board)
+    board.variables = read_variables(mut draft, root)
+    board.annotations = read_annotations(mut draft, root)
+    board.panels = read_layout(mut draft, root)
+    draft.ignore_all(root, [
+        "id", "version", "schemaVersion", "gnetId", "iteration", "revision", "style", "__requires", "__elements", "hideControls"
+        "sharedCrosshair", "originalTitle", "timeRangeUpdatedDuringEditOrView", "liveNow", "preload", "variables", "rows"
+    ])
+    if (draft.number(root, "graphTooltip") ?? 0.0) != 0.0 {
+        draft.note(draft.at(root, "graphTooltip"), "the cursor is not shared between panels")
+    }
+    draft.expect(root, "fiscalYearStartMonth", "0")
+    draft.leftovers(root)
+    draft.leave()
+    if draft.missed > 0 { draft.notices.push(Notice { panel: "", setting: "", reason: "${draft.missed} more notices are not shown" }) }
+    board.check() catch { dashboard.Invalid { reason } => fail Invalid { reason } }
+    Imported {
+        dashboard: board, library_panels, sources: draft.sources.clone(), constants: draft.constants.clone(), notices: draft.notices.clone()
+    }
+}
+
+priv fn dashboard_node(draft: Draft) -> Node fails { Invalid } {
+    if !draft.is_object(ROOT) { fail Invalid { reason: "a dashboard is a JSON object" } }
+    let root = ROOT
+    for name in ["dashboard", "spec"] {
+        let inside = draft.at(root, name)
+        if draft.is_object(inside) { root = inside }
+    }
+    if draft.is_object(draft.at(root, "elements")) {
+        fail Invalid { reason: "this file uses the V2 resource model: export the dashboard with the Classic model" }
+    }
+    if !draft.has(root, "panels") && !draft.has(root, "rows") {
+        fail Invalid { reason: "this is not a dashboard: it has neither panels nor rows" }
+    }
+    root
+}
+
+priv fn safe_uid(given: str, title: str) -> str {
+    let uid = ""
+    let written = if given.is_empty() { std.text.lower(title) } else { given.clone() }
+    for i in 0..std.num.min(written.len(), 64) {
+        let byte = written.byte(i)
+        let is_safe = std.text.is_ascii_alnum(byte) || byte == 45 || byte == 95
+        uid.push(if is_safe { written[i..i + 1].clone() } else { "-" })
+    }
+    if uid.is_empty() { "imported" } else { uid }
+}
+
+priv fn read_clock(mut draft: Draft, root: Node, mut board: dashboard.Dashboard) {
+    let time = draft.at(root, "time")
+    let (start, end) = (draft.text(time, "from"), draft.text(time, "to"))
+    if !start.is_empty() || !end.is_empty() {
+        if is_range(start, end) {
+            board.from = start
+            board.to = end
+        } else {
+            draft.note(time, "the range ${quoted("$start to $end")} is not understood, the last 6 hours are shown")
+        }
+    }
+    let refresh = draft.at(root, "refresh")
+    let written = draft.scalar(refresh)
+    if !written.is_empty() && written != "false" {
+        let ms = window.parse_duration(written) catch {
+            std.Malformed { .. } => {
+                draft.note(refresh, "the refresh ${quoted(written)} is not understood, it is off")
+                0
+            }
+        }
+        board.refresh_ms = std.num.clamp(ms, 0, window.DAY)
+        if ms != board.refresh_ms { draft.note(refresh, "the refresh ${quoted(written)} is out of range") }
+    }
+    let picker = draft.at(root, "timepicker")
+    draft.ignore_all(picker, ["refresh_intervals", "time_options", "collapse", "enable", "notice", "now", "status", "type"])
+    draft.expect(root, "weekStart", "")
+    let zone = draft.text(root, "timezone")
+    if fixed_offset(zone) is .Some(minutes) {
+        board.offset_minutes = minutes
+        return
+    }
+    match zone {
+        "utc" | "UTC" | "Etc/UTC" => {}
+        "" | "browser" => draft.note(draft.at(root, "timezone"), "the time zone of the browser is not known by a server, UTC is used")
+        _ => draft.note(draft.at(root, "timezone"), "the time zone ${quoted(zone)} is not kept, UTC is used: set its offset")
+    }
+}
+
+priv fn is_range(start: str, end: str) -> bool {
+    if start.len() > 100 || end.len() > 100 { return false }
+    let _ = window.TimeRange.parse(start, end, 1_700_000_000_000) catch { std.Malformed { .. } => return false }
+    true
+}

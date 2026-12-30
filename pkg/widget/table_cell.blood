@@ -1,0 +1,168 @@
+namespace widget
+
+priv fn cell_kind(column: Column) -> str { setting(column.settings, "cell", "auto") }
+
+priv fn put_cell(mut out: str, table: frame.Table, row: u64, at: u64, columns: [Column], view: dashboard.View, clamp: str) {
+    let column = columns[at]
+    let cell = table.fields[at].cell(row)
+    let shown = shown_in(column, cell, view)
+    let spot = Spot { row, field: .Some(at) }
+    let links = [fill_link(link, table, spot, shown.text, view) for link in data_links(column.settings)]
+    out.push("<div class=\"wd-cell\"><div class=\"wd-cut$clamp\">")
+    match cell_kind(column) {
+        "color_text" => {
+            open(mut out, "span", [("class", paint_of(column, shown))])
+            put_linked(mut out, links, shown.text)
+            close(mut out, "span")
+        }
+        "data_links" => for link in links { put_link(mut out, "wd-link", link.url, link.new_tab, link.title) }
+        "gauge" => put_gauge(mut out, column, cell, shown)
+        "sparkline" => put_spark(mut out, column, cell_sparks(cell), cell.as_number())
+        "json" => put_json(mut out, plain(cell))
+        "pill" => put_pills(mut out, plain(cell))
+        "markdown" => put_markdown(mut out, plain(cell))
+        "image" => put_image(mut out, column, plain(cell))
+        "auto" if cell is .Sparkline { .. } => put_spark(mut out, column, cell_sparks(cell), cell.as_number())
+        _ => if links.len() < 2 { put_linked(mut out, links, shown.text) } else { say(mut out, shown.text) }
+    }
+    out.push("</div>")
+    if links.len() > 1 && cell_kind(column) != "data_links" { put_link_menu(mut out, links) }
+    if flag(column.settings, "inspect", false) { put_inspection(mut out, plain(cell)) }
+    put_cell_tip(mut out, table, row, columns, column, view)
+    out.push("</div>")
+}
+
+priv fn put_linked(mut out: str, links: [DataLink], text: str) {
+    if links.len() == 1 { put_link(mut out, "wd-link", links[0].url, links[0].new_tab, text) } else { say(mut out, text) }
+}
+
+priv fn put_link_menu(mut out: str, links: [DataLink]) {
+    out.push("<details class=\"wd-menu\"><summary aria-label=\"Links\">↗</summary><div class=\"wd-pop\">")
+    for link in links { put_link(mut out, "wd-link", link.url, link.new_tab, link.title) }
+    out.push("</div></details>")
+}
+
+priv fn put_gauge(mut out: str, column: Column, cell: frame.Cell, shown: display.Shown) {
+    let .Some(value) = cell.as_number() else {
+        say(mut out, shown.text)
+        return
+    }
+    let share = display.share_of(value, column.style.low ?? std.f64.min(column.low, 0.0), column.high)
+    let mode = match setting(column.settings, "gauge_mode", "gradient") {
+        "basic" => "wd-basic"
+        "lcd" => "wd-lcd"
+        _ => "wd-gradient"
+    }
+    let paint = paint_of(column, shown)
+    open(mut out, "span", [("class", "wd-gauge $mode")])
+    put_meter(mut out, paint, share)
+    match setting(column.settings, "gauge_value", "color") {
+        "hidden" => put(mut out, "span", "wd-only-read", shown.text)
+        "text" => put(mut out, "span", "wd-num", shown.text)
+        _ => put(mut out, "span", "wd-num $paint", shown.text)
+    }
+    out.push("</span>")
+}
+
+priv fn put_meter(mut out: str, paint: str, share: f64) {
+    open(mut out, "svg", [("class", "wd-track $paint"), ("aria-hidden", "true")])
+    open(mut out, "rect", [("class", "wd-bar"), ("width", percent(share)), ("height", "100%")])
+    out.push("</rect></svg>")
+}
+
+priv fn put_pills(mut out: str, text: str) {
+    for item in pill_items(text) { put(mut out, "span", "wd-pill s${stable_color(item)}", item) }
+}
+
+priv fn pill_items(text: str) -> Vec<str> {
+    let items: Vec<str> = []
+    if text.trim().starts_with("[") {
+        let parsed = std.json.decode_value_bytes(std.bytes.of_str(text), 8) catch { std.json.Bad { .. } => return [text.clone()] }
+        if parsed is .List { items: found } {
+            for i in 0..std.num.min(found.len(), MOST_NAMES) { items.push(found[i].as_str() ?? found[i].encode()) }
+        }
+        return items
+    }
+    for part in text.split(",") { if !part.trim().is_empty() && items.len() < MOST_NAMES { items.push(part.trim()) } }
+    items
+}
+
+priv fn stable_color(text: str) -> u64 {
+    let sum: u64 = 7
+    for i in 0..std.num.min(text.len(), 200) { sum = (sum * 31 + text.byte(i).to_u64()) % 1_000_003 }
+    sum % 10
+}
+
+priv fn pretty_json(text: str) -> Option<str> {
+    let trimmed = text.trim()
+    if (!trimmed.starts_with("{") && !trimmed.starts_with("[")) || trimmed.len() > MOST_CODE { return .None }
+    let pretty = std.json.format_pretty(trimmed) catch { std.json.Bad { .. } => return .None }
+    .Some(pretty)
+}
+
+priv fn put_json(mut out: str, text: str) {
+    out.push("<code class=\"wd-json\">")
+    put_code(mut out, shorten(text, LONGEST_TEXT), "json")
+    out.push("</code>")
+}
+
+priv fn put_image(mut out: str, column: Column, text: str) {
+    let source = image_source(text)
+    if source.is_empty() {
+        say(mut out, text)
+        return
+    }
+    out.push("<img class=\"wd-image\" loading=\"lazy\" src=\"${html.escape_attr(source)}\"")
+    out.push(" alt=\"${html.escape_attr(setting(column.settings, "alt_text", column.title))}\"")
+    let title = setting(column.settings, "title_text", "")
+    if !title.is_empty() { out.push(" title=\"${html.escape_attr(title)}\"") }
+    out.push(">")
+}
+
+priv fn put_inspection(mut out: str, text: str) {
+    out.push("<details class=\"wd-menu wd-inspect\"><summary aria-label=\"Inspect value\">⤢</summary><div class=\"wd-pop\"><pre>")
+    if pretty_json(text) is .Some(pretty) { put_code(mut out, pretty, "json") } else { say(mut out, text) }
+    out.push("</pre></div></details>")
+}
+
+priv fn put_cell_tip(mut out: str, table: frame.Table, row: u64, columns: [Column], column: Column, view: dashboard.View) {
+    let name = setting(column.settings, "tooltip_field", "")
+    if name.is_empty() { return }
+    let .Some(from) = position_of(table, [name]) else { return }
+    let text = shown_in(columns[from], table.fields[from].cell(row), view).text
+    let side = match setting(column.settings, "tooltip_placement", "auto") {
+        "right" => "right"
+        "bottom" => "bottom"
+        "left" => "left"
+        _ => "top"
+    }
+    open(mut out, "span", [("class", "wd-tip wd-tip-$side"), ("tabindex", "0"), ("aria-label", text.clone())])
+    put(mut out, "span", "wd-tip-box", text)
+    out.push("</span>")
+}
+
+priv fn style_from_field(table: frame.Table, row: u64, column: Column) -> str {
+    let name = setting(column.settings, "style_field", "")
+    if name.is_empty() { return "" }
+    let text = text_at(table, position_of(table, [name]), row)
+    let parsed = std.json.decode_value_bytes(std.bytes.of_str(shorten(text, 4_000)), 4) catch { std.json.Bad { .. } => return "" }
+    let pairs: Vec<(str, str)> = []
+    if parsed is .Object { keys, values } {
+        for i in 0..std.num.min(keys.len(), 40) {
+            let value = if values[i].as_f64() is .Some(size) { "${num(size)}${if keys[i] == "opacity" || keys[i] == "fontWeight" { "" } else { "px" }}" } else { values[i].as_str() ?? "" }
+            pairs.push((dashed(keys[i]), value))
+        }
+    }
+    safe_style(pairs)
+}
+
+priv fn dashed(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let byte = name.byte(i)
+        if byte > 127 { return "" }
+        if std.text.is_ascii_upper(byte) { out.push("-") }
+        out.push_byte(std.text.ascii_lower(byte))
+    }
+    out
+}

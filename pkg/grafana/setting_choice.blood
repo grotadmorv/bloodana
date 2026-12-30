@@ -1,0 +1,82 @@
+namespace grafana
+
+priv fn settings_of(visual: dashboard.Visual) -> Vec<Setting> {
+    let all: Vec<Setting> = []
+    match visual {
+        .TimeSeries => add_graph(mut all)
+        .Trend => {
+            add_settings(mut all, TREND_SETTINGS)
+            add_graph(mut all)
+        }
+        .Candlestick => {
+            add_settings(mut all, CANDLES_SETTINGS)
+            add_graph(mut all)
+        }
+        .BarChart => {
+            add_settings(mut all, BAR_CHART_SETTINGS)
+            add_graph(mut all)
+        }
+        .Histogram => {
+            add_settings(mut all, HISTOGRAM_SETTINGS)
+            add_graph(mut all)
+        }
+        .XyChart => {
+            add_settings(mut all, POINTS_SETTINGS)
+            add_graph(mut all)
+        }
+        .StateTimeline | .StatusHistory => {
+            add_settings(mut all, TIMELINE_SETTINGS)
+            add_graph(mut all)
+        }
+        .Heatmap => {
+            add_settings(mut all, HEATMAP_SETTINGS)
+            add_graph(mut all)
+        }
+        .PieChart => {
+            add_settings(mut all, PIE_SETTINGS)
+            add_settings(mut all, REDUCE_SETTINGS)
+            add_settings(mut all, LEGEND_SETTINGS)
+            add_settings(mut all, TOOLTIP_SETTINGS)
+            add_settings(mut all, TEXT_SIZE_SETTINGS)
+        }
+        .Stat => add_reading(mut all, STAT_SETTINGS)
+        .Gauge => add_reading(mut all, GAUGE_SETTINGS)
+        .BarGauge => add_reading(mut all, BAR_GAUGE_SETTINGS)
+        .Table => add_settings(mut all, TABLE_SETTINGS)
+        .Logs => add_settings(mut all, LOGS_SETTINGS)
+        .Text => add_settings(mut all, TEXT_SETTINGS)
+        .News => add_settings(mut all, NEWS_SETTINGS)
+        .AlertList => add_settings(mut all, ALERTS_SETTINGS)
+        .DashboardList => add_settings(mut all, DASHBOARDS_SETTINGS)
+        .AnnotationList => add_settings(mut all, ANNOTATIONS_SETTINGS)
+        .NodeGraph => add_settings(mut all, NODES_SETTINGS)
+        .Traces => add_settings(mut all, TRACES_SETTINGS)
+        .Geomap => add_settings(mut all, MAP_SETTINGS)
+        .Canvas => add_settings(mut all, CANVAS_SETTINGS)
+        .FlameGraph | .Row => {}
+    }
+    let unread = unread_keys(visual)
+    for i in 0..all.len() { if unread.contains(all[i].key) { all[i].key = "" } }
+    all
+}
+
+priv fn add_graph(mut all: Vec<Setting>) {
+    add_settings(mut all, LINES_SETTINGS)
+    add_settings(mut all, AXIS_SETTINGS)
+    add_settings(mut all, LEGEND_SETTINGS)
+    add_settings(mut all, TOOLTIP_SETTINGS)
+}
+
+priv fn add_reading(mut all: Vec<Setting>, own: [Setting]) {
+    add_settings(mut all, own)
+    add_settings(mut all, REDUCE_SETTINGS)
+    add_settings(mut all, TEXT_SIZE_SETTINGS)
+    add_settings(mut all, LEGEND_SETTINGS)
+}
+
+priv fn add_settings(mut all: Vec<Setting>, more: [Setting]) {
+    for setting in more {
+        let path = if setting.path.starts_with("custom.") { "$FIELD${setting.path}" } else { setting.path.clone() }
+        all.push(Setting { path, key: setting.key.clone(), usual: setting.usual.clone(), words: setting.words.clone() })
+    }
+}

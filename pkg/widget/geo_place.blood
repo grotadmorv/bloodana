@@ -1,0 +1,100 @@
+namespace widget
+
+@derive(Copy)
+priv struct GeoSpot { row: u64, longitude: f64, latitude: f64 }
+
+priv const LATITUDES: [str; 2] = ["latitude", "lat"]
+priv const LONGITUDES: [str; 3] = ["longitude", "lon", "lng"]
+priv const HASH_LETTERS: str = "0123456789bcdefghjkmnpqrstuvwxyz"
+priv const HALF_TURN: f64 = 3.141_592_653_589_793
+
+priv struct NoPlace { names: Vec<str> }
+
+priv fn spots_of(table: frame.Table, settings: Map<str, str>) -> Vec<GeoSpot> fails { NoPlace } {
+    let mode = setting(settings, "location", "auto")
+    let latitude = named_column(table, settings, "latitude_field", LATITUDES)
+    let longitude = named_column(table, settings, "longitude_field", LONGITUDES)
+    let hash = named_column(table, settings, "geohash_field", ["geohash"])
+    let lookup = named_column(table, settings, "lookup_field", ["lookup"])
+    let spots: Vec<GeoSpot> = []
+    if mode == "coords" || (mode == "auto" && latitude.is_some() && longitude.is_some()) {
+        if latitude.is_none() { fail NoPlace { names: ["latitude"] } }
+        if longitude.is_none() { fail NoPlace { names: ["longitude"] } }
+        for row in 0..table.rows() {
+            let .Some(lat) = number_at(table, latitude, row) else { continue }
+            let .Some(lon) = number_at(table, longitude, row) else { continue }
+            keep_spot(mut spots, row, lon, lat)
+        }
+        return spots
+    }
+    if mode == "geohash" || (mode == "auto" && hash.is_some()) {
+        if hash.is_none() { fail NoPlace { names: ["geohash"] } }
+        for row in 0..table.rows() { if geohash_center(text_at(table, hash, row)) is .Some(place) { keep_spot(mut spots, row, place.0, place.1) } }
+        return spots
+    }
+    if lookup.is_none() { fail NoPlace { names: if mode == "lookup" { ["lookup"] } else { ["latitude", "geohash", "lookup"] } } }
+    let known = gazetteer(setting(settings, "gazetteer", "countries"))
+    for row in 0..table.rows() {
+        if known.lookup(std.text.lower(text_at(table, lookup, row).trim())) is .Some(place) { keep_spot(mut spots, row, place.0, place.1) }
+    }
+    spots
+}
+
+priv fn named_column(table: frame.Table, settings: Map<str, str>, option: str, usual: [str]) -> Option<u64> {
+    let name = setting(settings, option, "")
+    if name.is_empty() { position_of(table, usual) } else { position_of(table, [name]) }
+}
+
+priv fn keep_spot(mut spots: Vec<GeoSpot>, row: u64, longitude: f64, latitude: f64) {
+    if std.f64.abs(latitude) <= 90.0 && std.f64.abs(longitude) <= 180.0 { spots.push(GeoSpot { row, longitude, latitude }) }
+}
+
+priv fn geohash_center(text: str) -> Option<(f64, f64)> {
+    let hash = std.text.ascii_lower_str(text.trim())
+    if hash.is_empty() || hash.len() > 24 { return .None }
+    let west: f64 = -180.0
+    let east: f64 = 180.0
+    let south: f64 = -90.0
+    let north: f64 = 90.0
+    let across = true
+    for i in 0..hash.len() {
+        let place = std.text.skip_bytes(HASH_LETTERS, 0, { byte => byte != hash.byte(i) })
+        if place == HASH_LETTERS.len() { return .None }
+        for bit in 0..5 {
+            let high = (place / [16u64, 8, 4, 2, 1][bit]) % 2 == 1
+            if across {
+                if high { west = (west + east) / 2.0 } else { east = (west + east) / 2.0 }
+            } else {
+                if high { south = (south + north) / 2.0 } else { north = (south + north) / 2.0 }
+            }
+            across = !across
+        }
+    }
+    .Some(((west + east) / 2.0, (south + north) / 2.0))
+}
+
+priv fn gazetteer(name: str) -> Map<str, (f64, f64)> {
+    let rows = if name == "us_states" { WORLD_STATES.split("\n") } else if name == "airports" { WORLD_AIRPORTS.split("\n") } else { WORLD_COUNTRIES.split("\n") }
+    let places: Map<str, (f64, f64)> = Map.new()
+    for row in rows {
+        let parts = row.split("|")
+        if parts.len() != 5 { continue }
+        let place = (number_in(parts[4]) ?? 0.0, number_in(parts[3]) ?? 0.0)
+        for i in 0..3 {
+            let key = std.text.lower(parts[i])
+            if !key.is_empty() && !places.contains(key) { places.insert(key, place) }
+        }
+    }
+    places
+}
+
+priv fn world_x(longitude: f64) -> f64 { (longitude + 180.0) / 360.0 }
+
+priv fn world_y(latitude: f64) -> f64 {
+    let kept = std.f64.clamp(latitude, -85.05, 85.05) * HALF_TURN / 180.0
+    0.5 - std.f64.ln(std.f64.tan(HALF_TURN / 4.0 + kept / 2.0)) / (2.0 * HALF_TURN)
+}
+
+priv fn longitude_at(x: f64) -> f64 { x * 360.0 - 180.0 }
+
+priv fn latitude_at(y: f64) -> f64 { (2.0 * std.f64.atan(std.f64.exp((0.5 - y) * 2.0 * HALF_TURN)) - HALF_TURN / 2.0) * 180.0 / HALF_TURN }

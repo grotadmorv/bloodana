@@ -1,0 +1,50 @@
+namespace widget
+
+priv struct Column {
+    title: str
+    settings: Map<str, str>
+    style: display.Style
+    low: f64
+    high: f64
+}
+
+priv fn column_of(panel: dashboard.Panel, table: frame.Table, at: u64) -> Column {
+    let field = table.fields[at]
+    let changes = panel.settings_for(table, field)
+    let settings = panel.options.clone()
+    for entry in changes.entries() { settings.insert(entry.0.clone(), entry.1.clone()) }
+    let style = panel.style_for(table, field)
+    let numbers = field.numbers()
+    Column {
+        title: setting(changes, "display_name", field.title())
+        low: style.low ?? frame.Calculation.Min.apply(numbers) ?? 0.0
+        high: style.high ?? frame.Calculation.Max.apply(numbers) ?? 0.0
+        settings
+        style
+    }
+}
+
+priv fn shown_in(column: Column, cell: frame.Cell, view: dashboard.View) -> display.Shown {
+    column.style.show(local(cell, view), column.low, column.high)
+}
+
+priv fn paint_of(column: Column, shown: display.Shown) -> str {
+    let fixed = setting(column.settings, "color", "")
+    if is_color(fixed) { color_class(fixed) } else { "c-${shown.color.name()}" }
+}
+
+priv fn local(cell: frame.Cell, view: dashboard.View) -> frame.Cell {
+    if cell is .Time { ms } { .Time { ms: shift_ms(ms, view.offset_minutes) } } else { cell.clone() }
+}
+
+priv fn shift_ms(ms: i64, offset_minutes: i64) -> i64 {
+    std.num.clamp(ms, -EVER, EVER) + std.num.clamp(offset_minutes, -1_440, 1_440) * window.MINUTE
+}
+
+priv const EVER: i64 = 250_000_000_000_000
+
+priv fn is_color(name: str) -> bool {
+    display.Color.from_name(name).is_some() || (name.len() == 2 && name.byte(0) == 's' && std.text.is_ascii_digit(name.byte(1)))
+}
+
+priv fn color_class(name: str) -> str { if name.len() == 2 { name.clone() } else { "c-$name" } }

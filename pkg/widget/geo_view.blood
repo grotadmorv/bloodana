@@ -1,0 +1,100 @@
+namespace widget
+
+@derive(Copy)
+priv struct Camera { x: f64, y: f64, zoom: f64, width: f64, height: f64 }
+
+priv const FARTHEST_ZOOM: f64 = 0.0
+priv const CLOSEST_ZOOM: f64 = 14.0
+
+priv fn camera_scale(camera: Camera) -> f64 { 256.0 * std.f64.pow(2.0, camera.zoom) }
+
+priv fn seen_at(camera: Camera, x: f64, y: f64) -> Spot2 {
+    Spot2 { x: (x - camera.x) * camera_scale(camera) + camera.width / 2.0, y: (y - camera.y) * camera_scale(camera) + camera.height / 2.0 }
+}
+
+priv fn seen_place(camera: Camera, longitude: f64, latitude: f64) -> Spot2 { seen_at(camera, world_x(longitude), world_y(latitude)) }
+
+priv fn sees(camera: Camera, spot: Spot2, margin: f64) -> bool {
+    spot.x > -margin && spot.y > -margin && spot.x < camera.width + margin && spot.y < camera.height + margin
+}
+
+priv fn region_of(name: str) -> Option<(f64, f64, f64)> {
+    match name {
+        "zero" => .Some((0.0, 0.0, 1.0))
+        "north_america" => .Some((-100.0, 40.0, 3.0))
+        "south_america" => .Some((-60.0, -20.0, 3.0))
+        "europe" => .Some((14.0, 50.0, 3.5))
+        "africa" => .Some((20.0, 3.0, 3.0))
+        "west_asia" => .Some((53.0, 26.0, 4.0))
+        "south_asia" => .Some((79.0, 20.0, 4.0))
+        "south_east_asia" => .Some((114.0, 5.0, 4.0))
+        "east_asia" => .Some((115.0, 38.0, 4.0))
+        "australia" => .Some((134.0, -26.0, 4.0))
+        "oceania" => .Some((160.0, -20.0, 3.0))
+        _ => .None
+    }
+}
+
+priv fn camera_of(panel: dashboard.Panel, layers: [GeoLayer], view: dashboard.View) -> Camera {
+    let camera = Camera { x: 0.5, y: 0.5, zoom: 1.0, width: std.f64.clamp(view.width, 120.0, 6_000.0), height: std.f64.clamp(view.height, 80.0, 4_000.0) }
+    let moved = [number_in(part) ?? 0.0 for part in state(panel, "map").split(",")]
+    if moved.len() == 3 { return looking_at(camera, moved[0], moved[1], moved[2]) }
+    let name = panel.option("view", "fit")
+    if name == "coords" {
+        return looking_at(camera, real(panel.options, "longitude", 0.0, -180.0, 180.0), real(panel.options, "latitude", 0.0, -85.0, 85.0), real(panel.options, "zoom", 3.0, FARTHEST_ZOOM, CLOSEST_ZOOM))
+    }
+    if region_of(name) is .Some(place) { return looking_at(camera, place.0, place.1, real(panel.options, "zoom", place.2, FARTHEST_ZOOM, CLOSEST_ZOOM)) }
+    fitted(camera, panel, fit_spots(panel, layers))
+}
+
+priv fn looking_at(camera: Camera, longitude: f64, latitude: f64, zoom: f64) -> Camera {
+    Camera { x: world_x(std.f64.clamp(longitude, -180.0, 180.0)), y: world_y(latitude), zoom: std.f64.clamp(zoom, FARTHEST_ZOOM, CLOSEST_ZOOM), ..camera }
+}
+
+priv fn fit_spots(panel: dashboard.Panel, layers: [GeoLayer]) -> Vec<GeoSpot> {
+    let extent = panel.option("fit_data", "all")
+    let name = panel.option("fit_layer", "")
+    let spots: Vec<GeoSpot> = []
+    for layer in layers {
+        if extent != "all" && !name.is_empty() && layer.name != name { continue }
+        if extent == "last" {
+            if !layer.spots.is_empty() { spots.push(layer.spots[layer.spots.len() - 1]) }
+        } else {
+            for spot in layer.spots { spots.push(spot) }
+        }
+        if extent != "all" && !spots.is_empty() { break }
+    }
+    spots
+}
+
+priv fn fitted(camera: Camera, panel: dashboard.Panel, spots: [GeoSpot]) -> Camera {
+    if spots.is_empty() { return camera }
+    let left = 1.0
+    let right = 0.0
+    let top = 1.0
+    let bottom = 0.0
+    for spot in spots {
+        left = std.f64.min(left, world_x(spot.longitude))
+        right = std.f64.max(right, world_x(spot.longitude))
+        top = std.f64.min(top, world_y(spot.latitude))
+        bottom = std.f64.max(bottom, world_y(spot.latitude))
+    }
+    let padding = 1.0 + real(panel.options, "padding", 5.0, 0.0, 100.0) / 50.0
+    let across = (camera.width - 48.0) / (256.0 * std.f64.max((right - left) * padding, 0.000_001))
+    let down = (camera.height - 48.0) / (256.0 * std.f64.max((bottom - top) * padding, 0.000_001))
+    let zoom = std.f64.log2(std.f64.max(std.f64.min(across, down), 0.25))
+    Camera { x: (left + right) / 2.0, y: (top + bottom) / 2.0, zoom: std.f64.clamp(zoom, 0.0, real(panel.options, "max_zoom", 6.0, 0.0, CLOSEST_ZOOM)), ..camera }
+}
+
+priv fn moved_link(panel: dashboard.Panel, camera: Camera, right: f64, down: f64, closer: f64) -> str {
+    let x = std.f64.clamp(camera.x + right * camera.width / camera_scale(camera), 0.0, 1.0)
+    let y = std.f64.clamp(camera.y + down * camera.height / camera_scale(camera), 0.02, 0.98)
+    state_link(panel, [("map", "${fine(longitude_at(x))},${fine(latitude_at(y))},${num(std.f64.clamp(camera.zoom + closer, FARTHEST_ZOOM, CLOSEST_ZOOM))}")])
+}
+
+priv fn fine(value: f64) -> str {
+    if !std.f64.is_finite(value) { return "0" }
+    let text = ""
+    std.text.push_f64_trimmed(mut text, std.f64.clamp(value, -1_000_000_000.0, 1_000_000_000.0), 6)
+    text
+}

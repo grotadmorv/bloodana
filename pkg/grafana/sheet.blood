@@ -1,0 +1,46 @@
+namespace grafana
+
+pub struct Sheet { priv lines: Vec<(str, str)> }
+
+pub fn Sheet.new() -> Sheet { Sheet { lines: [] } }
+
+pub fn Sheet.put(mut sheet: Sheet, path: str, raw: str) { sheet.lines.push((path.clone(), raw.clone())) }
+
+pub fn Sheet.say(mut sheet: Sheet, path: str, text: str) { if !text.is_empty() { sheet.put(path, std.json.encode(text)) } }
+
+pub fn Sheet.mark(mut sheet: Sheet, path: str, value: bool) { if value { sheet.put(path, "true") } }
+
+pub fn Sheet.number(mut sheet: Sheet, path: str, value: Option<f64>) { if value is .Some(number) { sheet.put(path, plain_number(number)) } }
+
+pub fn Sheet.close(sheet: Sheet) -> str { nested(sheet.lines, 0) }
+
+priv fn nested(lines: [(str, str)], from: u64) -> str {
+    let done: Vec<str> = []
+    let out = "{"
+    for line in lines {
+        let rest = line.0[from..line.0.len()].clone()
+        let dot = rest.find(".") ?? rest.len()
+        let name = rest[0..dot].clone()
+        if done.contains(name) { continue }
+        if !done.is_empty() { out.push(",") }
+        out.push("${std.json.encode(name)}:")
+        done.push(name)
+        if dot == rest.len() {
+            out.push(line.1)
+            continue
+        }
+        let start = line.0[0..from + dot + 1].clone()
+        let inside = [(other.0.clone(), other.1.clone()) for other in lines if other.0.starts_with(start)]
+        out.push(nested(inside, start.len()))
+    }
+    out.push("}")
+    out
+}
+
+priv fn listed(items: [str]) -> str { "[${std.text.join(items.to_vec(), ",")}]" }
+
+priv fn listed_texts(items: [str]) -> str { listed([std.json.encode(item) for item in items]) }
+
+priv fn named(pairs: [(str, str)]) -> str {
+    "{${std.text.join(["${std.json.encode(pair.0)}:${pair.1}" for pair in pairs], ",")}}"
+}

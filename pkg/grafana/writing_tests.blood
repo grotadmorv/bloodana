@@ -1,0 +1,146 @@
+namespace grafana
+
+priv fn same_boards(first: dashboard.Dashboard, second: dashboard.Dashboard) needs { std.test.Asserts } {
+    same(first.panels.len(), second.panels.len())
+    for i in 0..first.panels.len() {
+        let (one, two) = (first.panels[i].clone(), second.panels[i].clone())
+        for entry in one.options.entries() { same("${one.id} ${entry.0}=${two.option(entry.0, "?")}", "${one.id} ${entry.0}=${entry.1}") }
+        same("${one.queries}", "${two.queries}")
+        same("${one.transforms}", "${two.transforms}")
+        same("${one.style}", "${two.style}")
+        same(one.overrides.len(), two.overrides.len())
+        for j in 0..one.overrides.len() {
+            same("${two.overrides[j].when}", "${one.overrides[j].when}")
+            for entry in two.overrides[j].settings.entries() { same("${entry.0}=${one.overrides[j].settings.lookup(entry.0) ?? "?"}", "${entry.0}=${entry.1}") }
+            for entry in one.overrides[j].settings.entries() {
+                same("${entry.0}=${two.overrides[j].settings.lookup(entry.0) ?? "?"}", "${entry.0}=${entry.1}")
+            }
+        }
+        for entry in two.options.entries() { same("${one.id} ${entry.0}=${one.option(entry.0, "?")}", "${two.id} ${entry.0}=${entry.1}") }
+        same("${two.place} ${two.title} ${two.links} ${two.repeat} ${two.library_uid}", "${one.place} ${one.title} ${one.links} ${one.repeat} ${one.library_uid}")
+        assert one == two
+    }
+    same("${first.variables}", "${second.variables}")
+    same("${first.annotations}", "${second.annotations}")
+    assert first == second
+}
+
+test "a dashboard survives a trip through the format" {
+    let board = imported_from(MODERN)?.dashboard
+    let again = import(export(board))?
+    same(std.text.join([notice.text() for notice in again.notices], "\n"), "")
+    same_boards(board, again.dashboard)
+    let old = imported_from(OLD)?.dashboard
+    same_boards(old, import(export(old))?.dashboard)
+}
+
+test "every visual keeps every option it knows" {
+    for visual in dashboard.Visual.all() {
+        if visual == .Row { continue }
+        let panel = dashboard.Panel.new(1, "p", visual, dashboard.Place { x: 0, y: 0, w: 12, h: 8 })
+        for setting in settings_of(visual) {
+            if setting.key.is_empty() || setting.key == "cell" || setting.key.ends_with("_mode") || panel.options.contains(setting.key) { continue }
+            panel.options.insert(setting.key.clone(), if setting.words == RAW { "[{\"a\":1}]" } else if setting.words == TINT { "blue" } else if setting.key == "time_zones" { "+02:00" } else { "7" })
+        }
+        let board = dashboard.Dashboard.new("u", "t")
+        board.panels.push(panel)
+        let again = import(export(board))?.dashboard.panels[0].clone()
+        for entry in board.panels[0].options.entries() {
+            if entry.0 == "legend" { continue }
+            same("${visual.name()} ${entry.0}=${again.option(entry.0, "?")}", "${visual.name()} ${entry.0}=${entry.1}")
+        }
+    }
+}
+
+test "a closed row is written with its panels inside" {
+    let text = export(imported_from(MODERN)?.dashboard)
+    let tree = Tree.parse(text)?
+    let panels = tree.children(tree.child(ROOT, "panels"))
+    same(panels.len(), 6)
+    same(tree.children(tree.child(panels[3], "panels")).len(), 2)
+    same(tree.write(tree.child(tree.child(panels[4], "gridPos"), "y")), "9")
+}
+
+test "the kind of a known source is written" {
+    let board = dashboard.Dashboard.new("u", "t")
+    let panel = dashboard.Panel.new(1, "p", .Table, dashboard.Place { x: 0, y: 0, w: 12, h: 8 })
+    panel.queries.push(source.Query.new("A", "files", "data.csv"))
+    board.panels.push(panel)
+    let config = source.Config {
+        uid: "files", name: "Files", kind: .Csv, url: "", user: "", secret: "hidden", scrape_ms: 0, is_default: false, options: Map.new()
+    }
+    let text = export_with(board, [config])
+    assert text.contains("marcusolsson-csv-datasource") && !text.contains("hidden")
+    same(import(text)?.dashboard.panels[0].queries[0].text, "data.csv")
+}
+
+test "a whole hour of offset becomes a zone" {
+    let board = dashboard.Dashboard.new("u", "t")
+    board.offset_minutes = 120
+    let text = export(board)
+    assert text.contains("Etc/GMT-2")
+    same(import(text)?.dashboard.offset_minutes, 120)
+}
+
+test "every transformation survives a trip" {
+    let every: Vec<transform.Transform> = [
+        .ConfigFromQuery {
+            source: "B", target: .Named { name: "v" }
+            mappings: [transform.ConfigMapping { field: "m", use_as: .Max }, transform.ConfigMapping { field: "c", use_as: .MappingValue, select: .Every }]
+        }
+        .Configured { step: .Merge, disabled: true, only: "A" }
+        .Convert { field: "t", kind: .Time, format: "YYYY", zone: "Europe/Paris" }
+        .ConvertToEnum { field: "e", names: ["low", "high"] }
+        .ConvertToJson { field: "j" }
+        .CreateHeatmap { x: .Size { text: "1m" }, y: .Log { base: .Ten } }
+        .CreateHeatmap { x: .Count { elements: 12 }, y: .Linear { size: .Some(2.5) } }
+        .ExtractFields { field: "x", keep: true, format: .Regex { pattern: "(?<a>.)" }, keep_time: true }
+        .ExtractFields { field: "x", keep: false, format: .Json, paths: [transform.JsonPath { path: "a.b", alias: "c" }] }
+        .FilterByValue { conditions: [transform.RowCondition { field: "a", test_is: .Compared { comparison: .Lower, text: "$$top" } }], all: true, exclude: true }
+        .FilterFields { pattern: "", names: [], variable: "$$fields" }
+        .FormatText { field: "s", style: .Kebab }
+        .FormatText { field: "s", style: .Substring { start: 2, end: 9 } }
+        .FormatTime { field: "t", format: "HH:mm", zone: "UTC" }
+        .GroupToMatrix { column: "c", row: "r", cell: "v", empty: .False }
+        .GroupToNested { keys: ["k"], aggregates: [transform.Aggregate { field: "v", calculations: [.Mean] }], headers: false }
+        .JoinByField { field: "id", mode: .OuterTabular }
+        .JoinByLabels { value: "name", labels: ["job"] }
+        .LookupFields { field: "state", gazetteer: .States }
+        .Organize { order: [], hidden: [], renames: [], sort: [transform.FieldOrder { label: "job", descending: true }] }
+        .PrepareSeries { shape: .Long }
+        .RowsToFields { name: "n", value: "v", mappings: [transform.ConfigMapping { field: "u", use_as: .Unit }] }
+        .SeriesToTable { calculations: [transform.TrendCalculation { source: "A", calculation: .Max }] }
+        .Smooth { resolution: 40 }
+        .Spatial { action: .Distance { from: .Geohash { field: "h" }, to: .Some(.Coordinates { latitude: "a", longitude: "o" }) } }
+        .Spatial { action: .LineBuilder { from: .Auto, to: .Lookup { field: "c", gazetteer: .Airports } } }
+        .Transpose { empty: .True }
+        .Calculate { calculation: transform.Calculated {
+            mode: .Binary { left: .EveryNumber, operation: .Multiply, right: .Constant { value: 2.0 } }, alias: "", replace: true
+        } }
+    ]
+    for one in every {
+        let board = dashboard.Dashboard.new("u", "t")
+        let panel = dashboard.Panel.new(1, "p", .Table, dashboard.Place { x: 0, y: 0, w: 12, h: 8 })
+        panel.transforms = [one.clone()]
+        board.panels.push(panel)
+        let again = import(export(board))?
+        same(std.text.join([notice.text() for notice in again.notices], ""), "")
+        same("${again.dashboard.panels[0].transforms}", "${[one.clone()].to_vec()}")
+    }
+}
+
+test "the options of heatmaps, points and graphs of nodes survive a trip" {
+    let text = r#"{"title":"t","timezone":"utc","panels":[
+        {"type":"heatmap","id":1,"title":"H","options":{"calculate":true,"calculation":{"xBuckets":{"mode":"size","value":"1min"},"yBuckets":{"mode":"count","value":"12","scale":{"type":"log","log":2}}},"color":{"mode":"scheme","scheme":"Reds","steps":64},"yAxis":{"unit":"ms","min":1,"reverse":true}}},
+        {"type":"xychart","id":2,"title":"X","targets":[{"refId":"A","expr":"a"}],"options":{"mapping":"manual","series":[{"frame":{"matcher":{"id":"byIndex","options":0}},"x":{"matcher":{"id":"byName","options":"cost"}},"y":{"matcher":{"id":"byName","options":"gain"}}}]}},
+        {"type":"nodeGraph","id":3,"title":"N","options":{"nodes":{"mainStatUnit":"ms","arcs":[{"field":"ok","color":"green"},{"field":"bad","color":"red"}]}}}]}"#
+    let first = import(text)?
+    same(std.text.join([notice.text() for notice in first.notices], ""), "")
+    let panels = first.dashboard.panels
+    same(pairs_of(panels[0].options, ["calculate", "x_bucket", "y_buckets", "y_bucket_scale", "color_scheme", "reverse"]), "on 1min 12 log reds true")
+    assert panels[0].style.unit == "ms" && panels[0].style.low == .Some(1.0)
+    same(pairs_of(panels[1].options, ["mapping", "series"]), "manual A:cost:gain::")
+    same(pairs_of(panels[2].options, ["main_unit", "arc_sections"]), "ms ok\nbad\n")
+    assert panels[2].overrides.len() == 2
+    same_boards(first.dashboard, import(export(first.dashboard))?.dashboard)
+}

@@ -1,0 +1,97 @@
+namespace grafana
+
+pub const DASHBOARD_SOURCE: str = "-- Dashboard --"
+pub const MIXED_SOURCE: str = "-- Mixed --"
+pub const OWN_SOURCE: str = "-- Grafana --"
+pub const EXPRESSION_SOURCE: str = "__expr__"
+
+priv const PLUGINS: [(str, source.Kind); 16] = [
+    ("prometheus", .Prometheus), ("loki", .Loki), ("grafana-testdata-datasource", .TestData), ("testdata", .TestData)
+    ("marcusolsson-csv-datasource", .Csv), ("marcusolsson-json-datasource", .Json), ("yesoreyeram-infinity-datasource", .Json)
+    ("__expr__", .Expression), ("mixed", .Mixed), ("dashboard", .Dashboard), ("bloodana-host", .Host)
+    ("grafana-amazonprometheus-datasource", .Prometheus), ("grafana-azureprometheus-datasource", .Prometheus)
+    ("victoriametrics-metrics-datasource", .Prometheus), ("simpod-json-datasource", .Json), ("simplejson", .Json)
+]
+
+@derive(Eq)
+pub struct Origin {
+    priv uid: str
+    priv plugin: str
+}
+
+priv fn kind_of(plugin: str) -> Option<source.Kind> {
+    for known in PLUGINS { if known.0 == plugin { return .Some(known.1) } }
+    .None
+}
+
+priv fn plugin_of(kind: source.Kind) -> str {
+    for known in PLUGINS { if known.1 == kind { return known.0.clone() } }
+    kind.name()
+}
+
+priv fn read_inputs(mut draft: Draft, node: Node) {
+    for input in draft.items(node, "__inputs", 100) {
+        let name = draft.text(input, "name")
+        let label = draft.text(input, "label")
+        draft.ignore_all(input, ["description", "pluginName"])
+        match draft.text(input, "type") {
+            "constant" => draft.constants.push(ConstantNeed { name, label, value: draft.text(input, "value") })
+            "datasource" => {
+                let plugin = draft.text(input, "pluginId")
+                draft.plugins.insert(name.clone(), plugin.clone())
+                need_source(mut draft, "$${$name}", label, plugin)
+            }
+            kind => draft.note(input, "the input type ${quoted(kind)} is not known")
+        }
+    }
+}
+
+priv fn need_source(mut draft: Draft, uid: str, label: str, plugin: str) {
+    let kind = kind_of(plugin)
+    for known in mut draft.sources {
+        if known.uid != uid { continue }
+        if known.plugin.is_empty() {
+            known.plugin = plugin.clone()
+            known.kind = kind
+        }
+        return
+    }
+    if draft.sources.len() == 200 { return }
+    draft.sources.push(SourceNeed { uid: uid.clone(), label: label.clone(), plugin: plugin.clone(), kind })
+}
+
+priv fn read_origin(mut draft: Draft, node: Node, inherited: Origin) -> Origin {
+    let is_object = draft.is_object(node)
+    let plugin = if is_object { draft.text(node, "type") } else { "" }
+    let written = if is_object { draft.text(node, "uid") } else { draft.scalar(node) }
+    if is_object { draft.ignore_all(node, ["default", "name"]) }
+    let uid = clip(written)
+    if uid.is_empty() && plugin.is_empty() { return Origin { uid: inherited.uid.clone(), plugin: inherited.plugin.clone() } }
+    match uid {
+        "-- Mixed --" => return Origin { uid, plugin: "mixed" }
+        "-- Dashboard --" => return Origin { uid, plugin: "dashboard" }
+        "__expr__" | "-100" => return Origin { uid: EXPRESSION_SOURCE, plugin: "__expr__" }
+        "-- Grafana --" | "grafana" => return Origin { uid: OWN_SOURCE, plugin: "grafana" }
+        "default" => return Origin { uid: "", plugin }
+        _ => {}
+    }
+    if plugin == "__expr__" { return Origin { uid: EXPRESSION_SOURCE, plugin } }
+    let variable = variable_in(uid)
+    if variable.is_empty() {
+        need_source(mut draft, uid, uid, plugin)
+        return Origin { uid, plugin }
+    }
+    let known = draft.plugins.lookup(variable) ?? ""
+    let braced = "$${$variable}"
+    let is_input = draft.sources.any { need => need.uid == braced }
+    Origin { uid: if is_input { braced } else { uid }, plugin: if plugin.is_empty() { known } else { plugin } }
+}
+
+priv fn variable_in(uid: str) -> str {
+    if uid.starts_with("$${") && uid.ends_with("}") {
+        let inside = uid[2..uid.len() - 1].clone()
+        let colon = inside.find(":") ?? inside.len()
+        return inside[0..colon].clone()
+    }
+    if uid.starts_with("$$") { uid[1..uid.len()].clone() } else { "" }
+}

@@ -1,0 +1,92 @@
+namespace display
+
+priv const SECOND_MS: f64 = 1_000.0
+priv const MINUTE_MS: f64 = 60_000.0
+priv const HOUR_MS: f64 = 3_600_000.0
+priv const DAY_MS: f64 = 86_400_000.0
+priv const LONGEST_MS: f64 = 9_000_000_000_000.0
+
+priv fn show_time(ms: f64) -> (f64, str) {
+    let size = std.f64.abs(ms)
+    if size == 0.0 { return (0.0, " s") }
+    if size < 0.001 { return (ms * 1_000_000.0, " ns") }
+    if size < 1.0 { return (ms * 1_000.0, " µs") }
+    if size < SECOND_MS { return (ms, " ms") }
+    if size < MINUTE_MS { return (ms / SECOND_MS, " s") }
+    if size < HOUR_MS { return (ms / MINUTE_MS, " mins") }
+    if size < DAY_MS { return (ms / HOUR_MS, " hours") }
+    if size < DAY_MS * 7.0 { return (ms / DAY_MS, " days") }
+    if size < DAY_MS * 365.0 { return (ms / DAY_MS / 7.0, " weeks") }
+    (ms / DAY_MS / 365.0, " years")
+}
+
+priv fn show_duration(ms: f64, decimals: Option<u8>) -> str {
+    let size = std.f64.abs(ms)
+    if size > LONGEST_MS { return "${show_number(ms / DAY_MS / 365.0, .None)} years" }
+    if size < 1.0 { return "${show_number(ms, .None)} milliseconds" }
+    let units: Vec<(u64, str)> = [
+        (31_536_000_000, "year"), (2_592_000_000, "month"), (604_800_000, "week"), (86_400_000, "day"), (3_600_000, "hour")
+        (60_000, "minute"), (1_000, "second"), (1, "millisecond")
+    ]
+    let most = (decimals ?? 1).to_u64() + 1
+    let parts: Vec<str> = []
+    let rest = size.to_u64()
+    for unit in units {
+        let count = rest / unit.0
+        rest = rest % unit.0
+        if count > 0 && parts.len() < most { parts.push("$count ${unit.1}${if count == 1 { "" } else { "s" }}") }
+    }
+    let text = std.text.join(parts, ", ")
+    if ms < 0.0 { "-$text" } else { text }
+}
+
+priv fn show_clock(seconds: f64, days: bool) -> str {
+    if std.f64.abs(seconds) > LONGEST_MS { return show_number(seconds, .None) }
+    let total = std.f64.abs(seconds).to_u64()
+    let hours = if days { total / 3_600 % 24 } else { total / 3_600 }
+    let clock = "${two(hours)}:${two(total / 60 % 60)}:${two(total % 60)}"
+    let sign = if seconds <= -1.0 { "-" } else { "" }
+    if days && total >= 86_400 { "$sign${total / 86_400} d $clock" } else { "$sign$clock" }
+}
+
+priv fn show_watch(ms: f64) -> str {
+    if std.f64.abs(ms) > LONGEST_MS { return show_number(ms, .None) }
+    let total = std.f64.abs(ms).to_u64()
+    let hours = total / 3_600_000
+    let parts: Vec<str> = []
+    if hours > 0 { parts.push("${two(hours)}h") }
+    if total >= 60_000 { parts.push("${two(total / 60_000 % 60)}m") }
+    if total >= 1_000 { parts.push("${two(total / 1_000 % 60)}s") }
+    if total % 1_000 > 0 || parts.is_empty() { parts.push("${three(total % 1_000)}ms") }
+    "${if ms <= -1.0 { "-" } else { "" }}${std.text.join(parts, ":")}"
+}
+
+priv fn show_from_now(ms: f64, clock: Clock) -> str {
+    let .Some(now) = clock.now_ms else { return show_moment(ms, .Iso, false, clock) }
+    let gap = ms - now.to_f64()
+    if std.f64.abs(gap) < SECOND_MS { return "now" }
+    let words = show_duration(std.f64.abs(gap), .Some(0))
+    if gap < 0.0 { "$words ago" } else { "in $words" }
+}
+
+priv fn show_moment(ms: f64, form: DateForm, short_today: bool, clock: Clock) -> str {
+    let time = if form == .Iso { "HH:mm:ss" } else { "h:mm:ss a" }
+    let date = if form == .Iso { "YYYY-MM-DD" } else { "MM/DD/YYYY" }
+    let brief = short_today && is_today(ms, clock)
+    show_date(ms, if brief { time } else { "$date $time" }, clock)
+}
+
+priv fn is_today(ms: f64, clock: Clock) -> bool {
+    let .Some(now) = clock.now_ms else { return false }
+    let shift = clock.offset_minutes.to_f64() * MINUTE_MS
+    std.f64.floor((ms + shift) / DAY_MS) == std.f64.floor((now.to_f64() + shift) / DAY_MS)
+}
+
+priv fn show_date(ms: f64, form: str, clock: Clock) -> str {
+    if !(std.f64.abs(ms) <= LONGEST_MS) { return show_number(ms, .None) }
+    window.show_moment(ms.to_i64(), form, window.Zone.fixed(clock.offset_minutes))
+}
+
+priv fn two(number: u64) -> str { if number < 10 { "0$number" } else { "$number" } }
+
+priv fn three(number: u64) -> str { if number < 100 { "0${two(number)}" } else { "$number" } }

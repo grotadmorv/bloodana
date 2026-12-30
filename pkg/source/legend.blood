@@ -1,0 +1,56 @@
+namespace source
+
+pub const AUTO_LEGEND: str = "__auto"
+
+pub fn apply_legend(mut tables: Vec<frame.Table>, format: str) {
+    if format.is_empty() { return }
+    let shared = shared_labels(tables)
+    for table in mut tables {
+        for field in mut table.fields {
+            if field.kind != .Number { continue }
+            let name = if format == AUTO_LEGEND { distinct_text(field.labels, shared) } else { fill_legend(format, field.labels) }
+            if name.is_empty() { continue }
+            table.name = name.clone()
+            field.config.insert(frame.DISPLAY_NAME.clone(), name)
+        }
+    }
+}
+
+pub fn fill_legend(format: str, labels: frame.Labels) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < format.len() {
+        let open = format.find_from("{{", at) catch { std.NotFound { .. } => break }
+        let close = format.find_from("}}", open) catch { std.NotFound { .. } => break }
+        out.push(format[at..open])
+        out.push(labels.get(format[open + 2..close].trim()) ?? "")
+        at = close + 2
+    }
+    out.push(format[at..format.len()])
+    out
+}
+
+priv fn shared_labels(tables: [frame.Table]) -> frame.Labels {
+    let all: Vec<frame.Labels> = []
+    for table in tables { for field in table.fields { if field.kind == .Number { all.push(field.labels.clone()) } } }
+    if all.len() < 2 { return frame.Labels.empty() }
+    let shared = all[0].clone()
+    for label in all[0].all() {
+        for labels in all { if labels.get(label.name) != .Some(label.value.clone()) { shared = shared.without(label.name) } }
+    }
+    shared
+}
+
+priv fn distinct_text(labels: frame.Labels, shared: frame.Labels) -> str {
+    let left = frame.Labels.empty()
+    for label in labels.all() {
+        if shared.get(label.name).is_none() { left.set(label.name, label.value) }
+    }
+    if left.len() == 1 { left.all()[0].value.clone() } else if left.is_empty() { "" } else { left.text() }
+}
+
+pub fn show_number(value: f64) -> str {
+    let out = ""
+    std.text.push_f64_shortest_compact(mut out, value)
+    out
+}

@@ -1,0 +1,40 @@
+namespace testdata
+
+priv const LEVELS: [str; 8] = ["info", "info", "info", "info", "debug", "debug", "warning", "error"]
+priv const JOBS: [str; 3] = ["api", "worker", "scheduler"]
+
+pub fn logs(query: source.Query, request: source.Request) -> frame.Table {
+    let many = count(query, "lines", 100, 1_000)
+    let gap = std.num.max(std.num.max(request.range.length_ms(), 0) / many.to_i64(), 1)
+    let newest = request.range.to_ms / gap * gap
+    let seed = seed_of(query.ref_id)
+    let when: Vec<i64> = []
+    let lines: Vec<str> = []
+    let levels: Vec<str> = []
+    let labels: Vec<str> = []
+    let ids: Vec<str> = []
+    for i in 0..many {
+        let at = newest - gap * i.to_i64()
+        if at < request.range.from_ms { break }
+        let slot = std.num.max(at, 0).to_u64()
+        let level = LEVELS[pick(seed, slot, LEVELS.len())].clone()
+        let job = JOBS[pick(seed + 1, slot, JOBS.len())].clone()
+        when.push(at)
+        lines.push(line_of(level, job, seed, slot))
+        labels.push(frame.Labels.from_pairs([("job", job), ("level", level.clone())]).text())
+        ids.push("$at-$i")
+        levels.push(level)
+    }
+    frame.Table.new(query.ref_id, [times(when), texts("Line", lines), texts("level", levels), texts("labels", labels), texts("id", ids)])
+}
+
+priv fn line_of(level: str, job: str, seed: u64, slot: u64) -> str {
+    let took = pick(seed + 2, slot, 900) + 3
+    let said = match level {
+        "error" => "request failed: upstream closed the connection"
+        "warning" => "slow answer, retrying"
+        "debug" => "cache refreshed"
+        _ => "request completed"
+    }
+    "level=$level job=$job msg=\"$said\" duration=${took}ms"
+}

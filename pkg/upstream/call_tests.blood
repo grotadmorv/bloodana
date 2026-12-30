@@ -1,0 +1,58 @@
+namespace upstream
+
+priv fn sample() -> source.Config {
+    source.Config { url: "http://db.test/api/", user: "ann", secret: "hu sh", ..source.Config.new("p", "Metrics", .Prometheus) }
+}
+
+test "a call carries its parameters and credentials" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/v1/x", 200, "fine")
+        assert send(sample(), Call.get("/v1/x", [("q", "a b&c")]))? == "fine"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].url == "http://db.test/api/v1/x?q=a+b%26c"
+        assert sent[0].headers.get("Authorization") == .Some("Basic YW5uOmh1IHNo")
+    }
+}
+
+test "a posted form travels in the body" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/api/v1/x", 200, "fine")
+        let config = source.Config { user: "", secret: "hush", ..sample() }
+        assert send(config, Call.post("/v1/x", [("q", "up")]))? == "fine"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].url == "http://db.test/api/v1/x"
+        assert sent[0].body == .Text { data: "q=up" }
+        assert sent[0].headers.get("Content-Type") == .Some("application/x-www-form-urlencoded")
+        assert sent[0].headers.get("Authorization") == .Some("Bearer hush")
+    }
+}
+
+test "a refusal is explained without the secret" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/a", 400, r#"{"error":"bad hu sh or hu+sh or YW5uOmh1IHNo"}"#)
+        http.ClientStubCtrl.on_get("/api/b", 502, "<html>nginx</html>")
+        http.ClientStubCtrl.on_error(.Get, .Exact { path: "/api/c" }, .Connect { detail: "hu sh" })
+        assert (try send(sample(), Call.get("/a", []))) == .Err(source.Failure { reason: "the data source answered 400: bad *** or *** or ***" })
+        assert (try send(sample(), Call.get("/b", []))) == .Err(source.Failure { reason: "the data source answered 502" })
+        assert (try send(sample(), Call.get("/c", []))) == .Err(source.Failure { reason: "the data source does not accept connections" })
+    }
+}
+
+test "an answer over the limit is refused" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/a", 200, "x".repeat(1_048_577))
+        let config = sample()
+        config.options.insert("max_megabytes", "1")
+        assert (try send(config, Call.get("/a", []))) == .Err(source.Failure { reason: "the answer is larger than 1 MB, narrow the query" })
+    }
+}
+
+test "an address is checked before any request" {
+    provide { http.Client.Stub(.empty()) } {
+        for url in ["", "ftp://a", "http://", "http://ann:hush@db", "http://db?x=1"] {
+            let config = source.Config { url: url.clone(), ..sample() }
+            assert (try send(config, Call.get("/a", []))) is .Err
+        }
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}

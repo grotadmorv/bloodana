@@ -1,0 +1,80 @@
+namespace host
+
+priv const LONGEST: u64 = 2_000
+
+@derive(Eq, Show)
+pub struct Selector {
+    pub name: str
+    pub matchers: Vec<alerting.Matcher>
+}
+
+pub fn Selector.covers(selector: Selector, name: str, labels: frame.Labels) -> bool {
+    (selector.name.is_empty() || selector.name == name) && alerting.covers_all(selector.matchers, labels)
+}
+
+pub fn Selector.parse(text: str) -> Selector fails { source.Failure } {
+    let trimmed = text.trim()
+    if trimmed.len() > LONGEST { fail source.Failure { reason: "the query is longer than $LONGEST characters" } }
+    let open = trimmed.find("{") catch { std.NotFound { .. } => trimmed.len() }
+    let name = trimmed[0..open].trim()
+    if !is_name(name) { fail source.Failure { reason: "$name is not a metric name, write name{label=\"value\"}" } }
+    if open == trimmed.len() {
+        if name.is_empty() { fail source.Failure { reason: "the query is empty" } }
+        return Selector { name, matchers: [] }
+    }
+    if !trimmed.ends_with("}") { fail source.Failure { reason: "a brace is not closed in the query" } }
+    let inside = trimmed[open + 1..trimmed.len() - 1].clone()
+    let matchers: Vec<alerting.Matcher> = []
+    let at = skip_blank(inside, 0)
+    while at < inside.len() { at = read_matcher(inside, at, mut matchers)? }
+    Selector { name, matchers }
+}
+
+priv fn read_matcher(text: str, start: u64, mut matchers: Vec<alerting.Matcher>) -> u64 fails { source.Failure } {
+    let at = start
+    while at < text.len() && is_name_byte(text.byte(at)) { at += 1 }
+    let label = text[start..at].clone()
+    at = skip_blank(text, at)
+    let sign = sign_at(text, at)?
+    at = skip_blank(text, at + if sign == .Equal { 1 } else { 2 })
+    if at >= text.len() || text.byte(at) != 34 { fail source.Failure { reason: "the value of $label needs double quotes" } }
+    let value = ""
+    let kept = at + 1
+    at += 1
+    while at < text.len() && text.byte(at) != 34 {
+        if text.byte(at) == 92 && at + 1 < text.len() && (text.byte(at + 1) == 34 || text.byte(at + 1) == 92) {
+            value.push(text[kept..at])
+            kept = at + 1
+            at += 1
+        }
+        at += 1
+    }
+    if at >= text.len() { fail source.Failure { reason: "a quote is not closed in the query" } }
+    value.push(text[kept..at])
+    matchers.push(alerting.Matcher.new(label, sign, value) catch { alerting.Invalid { reason } => fail source.Failure { reason } })
+    at = skip_blank(text, at + 1)
+    if at == text.len() { return at }
+    if text.byte(at) != 44 { fail source.Failure { reason: "a comma is missing between two labels" } }
+    skip_blank(text, at + 1)
+}
+
+priv fn sign_at(text: str, at: u64) -> alerting.Sign fails { source.Failure } {
+    if text.matches_at(at, "=~") { return .Like }
+    if text.matches_at(at, "!~") { return .Unlike }
+    if text.matches_at(at, "!=") { return .Different }
+    if text.matches_at(at, "=") { return .Equal }
+    fail source.Failure { reason: "a label needs one of = != =~ !~" }
+}
+
+priv fn skip_blank(text: str, start: u64) -> u64 {
+    let at = start
+    while at < text.len() && std.text.is_ascii_space(text.byte(at)) { at += 1 }
+    at
+}
+
+priv fn is_name(text: str) -> bool {
+    for at in 0..text.len() { if !is_name_byte(text.byte(at)) { return false } }
+    true
+}
+
+priv fn is_name_byte(byte: u8) -> bool { std.text.is_ascii_alnum(byte) || byte == 95 || byte == 58 }

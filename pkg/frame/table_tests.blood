@@ -42,3 +42,11 @@ test "a field keeps its own settings and rich cells when rows are picked" {
     assert picked.fields[0].cells[1] == trend
     assert picked.fields[0].numbers() == [.None, .Some(2.0)]
 }
+
+test "a display name replaces the title and keeps the labels" {
+    let table = Table.from_series("A", Series.new("", Labels.from_pairs([("job", "api")]), [Point { at_ms: 1, value: .Some(2.0) }]))
+    table.fields[1].config.insert(DISPLAY_NAME.clone(), "API")
+    assert table.fields[1].title() == "API"
+    let kept = table.pick_rows([0]).fields[1].clone()
+    assert kept.labels.len() == 1
+}

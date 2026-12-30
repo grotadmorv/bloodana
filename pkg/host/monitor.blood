@@ -1,0 +1,168 @@
+namespace host
+
+pub const KEPT_SAMPLES: u64 = 4_320
+
+priv const LEAST_NS: u64 = 500_000_000
+priv const DISK_PACE_NS: u64 = 30_000_000_000
+
+pub shareable service Disks {
+    fn usage() -> str
+}
+
+pub layer Disks.Df: Disks needs { std.sys.Process } {
+    fn usage() -> str {
+        let command = std.sys.Command {
+            program: "df", args: ["-klP"], cwd: "", env: .Some(["PATH=/usr/bin:/bin", "LC_ALL=C"]), stdout: .Capture, stderr: .Null
+            timeout_ns: 3_000_000_000
+        }
+        let output = std.sys.Process.run_status(command) catch { std.sys.IoError { .. } => return "none" }
+        output.stdout.clone()
+    }
+}
+
+pub shareable service Monitor {
+    fn sample()
+    fn tables(query: source.Query, request: source.Request) -> Vec<frame.Table> fails { source.Failure }
+    fn values(text: str) -> Vec<str> fails { source.Failure }
+    fn check() -> str fails { source.Failure }
+}
+
+priv struct State {
+    history: History
+    before: Map<str, Measure>
+    processes: Vec<Process>
+    disks: Vec<Raw>
+    disks_ns: Option<u64>
+    sampled_ns: Option<u64>
+}
+
+pub layer Monitor.Live(keep: u64): Monitor needs { std.sys.Fs, std.sys.Clock, Disks } {
+    let state: std.sync.Shared<std.sync.Mutex<State>> = new_state(keep)
+
+    fn sample() {
+        let now = std.sys.Clock.now()
+        let (last, disks_last) = std.sync.Shared.with_mutex(state, { known => (known.sampled_ns, known.disks_ns) })
+        if last is .Some(at) { if now < at + LEAST_NS { return } }
+        let at_ms = std.sys.Clock.wall().ns / 1_000_000
+        let snapshot = collect()
+        let fresh: Option<Vec<Raw>> = if is_due(disks_last, now) { .Some(read_filesystems(Disks.usage())) } else { .None }
+        std.sync.Shared.with_mutex(state, { mut known => remember(mut known, snapshot, fresh, now, at_ms) })
+    }
+
+    fn tables(query: source.Query, request: source.Request) -> Vec<frame.Table> fails { source.Failure } {
+        if query.text.trim() == PROCESSES {
+            let most = std.num.parse_u64(query.option("limit", "20")) catch { std.Malformed { .. } | std.Overflow { .. } => 20 }
+            return [std.sync.Shared.with_mutex(state, { known => process_table(known.processes, query.ref_id, std.num.clamp(most, 1, 1_000)) })]
+        }
+        let selector = Selector.parse(query.text)?
+        let step = request.step_ms(1, std.num.clamp(request.max_points, 1, 11_000))
+        let all = std.sync.Shared.with_mutex(state, { known =>
+            if query.instant { known.history.latest(selector) } else { known.history.read(selector, request.range, step) }
+        })
+        shape(all, query)?
+    }
+
+    fn values(text: str) -> Vec<str> fails { source.Failure } {
+        let lookup = source.Lookup.parse(text)
+        std.sync.Shared.with_mutex(state, { known => find_values(known.history, lookup)? })
+    }
+
+    fn check() -> str fails { source.Failure } {
+        let count = std.sync.Shared.with_mutex(state, { known => known.history.names().len() })
+        if count == 0 { fail source.Failure { reason: "nothing was measured yet on this machine" } }
+        "$count metrics of this machine"
+    }
+}
+
+priv fn new_state(keep: u64) -> std.sync.Shared<std.sync.Mutex<State>> {
+    std.sync.Shared.new_mutex<State>(State {
+        history: History.new(keep), before: Map.new(), processes: [], disks: [], disks_ns: .None, sampled_ns: .None
+    })
+}
+
+priv fn is_due(last: Option<u64>, now: u64) -> bool {
+    match last {
+        .Some(at) => now >= at + DISK_PACE_NS
+        .None => true
+    }
+}
+
+priv fn remember(mut known: State, snapshot: Snapshot, fresh: Option<Vec<Raw>>, now: u64, at_ms: i64) {
+    let last = known.sampled_ns ?? 0
+    if known.sampled_ns.is_some() && now <= last { return }
+    let seconds = (now - last).to_f64() / 1.0e9
+    if fresh is .Some(disks) {
+        known.disks = disks.clone()
+        known.disks_ns = .Some(now)
+    }
+    let raws = snapshot.raws.clone()
+    raws.append_cloned(known.disks)
+    known.history.add(settle(raws, known.before, seconds), at_ms)
+    known.before = Map.new()
+    for raw in raws { known.before.insert(raw.key(), raw.measure) }
+    let processes = snapshot.processes.clone()
+    measure_processes(mut processes, known.processes, seconds)
+    known.processes = processes
+    known.sampled_ns = .Some(now)
+}
+
+priv fn shape(all: [frame.Series], query: source.Query) -> Vec<frame.Table> fails { source.Failure } {
+    if all.is_empty() { return [] }
+    if query.format == .Table {
+        let table = source.flat_table(all, query.ref_id)?
+        let last = table.fields.len() - 1
+        if Metric.find(all[0].name) is .Some(metric) { table.fields[last].config.insert("unit", metric.unit.clone()) }
+        return [table]
+    }
+    let tables: Vec<frame.Table> = []
+    for series in all {
+        let table = frame.Table.from_series(query.ref_id, series)
+        table.fields[1].name = frame.VALUE.clone()
+        let title = if series.labels.is_empty() { series.name.clone() } else { "${series.name} ${series.labels.text()}" }
+        table.name = title.clone()
+        table.fields[1].config.insert(frame.DISPLAY_NAME.clone(), title)
+        if Metric.find(series.name) is .Some(metric) { table.fields[1].config.insert("unit", metric.unit.clone()) }
+        tables.push(table)
+    }
+    source.apply_legend(mut tables, query.legend)
+    tables
+}
+
+priv fn find_values(history: History, lookup: source.Lookup) -> Vec<str> fails { source.Failure } {
+    match lookup {
+        .Metrics { pattern: wanted } => {
+            let matcher = pattern.Pattern.compile(wanted) catch {
+                pattern.Invalid { reason } => fail source.Failure { reason: "invalid pattern: $reason" }
+            }
+            [name.clone() for name in history.names() if matcher.is_match(name)]
+        }
+        .LabelNames { metric } => {
+            let names: Vec<str> = []
+            for labels in history.labels(selector_or_all(metric)?) { for label in labels.all() { names.push(label.name.clone()) } }
+            sorted(move names)
+        }
+        .LabelValues { metric, label } => {
+            if label == "__name__" { return history.names() }
+            let found: Vec<str> = []
+            for labels in history.labels(selector_or_all(metric)?) { if labels.get(label) is .Some(value) { found.push(value) } }
+            sorted(move found)
+        }
+        .Series { selector } | .QueryResult { text: selector } => [
+            "${series.name}${if series.labels.is_empty() { "" } else { series.labels.text() }}"
+            for series in history.latest(selector_or_all(selector)?)
+        ]
+        .Metadata { metric } => [
+            "${known.name} (${known.unit}): ${known.summary}" for known in Metric.all() if metric.is_empty() || known.name == metric
+        ]
+    }
+}
+
+priv fn selector_or_all(text: str) -> Selector fails { source.Failure } {
+    if text.trim().is_empty() { Selector { name: "", matchers: [] } } else { Selector.parse(text)? }
+}
+
+priv fn sorted(move all: Vec<str>) -> Vec<str> {
+    all.sort()
+    all.dedup()
+    all
+}

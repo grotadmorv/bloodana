@@ -1,0 +1,20 @@
+Package {
+    name: "gateway"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "dashboard" }
+        Dep { name: "display" }
+        Dep { name: "expression" }
+        Dep { name: "filedata" }
+        Dep { name: "frame" }
+        Dep { name: "host", caps: [.Clock, .Fs, .Process] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "loki", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "prometheus", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "source" }
+        Dep { name: "testdata" }
+        Dep { name: "upstream", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "window" }
+    ]
+}

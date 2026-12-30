@@ -1,0 +1,44 @@
+namespace testdata
+
+pub fn answer(query: source.Query, request: source.Request) -> Vec<frame.Table> fails { source.Failure } {
+    let name = query.option("scenario", Scenario.RandomWalk.name())
+    let .Some(scenario) = Scenario.from_name(name) else { fail source.Failure { reason: "there is no scenario named $name" } }
+    match scenario {
+        .RandomWalk => plot(query, random_walk(query, request))
+        .PredictablePulse => plot(query, predictable_pulse(query, request))
+        .CsvWave => plot(query, csv_wave(query, request)?)
+        .CsvMetricValues => plot(query, csv_metric_values(query, request)?)
+        .OutsideRange => plot(query, outside_range(query, request))
+        .CsvContent => [filedata.read_csv(query.text, ",", query.ref_id)?]
+        .RandomWalkTable => [random_walk_table(query, request)]
+        .StaticTable => [static_table(query, request)]
+        .States => [states(query, request)]
+        .Ohlc => [ohlc(query, request)]
+        .Scatter => [scatter(query)]
+        .Trend => [trend(query)]
+        .LinearHeatmap => [heatmap(query, request, false)]
+        .ExponentialHeatmap => [heatmap(query, request, true)]
+        .Logs => [logs(query, request)]
+        .NodeGraph => node_graph(query)
+        .FlameGraph => [flame_graph(query)]
+        .Trace => [trace(query, request)]
+        .Annotations => [annotations(query, request)]
+        .Places => [places(query)]
+        .NoData => []
+        .Failing => {
+            let said = query.text.trim()
+            fail source.Failure { reason: if said.is_empty() { "the test data source failed on purpose" } else { said } }
+        }
+    }
+}
+
+pub fn values(text: str) -> Vec<str> {
+    if text.trim() == "scenarios()" { return [scenario.name() for scenario in Scenario.all()] }
+    [part.trim() for part in text.split(",") if !part.trim().is_empty()]
+}
+
+priv fn plot(query: source.Query, all: [frame.Series]) -> Vec<frame.Table> {
+    let tables = [frame.Table.from_series(query.ref_id, series) for series in all]
+    source.apply_legend(mut tables, query.legend)
+    tables
+}

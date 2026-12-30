@@ -1,0 +1,46 @@
+namespace source
+
+priv const MOST_CELLS: u64 = 2_000_000
+
+pub fn flat_table(all: [frame.Series], ref_id: str) -> frame.Table fails { Failure } {
+    let names: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    let rows: u64 = 0
+    for series in all {
+        rows += series.points.len()
+        for label in series.labels.all() { if seen.insert(label.name.clone()) { names.push(label.name.clone()) } }
+    }
+    if rows * (names.len() + 2) > MOST_CELLS { fail Failure { reason: "the table has more than $MOST_CELLS cells, narrow the query" } }
+    names.sort()
+    let times: Vec<frame.Cell> = []
+    let values: Vec<frame.Cell> = []
+    for series in all {
+        for point in series.points {
+            times.push(.Time { ms: point.at_ms })
+            values.push(frame.Cell.of(point.value))
+        }
+    }
+    let fields: Vec<frame.Field> = [frame.Field.new(frame.TIME, .Time, times)]
+    for name in names {
+        let cells: Vec<frame.Cell> = []
+        for series in all {
+            let value = series.labels.get(name) ?? ""
+            for _ in series.points { cells.push(.Text { value: value.clone() }) }
+        }
+        fields.push(frame.Field.new(name, .Text, cells))
+    }
+    fields.push(frame.Field.new(frame.VALUE, .Number, values))
+    frame.Table.new(ref_id, fields)
+}
+
+pub fn with_gaps(series: frame.Series, longest_ms: i64) -> frame.Series {
+    let points: Vec<frame.Point> = []
+    for point in series.points {
+        if points.len() > 0 {
+            let last = points[points.len() - 1].at_ms
+            if point.at_ms > last && point.at_ms - last > longest_ms { points.push(frame.Point { at_ms: last + longest_ms, value: .None }) }
+        }
+        points.push(point)
+    }
+    frame.Series { name: series.name.clone(), labels: series.labels.clone(), points }
+}

@@ -1,0 +1,82 @@
+namespace testdata
+
+priv fn asking(scenario: str, text: str) -> source.Query {
+    let query = source.Query.new("A", "testdata", text)
+    query.options.insert("scenario", scenario.clone())
+    query
+}
+
+priv const HOUR: source.Request = source.Request {
+    range: window.TimeRange { from_ms: 1_767_312_000_000, to_ms: 1_767_315_600_000 }, interval_ms: 60_000, max_points: 500
+}
+
+test "every scenario keeps its name and answers" {
+    for scenario in Scenario.all() {
+        assert Scenario.from_name(scenario.name()) == .Some(scenario)
+        let text = if scenario == .CsvContent { "a,b\n1,2" } else { "" }
+        let answered = try answer(asking(scenario.name(), text), HOUR)
+        match answered {
+            .Ok(tables) => {
+                assert scenario != .Failing
+                assert tables.is_empty() == (scenario == .NoData)
+                for table in tables {
+                    assert table.source == "A"
+                    for field in table.fields { assert field.cells.len() == table.rows() && table.rows() > 0 }
+                }
+            }
+            .Err(_) => assert scenario == .Failing
+        }
+    }
+    assert (try answer(asking("other", ""), HOUR)) is .Err
+}
+
+test "a walk is stable when the window moves" {
+    let query = asking("random_walk", "")
+    let first = answer(query, HOUR)?[0].to_series()[0].points.clone()
+    let later = source.Request { range: HOUR.range.moved_by(600_000), ..HOUR }
+    let second = answer(query, later)?[0].to_series()[0].points.clone()
+    assert first.len() == 61
+    assert first[10] == second[0]
+    assert first[0].value != first[30].value
+}
+
+test "a walk obeys its settings" {
+    let query = asking("random_walk", "")
+    query.options.insert("series", "3")
+    query.options.insert("min", "50")
+    query.options.insert("max", "51")
+    query.options.insert("labels", "job=api, zone=eu")
+    query.legend = "{{job}}"
+    let tables = answer(query, HOUR)?
+    assert tables.len() == 3
+    assert tables[0].name == "api"
+    for table in tables {
+        for value in table.fields[1].numbers() { assert (value ?? 0.0) >= 50.0 && (value ?? 99.0) <= 51.0 }
+    }
+}
+
+test "a pulse and a wave follow the clock" {
+    let pulse = answer(asking("predictable_pulse", ""), HOUR)?[0].fields[1].numbers()
+    assert pulse[0..7].to_vec() == [Option.Some(2.0), .Some(2.0), .Some(2.0), .Some(1.0), .Some(1.0), .Some(1.0), .Some(2.0)]
+    let wave = answer(asking("predictable_csv_wave", "1,null,3"), HOUR)?[0].fields[1].numbers()
+    assert wave[0..4].to_vec() == [Option.Some(1.0), .None, .Some(3.0), .Some(1.0)]
+    assert (try answer(asking("csv_metric_values", "1,x"), HOUR)) is .Err
+}
+
+test "hostile ranges stay small" {
+    let wide = source.Request { range: window.TimeRange { from_ms: 0, to_ms: 253_402_300_799_999 }, interval_ms: 0, max_points: 18_446_744_073_709_551_615 }
+    let empty = source.Request { range: window.TimeRange { from_ms: 10, to_ms: 0 }, interval_ms: -5, max_points: 0 }
+    for scenario in Scenario.all() {
+        for request in [wide, empty] {
+            let query = asking(scenario.name(), "")
+            query.options.insert("lines", "-1e99")
+            let tables = answer(query, request) catch { source.Failure { .. } => [] }
+            for table in tables { assert table.rows() <= MOST_POINTS + 1 }
+        }
+    }
+}
+
+test "variables list plain values" {
+    assert values(" a, b,,c ") == ["a", "b", "c"]
+    assert values("scenarios()").len() == Scenario.all().len()
+}

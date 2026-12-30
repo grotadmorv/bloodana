@@ -1,0 +1,69 @@
+namespace host
+
+@derive(Eq, Show)
+pub struct Process {
+    pub pid: u64
+    pub name: str
+    pub state: str
+    pub threads: f64
+    pub ticks: f64
+    pub memory: f64
+    pub cpu: f64
+}
+
+pub fn read_process(pid: u64, text: str, page: f64) -> Option<Process> {
+    let open = text.find("(") catch { std.NotFound { .. } => return .None }
+    let close = text.rfind(")") catch { std.NotFound { .. } => return .None }
+    if close < open { return .None }
+    let words = text[close + 1..text.len()].split_whitespace()
+    if words.len() < 22 { return .None }
+    .Some(Process {
+        pid, name: text[open + 1..close].clone(), state: words[0].clone(), threads: number_in(words[17])
+        ticks: number_in(words[11]) + number_in(words[12]), memory: number_in(words[21]) * page, cpu: 0.0
+    })
+}
+
+pub fn measure_processes(mut processes: Vec<Process>, before: [Process], seconds: f64) {
+    let ticks: Map<u64, f64> = Map.new()
+    for process in before { ticks.insert(process.pid, process.ticks) }
+    for process in mut processes {
+        if ticks.lookup(process.pid) is .Some(old) {
+            if process.ticks >= old && seconds > 0.0 { process.cpu = (process.ticks - old) / seconds }
+        }
+    }
+    processes.sort_by({ (a: Process, b: Process) -> std.Ordering => heavier(a, b) })
+}
+
+priv fn heavier(a: Process, b: Process) -> std.Ordering {
+    if a.cpu > b.cpu { return .Less }
+    if a.cpu < b.cpu { return .Greater }
+    if a.memory > b.memory { return .Less }
+    if a.memory < b.memory { .Greater } else { .Equal }
+}
+
+pub fn process_table(processes: [Process], ref_id: str, most: u64) -> frame.Table {
+    let shown = processes[0..std.num.min(processes.len(), most)]
+    let table = frame.Table.new(ref_id, [
+        frame.Field.new("Process", .Text, [frame.Cell.Text { value: process.name.clone() } for process in shown])
+        frame.Field.new("PID", .Number, [frame.Cell.Number { value: process.pid.to_f64() } for process in shown])
+        frame.Field.new("State", .Text, [frame.Cell.Text { value: state_name(process.state) } for process in shown])
+        frame.Field.new("CPU", .Number, [frame.Cell.Number { value: process.cpu } for process in shown])
+        frame.Field.new("Memory", .Number, [frame.Cell.Number { value: process.memory } for process in shown])
+        frame.Field.new("Threads", .Number, [frame.Cell.Number { value: process.threads } for process in shown])
+    ])
+    table.fields[3].config.insert("unit", "percent")
+    table.fields[4].config.insert("unit", "bytes")
+    table
+}
+
+priv fn state_name(state: str) -> str {
+    match state {
+        "R" => "running"
+        "S" => "sleeping"
+        "D" => "waiting"
+        "Z" => "zombie"
+        "T" | "t" => "stopped"
+        "I" => "idle"
+        _ => state.clone()
+    }
+}

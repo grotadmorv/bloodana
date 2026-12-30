@@ -1,0 +1,50 @@
+namespace filedata
+
+pub service Reader {
+    fn read(config: source.Config) -> str fails { source.Failure }
+}
+
+pub fn answer(config: source.Config, query: source.Query, request: source.Request) -> Vec<frame.Table>
+    needs { Reader } fails { source.Failure } {
+    let table = load(config, query)?
+    if query.option("in_range", "false") == "true" { [keep_range(table, request.range)] } else { [table] }
+}
+
+pub fn values(config: source.Config, column: str) -> Vec<str> needs { Reader } fails { source.Failure } {
+    let table = load(config, source.Query.new("A", config.uid, ""))?
+    let .Some(field) = table.field(column.trim()) else { fail source.Failure { reason: "there is no column named $column" } }
+    let seen: Set<str> = Set.new()
+    let found: Vec<str> = []
+    for cell in field.cells {
+        let text = match cell {
+            .Text { value } => value.clone()
+            .Number { value } => source.show_number(value)
+            .Truth { value } => "$value"
+            .Time { ms } => "$ms"
+            _ => continue
+        }
+        if seen.insert(text.clone()) { found.push(text) }
+    }
+    found
+}
+
+pub fn check(config: source.Config) -> str needs { Reader } fails { source.Failure } {
+    let table = load(config, source.Query.new("A", config.uid, ""))?
+    "The file is readable (rows: ${table.rows()}, columns: ${table.fields.len()})"
+}
+
+priv fn load(config: source.Config, query: source.Query) -> frame.Table needs { Reader } fails { source.Failure } {
+    let text = Reader.read(config)?
+    if config.kind == .Csv { return read_csv(text, config.option("delimiter", ","), query.ref_id)? }
+    let selector = if query.text.trim().is_empty() { config.option("rows", "") } else { query.text.clone() }
+    read_json(text, selector, query.ref_id)?
+}
+
+priv fn keep_range(table: frame.Table, range: window.TimeRange) -> frame.Table {
+    let .Some(times) = table.first_of(.Time) else { return table.clone() }
+    let rows: Vec<u64> = []
+    for row in 0..times.cells.len() {
+        if times.cells[row] is .Time { ms } { if range.contains(ms) { rows.push(row) } }
+    }
+    table.pick_rows(rows)
+}

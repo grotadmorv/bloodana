@@ -1,0 +1,36 @@
+namespace testdata
+
+priv const PERIODS: [i64; 8] = [10_000, 60_000, 300_000, 1_200_000, 5_400_000, 21_600_000, 86_400_000, 604_800_000]
+
+pub fn seed_of(text: str) -> u64 {
+    let seed: u64 = 1_469_598_103
+    for at in 0..text.len() { seed = mix(seed, text.byte(at).to_u64()) }
+    seed
+}
+
+@overflow(wrap)
+pub fn mix(seed: u64, step: u64) -> u64 {
+    let x: u64 = seed + (step + 1) * 0x9E3779B97F4A7C15
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EB
+    x ^ (x >> 31)
+}
+
+pub fn chance(seed: u64, step: u64) -> f64 { (mix(seed, step) >> 11).to_f64() / 9_007_199_254_740_992.0 }
+
+pub fn pick(seed: u64, step: u64, count: u64) -> u64 { mix(seed, step) % std.num.max(count, 1) }
+
+pub fn walk(seed: u64, at_ms: i64) -> f64 {
+    let sum: f64 = 0.0
+    let weight: f64 = 1.0
+    for i in 0..PERIODS.len() {
+        let period = PERIODS[i]
+        let slot = std.num.max(at_ms, 0) / period
+        let part = std.f64.smoothstep(0.0, 1.0, (std.num.max(at_ms, 0) - slot * period).to_f64() / period.to_f64())
+        let octave = mix(seed, i)
+        let height = std.f64.lerp(chance(octave, slot.to_u64()), chance(octave, slot.to_u64() + 1), part)
+        sum += (height * 2.0 - 1.0) * weight
+        weight *= 1.6
+    }
+    sum
+}

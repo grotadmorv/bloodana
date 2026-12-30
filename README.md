@@ -14,12 +14,13 @@ The goal: query, visualize and alert on your metrics, wherever they are stored. 
 - **Expressions:** math on labelled series, reduce, resample and thresholds.
 - **Transformations:** joins, group by, pivot, calculated fields, histograms, trendlines and more.
 - **Template variables:** Grafana's syntax and formatting options.
+- **Alerting:** rule states, notification policies, grouping, silences, timings and inhibition.
 - **Display:** units, thresholds and value mappings.
 
 **Next**
 
 - Data sources, dashboards and visualizations drawn by the server.
-- Explore, alerting with routing and silences, roles and permissions.
+- Explore, contact points, roles and permissions.
 
 [docs/parity.md](docs/parity.md) compares Bloodana with Grafana, line by line.
 

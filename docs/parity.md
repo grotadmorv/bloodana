@@ -16,6 +16,9 @@ What Bloodana covers, checked against the Grafana documentation. A line is marke
 | Dashboards, folders, versions, library panels, playlists, snapshots | Not started |
 | Visualizations | Not started |
 | Explore | Not started |
-| Alert rules, notification policies, silences, mute timings, inhibition | Not started |
+| Alert rule states, pending period, no data, errors, missing series | Engine |
+| Notification policies, grouping, repeat | Engine |
+| Silences, mute and active timings, inhibition | Engine, time zones as a fixed offset |
+| Contact points, message templates, rule groups, keep firing for | Not started |
 | Roles, teams, permissions | Not started |
 | Grafana dashboard import | Not started |

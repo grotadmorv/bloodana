@@ -20,7 +20,9 @@ What Bloodana covers, checked against the Grafana documentation. A line is marke
 | Dashboard variables: query, custom, text box, constant, data source, interval, switch, label filters | Engine, label filters are not added to queries by themselves |
 | Repeated panels and rows, field overrides, relative time | Engine |
 | Provisioning | Engine, read at start only |
-| Time series, bar chart, stat, gauge, bar gauge, pie, state timeline, status history, heatmap, histogram, candlestick, trend, XY chart | Engine, drawn as SVG on the server; no zoom by dragging, no shared crosshair, no legend click |
+| Time series, bar chart, stat, gauge, bar gauge, pie, state timeline, status history, heatmap, histogram, candlestick, trend, XY chart | Engine, drawn as SVG on the server |
+| Live charts: scrolling with time, updates without reloading, shared crosshair with one tooltip, dragging to zoom, double click to zoom out, legend click | Engine, one small script; no zoom by touch, hidden series do not rescale the axis |
+| Without JavaScript | Charts, axes and legend values stay and the page reloads at the refresh interval; time series and trends lose the tooltip of each point |
 | Table, logs, text, news, alert list, dashboard list, annotation list, node graph, flame graph, traces, canvas | Engine, drawn on the server; no action buttons, no dragging |
 | Geomap: markers, heatmap, route, night and day, network, photos | Engine, on a built-in outline map; no street map tiles, no GeoJSON |
 | Explore: run a query, read the graph and the table, keep it as a panel | Usable, one query at a time |

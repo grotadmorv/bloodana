@@ -1,0 +1,115 @@
+namespace live
+
+priv const HOVER_SCRIPT: str = r##"
+const tip = document.createElement("div");
+tip.className = "live-tip";
+tip.setAttribute("role", "status");
+tip.hidden = true;
+let spot, shown = "";
+
+const chartOf = target => charts.find(chart => chart.svg == target?.closest?.(".ch-plot"));
+const held = () => charts.find(chart => chart.svg == drag?.svg);
+const inChart = (chart, event) => new DOMPoint(event.clientX, event.clientY).matrixTransform(chart.svg.getScreenCTM().inverse());
+const isInside = (chart, p) => p.x >= chart.x && p.x <= chart.x + chart.w && p.y >= chart.y && p.y <= chart.y + chart.h;
+
+function nearest(at, time) {
+  let low = 0, high = at.length - 1;
+  while (low < high) {
+    const middle = low + high >> 1;
+    if (at[middle] < time) low = middle + 1; else high = middle;
+  }
+  return low && time - at[low - 1] < at[low] - time ? low - 1 : low;
+}
+
+function point() {
+  const chart = spot && charts.find(chart => chart.svg == spot.svg);
+  let time;
+  if (chart) {
+    time = spot.time ?? timeAt(chart, inChart(chart, spot).x);
+    if (chart.at.length) time = chart.at[nearest(chart.at, time)];
+  }
+  for (const other of charts) mark(other, other == chart || chart?.offset && other.offset ? time : undefined);
+  if (chart?.at.length && !chart.cross.hasAttribute("hidden")) tell(chart, nearest(chart.at, time));
+  else { tip.hidden = true; shown = ""; }
+}
+
+function mark(chart, time) {
+  const x = placeOf(chart, time), on = x >= chart.x - 1 && x <= chart.x + chart.w + 1;
+  chart.cross.toggleAttribute("hidden", !on);
+  if (!on && !chart.opened) return;
+  if (on) put(chart.cross, { x1: x, x2: x });
+  open(chart);
+  const i = nearest(chart.at, time), own = placeOf(chart, chart.at[i]);
+  for (const line of chart.lines) {
+    const y = on && line.texts[i]?.trim() && !line.off ? heightAt(line, i, own + shift(chart)) : NaN;
+    line.dot.toggleAttribute("hidden", !(y >= chart.y - 1 && y <= chart.y + chart.h + 1 && own >= chart.x - 1));
+    if (y >= 0) put(line.dot, { cx: own, cy: line.height = y });
+  }
+}
+
+const rankOf = (line, i) => { const code = line.rank.codePointAt(i); return code < 127 ? code - 93 : code - 161; };
+const headOf = (chart, i) => chart.heads?.[i] ?? new Date(chart.at[i] + chart.offset * 60000).toISOString().slice(0, 19).replace("T", " ");
+
+function add(parent, name, kind, text = "") {
+  const made = parent.appendChild(document.createElement(name));
+  made.className = kind;
+  made.textContent = text;
+  return made;
+}
+
+function tell(chart, i) {
+  const pointer = spot.time == null && inChart(chart, spot).y;
+  const away = line => Math.abs(line.height - pointer);
+  let lines = chart.lines.filter(line => !line.off && line.texts[i]?.trim());
+  const closest = spot.time == null && lines.filter(line => !line.dot.hasAttribute("hidden")).sort((a, b) => away(a) - away(b))[0];
+  if (chart.single && closest) lines = [closest];
+  lines.sort((a, b) => rankOf(a, i) - rankOf(b, i));
+  const key = [charts.indexOf(chart), chart.at[i], lines.indexOf(closest), lines.map(line => line.name + line.texts[i])].join();
+  if (key != shown) {
+    shown = key;
+    tip.replaceChildren();
+    tip.style.maxWidth = chart.width ? chart.width + "px" : "";
+    add(tip, "p", "live-head", headOf(chart, i));
+    const most = Math.max(Math.floor(Math.min((innerHeight - 70) / 20, chart.rows)), 1);
+    const rows = lines.slice(0, most);
+    if (closest && !rows.includes(closest)) rows[most - 1] = closest;
+    for (const line of rows) {
+      const row = add(tip, "p", line == closest ? "live-near" : "");
+      const key = add(row, "i", "ch-key " + (line.again ? "ch-again " : "") + line.tint);
+      if (line.ink) key.style.background = line.ink;
+      add(row, "span", "", line.name);
+      add(row, "b", "", line.texts[i]);
+    }
+    if (lines.length > most) add(tip, "p", "live-head", `+ ${lines.length - most} more`);
+  }
+  tip.hidden = false;
+  const line = chart.cross.getBoundingClientRect(), box = tip.getBoundingClientRect();
+  const keep = (value, size, room) => Math.max(8, Math.min(value, room - size - 8));
+  const right = line.left + 14, fits = right + box.width < innerWidth - 8;
+  const top = spot.time != null ? line.top : spot.touch ? spot.clientY - box.height - 28 : spot.clientY - box.height / 2;
+  tip.style.transform = `translate(${keep(fits ? right : line.left - box.width - 14, box.width, root.clientWidth)}px,${keep(top, box.height, innerHeight)}px)`;
+}
+
+function leave() { spot = undefined; point(); }
+
+function follow(event) {
+  const chart = drag ? held() : chartOf(event.target);
+  if (!chart || !drag && !isInside(chart, inChart(chart, event))) { if (spot && spot.time == null) leave(); return; }
+  tip.setAttribute("aria-live", "off");
+  spot = { svg: chart.svg, clientX: event.clientX, clientY: event.clientY, touch: event.pointerType == "touch" };
+  point();
+}
+
+function step(event) {
+  const chart = charts.find(chart => chart.svg == event.target);
+  if (event.key == "Escape") { drag = undefined; showBand(); return leave(); }
+  const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+  if (!by || !chart?.at.length) return;
+  event.preventDefault();
+  const from = spot?.svg == chart.svg ? nearest(chart.at, spot.time ?? timeAt(chart, inChart(chart, spot).x)) + by * (event.shiftKey ? 10 : 1) : chart.at.length - 1;
+  const first = Math.max(chart.at.findIndex(time => placeOf(chart, time) >= chart.x), 0);
+  tip.setAttribute("aria-live", "polite");
+  spot = { svg: chart.svg, time: chart.at[Math.max(first, Math.min(from, chart.at.length - 1))] };
+  point();
+}
+"##

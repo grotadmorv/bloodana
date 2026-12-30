@@ -20,7 +20,7 @@ priv fn joint_from(name: str) -> Joint {
 
 priv fn line_path(spots: [Spot], joint: Joint) -> str {
     if spots.is_empty() { return "" }
-    let path = "M${px(spots[0].x)} ${px(spots[0].y)}"
+    let path = "M${px1(spots[0].x)} ${px1(spots[0].y)}"
     push_joints(mut path, spots, joint)
     path
 }
@@ -28,8 +28,9 @@ priv fn line_path(spots: [Spot], joint: Joint) -> str {
 priv fn area_path(top: [Spot], base: [Spot], joint: Joint) -> str {
     if top.is_empty() || base.is_empty() { return "" }
     let path = line_path(top, joint)
-    let back = [base[base.len() - 1 - i] for i in 0..base.len()]
-    path.push("L${px(back[0].x)} ${px(back[0].y)}")
+    let whole = [base[base.len() - 1 - i] for i in 0..base.len()]
+    let back = if is_level(whole) { [whole[0], whole[whole.len() - 1]].to_vec() } else { whole }
+    path.push("L${px1(back[0].x)} ${px1(back[0].y)}")
     let returning: Joint = match joint {
         .StepBefore => .StepAfter
         .StepAfter => .StepBefore
@@ -45,13 +46,35 @@ priv fn push_joints(mut path: str, spots: [Spot], joint: Joint) {
         push_smooth(mut path, spots)
         return
     }
-    for i in 1..spots.len() {
-        match joint {
-            .StepBefore => path.push("V${px(spots[i].y)}H${px(spots[i].x)}")
-            .StepAfter => path.push("H${px(spots[i].x)}V${px(spots[i].y)}")
-            .Linear | .Smooth => path.push("L${px(spots[i].x)} ${px(spots[i].y)}")
-        }
+    if joint == .Linear || joint == .Smooth {
+        push_straight(mut path, spots)
+        return
     }
+    for i in 1..spots.len() {
+        if joint == .StepBefore { path.push("V${px1(spots[i].y)}H${px1(spots[i].x)}") } else { path.push("H${px1(spots[i].x)}V${px1(spots[i].y)}") }
+    }
+}
+
+priv fn push_straight(mut path: str, spots: [Spot]) {
+    for i in 1..spots.len() {
+        path.push(if i == 1 { "l" } else { "" })
+        push_step(mut path, tenths(spots[i].x) - tenths(spots[i - 1].x), i > 1)
+        push_step(mut path, tenths(spots[i].y) - tenths(spots[i - 1].y), true)
+    }
+}
+
+priv fn push_step(mut path: str, step: i64, follows: bool) {
+    let size = std.num.max(step, -step)
+    path.push(if step < 0 { "-" } else if follows && (size >= 10 || size == 0 || !ends_in_tenths(path)) { " " } else { "" })
+    if size >= 10 || size == 0 { path.push("${size / 10}") }
+    if size % 10 > 0 { path.push(".${size % 10}") }
+}
+
+priv fn ends_in_tenths(path: str) -> bool { path.len() > 1 && path.byte(path.len() - 2) == 46 }
+
+priv fn is_level(spots: [Spot]) -> bool {
+    for spot in spots { if spot.y != spots[0].y { return false } }
+    true
 }
 
 priv fn push_smooth(mut path: str, spots: [Spot]) {
@@ -60,7 +83,7 @@ priv fn push_smooth(mut path: str, spots: [Spot]) {
         let from = spots[i - 1]
         let to = spots[i]
         let third = (to.x - from.x) / 3.0
-        path.push("C${px(from.x + third)} ${px(from.y + third * slopes[i - 1])} ${px(to.x - third)} ${px(to.y - third * slopes[i])} ${px(to.x)} ${px(to.y)}")
+        path.push("C${px1(from.x + third)} ${px1(from.y + third * slopes[i - 1])} ${px1(to.x - third)} ${px1(to.y - third * slopes[i])} ${px1(to.x)} ${px1(to.y)}")
     }
 }
 

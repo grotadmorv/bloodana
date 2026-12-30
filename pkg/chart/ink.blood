@@ -2,11 +2,20 @@ namespace chart
 
 priv const FARTHEST_PIXEL: f64 = 100_000.0
 
-priv fn px(value: f64) -> str {
+priv fn px(value: f64) -> str { digits(value, 2) }
+
+priv fn px1(value: f64) -> str { digits(value, 1) }
+
+priv fn tenths(value: f64) -> i64 {
+    if std.f64.is_nan(value) { return 0 }
+    std.f64.round(std.f64.min(std.f64.max(value, -FARTHEST_PIXEL), FARTHEST_PIXEL) * 10.0).to_i64()
+}
+
+priv fn digits(value: f64, places: u8) -> str {
     if std.f64.is_nan(value) { return "0" }
     let held = std.f64.min(std.f64.max(value, -FARTHEST_PIXEL), FARTHEST_PIXEL)
     let text = ""
-    std.text.push_f64(mut text, held, 2)
+    std.text.push_f64(mut text, held, places)
     let end = text.len()
     while end > 1 && text.byte(end - 1) == 48 { end -= 1 }
     if text.byte(end - 1) == 46 { end -= 1 }

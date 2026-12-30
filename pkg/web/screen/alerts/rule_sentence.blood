@@ -1,0 +1,102 @@
+namespace web
+
+priv const MEASURES: [(str, str); 7] = [
+    ("last", "the last value"), ("mean", "the average"), ("max", "the highest value"), ("min", "the lowest value")
+    ("median", "the median"), ("sum", "the sum"), ("count", "the number of values")
+]
+
+priv fn is_sentence(rule: alerting.Rule) -> bool {
+    if rule.queries.len() != 3 || rule.recording.is_some() || rule.condition != rule.queries[2].query.ref_id { return false }
+    if rule.queries[0].query.operation.is_some() { return false }
+    let reduces = if rule.queries[1].query.operation is .Some(.Reduce { input: read, mode, .. }) { read == rule.queries[0].query.ref_id && mode == .Strict } else { false }
+    let compares = if rule.queries[2].query.operation is .Some(.Threshold { input: read, .. }) { read == rule.queries[1].query.ref_id && watched_limit(rule).is_some() } else { false }
+    reduces && compares
+}
+
+priv fn shows_all(visit: Visit, rule: alerting.Rule) -> bool {
+    visit.sent("step") == "all" || visit.sent("view") == "all" || !is_sentence(rule)
+}
+
+priv fn sentence_fields(visit: Visit, draft: Draft, preview: html.Html) -> html.Html needs { Reach } {
+    let rule = draft.rule
+    let configs = source.Gateway.sources()
+    let queries = questions(rule)
+    let reducer = if queries[1].operation is .Some(.Reduce { reducer, .. }) { reducer.name() } else { "last" }
+    let comparison = if queries[2].operation is .Some(.Threshold { condition, .. }) { test_name(condition) } else { "above" }
+    let limit = if watched_limit(rule) is .Some(found) { exact(found.1) } else { "0" }
+    let names = ["q$at.ref" for at in 0..3u64]
+    let tests = [choice(item.0, item.1) for item in TESTS if item.0 != "within" && item.0 != "outside"]
+    html"""
+        ${hidden("view", "sentence")}${rule_marks(rule)}${hidden("q", "3")}
+        ${hidden(names[0], queries[0].ref_id)}${hidden(names[1], queries[1].ref_id)}${hidden(names[2], queries[2].ref_id)}
+        ${hidden("q0.kind", "query")}${hidden("q0.format", format_name(queries[0].format))}${hidden("q0.options", setting_lines(queries[0].options))}
+        ${input("Name", "name", rule.name, required: true)}
+        ${select("Source", "q0.source", source_choices(configs, queries[0].source_uid), queries[0].source_uid)}
+        ${area("Query", "q0.text", queries[0].text, 2, help: query_help(configs, queries[0].source_uid))}
+        ${metric_buttons(menus_for(visit, queries, configs), queries[0], "q0")}
+        <div class="sentence" role="group" aria-label="When to alert">
+        <span>Alert when</span>${select_box("q1.reducer", "aria-label='Measure'", pairs_to_choices(MEASURES), [reducer])}
+        ${select_box("q2.test", "aria-label='Comparison'", tests, [comparison])}
+        <input name="q2.low" value="$limit" inputmode="decimal" aria-label="Limit" size="8">
+        <span>for</span><input name="pending" value="${window.show_duration(rule.pending_ms)}" aria-label="Pending period" size="5"><span>then notify</span>
+        ${select_box("contact", "aria-label='Contact point'", contact_choices(contact_names()), [direct_contact(rule)])}
+        </div>
+        <p class="quiet">Checked every ${window.show_duration(draft.every_ms)}${kept_in(visit, rule)}.</p>
+        $preview
+        """
+}
+
+priv fn kept_in(visit: Visit, rule: alerting.Rule) -> str needs { dashboard.Store } {
+    let wanted = folder_of(rule)
+    for item in folder_choices(visit) { if !wanted.is_empty() && item.value == wanted { return ", saved in the folder ${item.label}" } }
+    ""
+}
+
+priv fn test_name(condition: expression.Condition) -> str {
+    match condition {
+        .Above { .. } => "above"
+        .Below { .. } => "below"
+        .AtLeast { .. } => "atleast"
+        .AtMost { .. } => "atmost"
+        .EqualTo { .. } => "equal"
+        .DifferentFrom { .. } => "different"
+        .Within { .. } => "within"
+        .Outside { .. } => "outside"
+    }
+}
+
+priv fn rule_marks(rule: alerting.Rule) -> html.Html {
+    html"${hidden("uid", rule.uid)}${hidden("board", rule.annotations.get(alerting.DASHBOARD_UID) ?? "")}${hidden("panel", rule.annotations.get(alerting.PANEL_ID) ?? "")}"
+}
+
+priv fn contact_names() -> Vec<str> needs { watch.Board } { [point.name.clone() for point in watch.Board.read().setup.contacts] }
+
+priv fn contact_choices(names: [str]) -> Vec<Choice> { after(choice("", "Follow the notification policies"), [choice(name, name) for name in names]) }
+
+priv fn direct_contact(rule: alerting.Rule) -> str { if rule.direct is .Some(direct) { direct.contact.clone() ?? "" } else { "" } }
+
+priv fn verdict(rule: alerting.Rule, readings: [alerting.Reading]) -> str {
+    if readings.is_empty() { return "The query returns nothing now, so there is nothing to compare." }
+    let firing = [reading.labels.len() for reading in readings if is_over(reading)].len()
+    if readings.len() > 1 { return if firing == 0 { "Would not fire: none of the ${readings.len()} series crosses the limit." } else { "Would fire: $firing of ${readings.len()} series cross the limit." } }
+    let start = if firing > 0 { "Would fire" } else { "Would not fire" }
+    let .Some(found) = watched_limit(rule) else { return "$start." }
+    "$start: the value is ${reading_value(rule, readings[0])}, the limit is ${display.show_number(found.1, .None)}."
+}
+
+priv fn reading_value(rule: alerting.Rule, reading: alerting.Reading) -> str {
+    if watched_limit(rule) is .Some(found) {
+        for measure in reading.measures { if measure.ref_id == found.0 { return display.show_number(measure.value, .None) } }
+    }
+    alerting.value_text(reading.measures)
+}
+
+priv fn is_over(reading: alerting.Reading) -> bool { if reading.value is .Some(value) { value != 0.0 && value == value } else { false } }
+
+priv fn silence_of(visit: Visit, rule: alerting.Rule) -> str needs { source.Gateway, std.sys.Clock } {
+    if (try alerting.Rule { uid: "preview", name: "preview", ..rule.clone() }.check()).is_err() { return "" }
+    match watch.preview_rule(rule) {
+        .Failed { reason } => "The query fails now: $reason"
+        .Readings { readings } => if readings.is_empty() { std.text.join(after("The query returns nothing now, so this rule would not fire.", local_hint(visit, questions(rule))), " ") } else { "" }
+    }
+}

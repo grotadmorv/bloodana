@@ -1,0 +1,76 @@
+namespace web
+
+priv fn short_form(step: str, query: str) -> Vec<(str, str)> {
+    [
+        ("view", "sentence"), ("q", "3"), ("q0.ref", "A"), ("q1.ref", "B"), ("q2.ref", "C"), ("name", "Too hot"), ("q0.source", "main"), ("q0.text", query.clone())
+        ("q0.kind", "query"), ("q0.options", "min_step = 15s"), ("q1.reducer", "mean"), ("q2.test", "above"), ("q2.low", "10"), ("pending", "2m"), ("contact", "Default email"), ("step", step.clone())
+    ]
+}
+
+test "one sentence makes a whole rule" {
+    provide { House } {
+        let boss = admin()?
+        let page = body_of(see(boss, "/alerts/new?source=main&q=speed"))
+        assert page.contains("Alert when") && page.contains("All settings") && !page.contains("Keep firing for")
+        assert page.contains("Would fire: the value is 42, the limit is 0.")
+        assert goes_to(send(boss, "/alerts/rules", short_form("save", "speed"))).starts_with("/alerts")
+        let rule = watch.Board.read().setup.rules()[0]
+        assert rule.pending_ms == 120_000 && rule.condition == "C" && rule.queries.len() == 3
+        assert rule.queries[0].query.options.lookup("min_step") == .Some("15s")
+        assert rule.queries[1].query.operation == .Some(.Reduce { input: "A", reducer: .Mean, mode: .Strict })
+        assert rule.queries[2].query.operation == .Some(.Threshold { input: "B", condition: .Above { limit: 10.0 } })
+        assert direct_contact(rule) == "Default email"
+    }
+}
+
+test "the full form opens with what was typed, and stays open" {
+    provide { House } {
+        let boss = admin()?
+        let all = body_of(send(boss, "/alerts/rules", short_form("all", "speed")))
+        assert all.contains("Keep firing for") && all.contains("value='Too hot'") && all.contains("speed</textarea>")
+        assert body_of(send(boss, "/alerts/rules", rule_form("preview"))).contains("Alert when")
+        let kept = rule_form("preview")
+        kept.push(("view", "all"))
+        assert body_of(send(boss, "/alerts/rules", kept)).contains("Keep firing for")
+        assert watch.Board.read().setup.rules().is_empty()
+    }
+}
+
+test "a rule that sees nothing is saved only after a second yes" {
+    provide { House } {
+        let boss = admin()?
+        for item in [("empty", "returns nothing now"), ("fail", "The query fails now")] {
+            let asked = send(boss, "/alerts/rules", short_form("save", item.0))
+            assert asked.status == 200
+            assert body_of(asked).contains(item.1) && body_of(asked).contains("Save anyway")
+            assert watch.Board.read().setup.rules().is_empty()
+        }
+        assert goes_to(send(boss, "/alerts/rules", short_form("save anyway", "empty"))).starts_with("/alerts")
+        assert watch.Board.read().setup.rules().len() == 1
+        assert send(member("guest", .Viewer)?, "/alerts/rules", short_form("save anyway", "speed")).status == 403
+        assert watch.Board.read().setup.rules().len() == 1
+    }
+}
+
+test "a panel page and explore lead to a new rule only for who may make one" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        let guest = member("guest", .Viewer)?
+        for path in ["/d/one/panels/1", "/explore?source=main&q=speed"] {
+            assert "$path ${body_of(see(boss, path)).contains("/alerts/new?")}" == "$path true"
+            assert "$path ${body_of(see(guest, path)).contains("/alerts/new?")}" == "$path false"
+        }
+    }
+}
+
+test "the verdict gives the value and the limit, or says there is nothing" {
+    let rule = alerting.Rule.new("one", "One", "")
+    let threshold = source.Query { operation: .Some(.Threshold { input: "B", condition: .Above { limit: 5.0 } }), ..source.Query.new("C", "", "") }
+    rule.condition = "C"
+    rule.queries = [alerting.RuleQuery { query: threshold, from_ms: 0, to_ms: 0 }]
+    let calm = alerting.Reading { labels: frame.Labels.empty(), value: .Some(0.0), measures: [alerting.Measure { ref_id: "B", labels: frame.Labels.empty(), value: 4.32 }] }
+    assert verdict(rule, [calm.clone()]) == "Would not fire: the value is 4.32, the limit is 5."
+    assert verdict(rule, [calm.clone(), alerting.Reading { value: .Some(1.0), ..calm }]) == "Would fire: 1 of 2 series cross the limit."
+    assert verdict(rule, []).contains("returns nothing")
+}

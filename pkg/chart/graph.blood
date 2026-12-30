@@ -1,0 +1,140 @@
+namespace chart
+
+priv struct Graph {
+    panel: dashboard.Panel
+    view: dashboard.View
+    lines: Vec<Line>
+    left_out: u64
+    across: Across
+    notes: Vec<Note>
+}
+
+priv fn draw_graph(graph: Graph, candles: Option<Candles>) -> html.Html {
+    let options = graph.panel.options
+    let whole = view_area(graph.view)
+    let legend = legend_for(options, line_entries(graph.lines, options), legend_headings(options), whole, "list")
+    let room = drawing_room(legend, whole)
+    let scene = scene_for(graph, room)
+    let out = sheet(graph.panel, legend, room, summary_of(graph))
+    open(mut out, "defs", [])
+    write_blends(mut out, [line.paint.clone() for line in graph.lines])
+    close(mut out, "defs")
+    for axis in scene.axes { write_threshold_areas(mut out, scene.area, axis) }
+    write_grid(mut out, scene.area, scene.axes)
+    write_across(mut out, graph, scene)
+    open_clip(mut out, scene.area)
+    if candles is .Some(known) { write_candles(mut out, scene, known) }
+    for i in 0..scene.tracks.len() {
+        let track = scene.tracks[i]
+        write_track(mut out, Brush {
+            id: "ch${graph.panel.id}-$i", area: scene.area, across: scene.across, axis: scene.axes[scene.axis_of[track.line]].clone()
+            line: scene.lines[track.line].clone(), track: track.clone()
+        })
+    }
+    close(mut out, "svg")
+    for axis in scene.axes { write_threshold_lines(mut out, scene.area, axis) }
+    write_axes(mut out, scene.area, scene.axes)
+    write_notes(mut out, scene, graph.notes, options, graph.view.offset_minutes)
+    let anchors = anchors_for(scene)
+    write_bands(mut out, scene, [head_of(graph, anchor) for anchor in anchors], anchors, options)
+    if graph.left_out > 0 { text_at(mut out, right_of(scene.area) - 4.0, scene.area.y + 12.0, "ch-end ch-halo", "${graph.left_out} more series not drawn") }
+    sealed(move out, legend)
+}
+
+priv fn summary_of(graph: Graph) -> str {
+    let names = [line.title.clone() for line in graph.lines]
+    let first = names.slice(0, std.num.min(names.len(), 5))
+    "${counted(names.len(), "series", "series")}, ${shortened(std.text.join(first, ", "), 200)}"
+}
+
+priv fn head_of(graph: Graph, anchor: f64) -> str {
+    if graph.across == .Time {
+        let step = std.num.max(graph.view.range.to_ms / 2_000 - graph.view.range.from_ms / 2_000, 1)
+        return full_time(anchor.to_i64(), graph.view.offset_minutes, step)
+    }
+    display.Unit.find(choice(graph.panel.options, "x_unit", "none")).show(anchor, .None)
+}
+
+priv fn scene_for(graph: Graph, room: Area) -> Scene {
+    let across = across_scale(graph)
+    let tracks = stacked(graph.lines)
+    let zones = offsets_from(graph.panel.options, graph.view.offset_minutes)
+    let foot: f64 = if room.h < 70.0 || !flag(graph.panel.options, "x_axis", true) { 4.0 } else { 8.0 + 14.0 * zones.len().to_f64() }
+    let axes: Vec<Axis> = []
+    let axis_of: Vec<u64> = []
+    let sides = sides_for(graph.lines)
+    for i in 0..graph.lines.len() {
+        let key = "${sides[i]}|${axis_key(graph.lines[i])}"
+        let found: Option<u64> = .None
+        for at in 0..axes.len() { if axes[at].key == key { found = .Some(at) } }
+        if found is .Some(at) {
+            axis_of.push(at)
+            continue
+        }
+        let members = [j for j in 0..graph.lines.len() if "${sides[j]}|${axis_key(graph.lines[j])}" == key]
+        let axis = member_axis(graph.lines, tracks, members, if room.w < 140.0 { "hidden" } else { sides[i] }, across, room.h - foot - 10.0)
+        axis.key = key
+        axis_of.push(axes.len())
+        axes.push(axis)
+    }
+    let left: f64 = 6.0
+    let right: f64 = 16.0
+    for axis in axes { if axis.side == "left" { left = left + axis.width } else { right = right + axis.width } }
+    let area = inset(room, std.f64.min(left, room.w * 0.45), 10.0, std.f64.min(right, room.w * 0.45), foot)
+    for track in mut tracks { hide_refused(mut track, axes[axis_of[track.line]].scale.curve) }
+    Scene { room, area, across, lines: graph.lines.clone(), tracks, axes, axis_of }
+}
+
+priv fn hide_refused(mut track: Track, curve: Curve) {
+    for row in 0..track.tops.len() {
+        if track.tops[row] is .Some(value) { if !accepts(curve, value) { track.tops[row] = .None } }
+    }
+}
+
+priv fn member_axis(lines: [Line], tracks: [Track], members: [u64], side: str, across: Scale, height: f64) -> Axis {
+    let first = lines[members[0]]
+    let curve = curve_from(first.settings)
+    let data = no_extent()
+    let from_zero = false
+    let percent = false
+    let wanted = members.to_vec()
+    for track in tracks {
+        if !wanted.contains(track.line) { continue }
+        let line = lines[track.line]
+        if choice(line.settings, "draw", "lines") == "bars" || !stack_key(line).is_empty() { from_zero = true }
+        percent = percent || track.percent
+        for row in 0..track.xs.len() {
+            if track.xs[row] < across.low || track.xs[row] > across.high { continue }
+            if track.tops[row] is .Some(value) { if accepts(curve, value) { data = widened(data, value) } }
+        }
+    }
+    axis_for(first, side, data, from_zero, percent, height)
+}
+
+priv fn across_scale(graph: Graph) -> Scale {
+    if graph.across == .Time { return time_scale(graph.view.range) }
+    let extent = no_extent()
+    for line in graph.lines {
+        for i in 0..line.xs.len() { if line.values[i].is_some() { extent = widened(extent, line.xs[i]) } }
+    }
+    let options = graph.panel.options
+    exact_scale(extent, number(options, "x_min"), number(options, "x_max"))
+}
+
+priv fn time_scale(range: window.TimeRange) -> Scale {
+    let low = range.from_ms.to_f64()
+    Scale { curve: .Linear, low, high: std.f64.max(range.to_ms.to_f64(), low + 1.0) }
+}
+
+priv fn write_across(mut out: str, graph: Graph, scene: Scene) {
+    if scene.room.h < 70.0 || !flag(graph.panel.options, "x_axis", true) { return }
+    if graph.across == .Time {
+        let zones = offsets_from(graph.panel.options, graph.view.offset_minutes)
+        write_time_axis(mut out, scene.area, graph.view.range, scene.across, zones, choice(graph.panel.options, "x_grid", "off") == "on")
+        return
+    }
+    let count = std.f64.min(std.f64.max(std.f64.floor(scene.area.w / 90.0), 2.0), 20.0).to_u64()
+    let style = display.Style.plain()
+    style.unit = choice(graph.panel.options, "x_unit", "none")
+    write_number_axis(mut out, scene.area, axis_from("", "hidden", graph.panel.options, style, scene.across, ticks_of(scene.across, count, false), slot_tint(0)))
+}

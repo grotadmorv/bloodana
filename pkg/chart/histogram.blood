@@ -1,0 +1,135 @@
+namespace chart
+
+priv const MOST_BUCKETS: f64 = 2_000.0
+
+priv struct Buckets {
+    edges: Vec<(f64, f64)>
+    lines: Vec<Line>
+}
+
+priv fn draw_histogram(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> html.Html {
+    let options = panel.options
+    let found = ready_buckets(panel, tables) ?? counted_buckets(panel, tables)
+    if found.edges.is_empty() || found.lines.is_empty() { return notice(panel, "No data") }
+    let whole = view_area(view)
+    let legend = legend_for(options, line_entries(found.lines, options), legend_headings(options), whole, "list")
+    let room = drawing_room(legend, whole)
+    let tracks = stacked(found.lines)
+    let measured = value_axes(found.lines, tracks, room.h - 40.0, false)
+    let left: f64 = 6.0
+    let right: f64 = 20.0
+    for axis in measured.axes { if axis.side == "left" { left = left + axis.width } else { right = right + axis.width } }
+    let area = inset(room, std.f64.min(left, room.w * 0.45), 16.0, std.f64.min(right, room.w * 0.45), 22.0)
+    let across = exact_scale(Extent { low: found.edges[0].0, high: found.edges[found.edges.len() - 1].1 }, .None, .None)
+    let slots: Vec<Slot> = []
+    let heads: Vec<str> = []
+    let unit = display.Unit.find(choice(options, "x_unit", panel.style.unit))
+    for edge in found.edges {
+        let start = x_in(area, across, edge.0)
+        let size = std.f64.max(x_in(area, across, edge.1) - start, 0.5)
+        slots.push(Slot { start: start + std.f64.min(size * 0.05, 1.0), size: size - std.f64.min(size * 0.1, 2.0) })
+        heads.push("${unit.show(edge.0, panel.style.decimals)} – ${unit.show(edge.1, panel.style.decimals)}")
+    }
+    let columns = Columns {
+        room, area, upright: true, lines: found.lines.clone(), tracks, axes: measured.axes.clone(), axis_of: measured.axis_of.clone(), slots, heads
+        options: options.clone(), id: "ch${panel.id}", group: 1.0, bar: 1.0, fill: 80.0
+    }
+    let out = sheet(panel, legend, room, "${counted(found.edges.len(), "bucket", "buckets")}, ${counted(found.lines.len(), "series", "series")}")
+    open(mut out, "defs", [])
+    write_blends(mut out, [line.paint.clone() for line in found.lines])
+    close(mut out, "defs")
+    write_grid(mut out, area, columns.axes)
+    let hits = write_columns(mut out, columns)
+    write_axes(mut out, area, columns.axes)
+    let style = display.Style.plain()
+    style.unit = choice(options, "x_unit", panel.style.unit)
+    let count = std.f64.min(std.f64.max(std.f64.floor(area.w / 80.0), 2.0), 20.0).to_u64()
+    write_number_axis(mut out, area, axis_from("", "hidden", options, style, across, ticks_of(across, count, false), slot_tint(0)))
+    write_column_hits(mut out, columns, hits)
+    sealed(move out, legend)
+}
+
+priv fn ready_buckets(panel: dashboard.Panel, tables: [frame.Table]) -> Option<Buckets> {
+    for table in tables {
+        let .Some(starts) = either(table.field("xMin"), table.field("BucketMin")) else { continue }
+        let .Some(ends) = either(table.field("xMax"), table.field("BucketMax")) else { continue }
+        let rows: Vec<u64> = []
+        let edges: Vec<(f64, f64)> = []
+        for row in 0..std.num.min(table.rows(), MOST_BUCKETS.to_u64()) {
+            let low = finite(starts.cell(row).as_number()) ?? 0.0
+            let high = finite(ends.cell(row).as_number()) ?? low
+            if high <= low || (!edges.is_empty() && low < edges[edges.len() - 1].0) { continue }
+            rows.push(row)
+            edges.push((low, high))
+        }
+        let picked = table.pick_rows(rows)
+        let fields = [field.clone() for field in picked.fields if field.name != starts.name && field.name != ends.name && field.kind == .Number]
+        return .Some(Buckets { edges, lines: count_lines(panel, table, fields) })
+    }
+    .None
+}
+
+priv fn counted_buckets(panel: dashboard.Panel, tables: [frame.Table]) -> Buckets {
+    let options = panel.options
+    let samples: Vec<Vec<f64>> = []
+    let sources: Vec<frame.Field> = []
+    let extent = no_extent()
+    let combine = flag(options, "combine", false)
+    for table in tables {
+        for field in table.fields {
+            if field.kind != .Number || hidden_in(settings_for(panel, table, field), "viz") || samples.len() >= MOST_LINES { continue }
+            let numbers: Vec<f64> = []
+            for value in field.numbers() { if finite(value) is .Some(x) { numbers.push(x) } }
+            for x in numbers { extent = widened(extent, x) }
+            if combine && !samples.is_empty() {
+                for x in numbers { samples[0].push(x) }
+                continue
+            }
+            samples.push(numbers)
+            sources.push(if combine { frame.Field.new("Count", .Number, []) } else { frame.Field { cells: [], ..field.clone() } })
+        }
+    }
+    if is_nothing(extent) { return Buckets { edges: [], lines: [] } }
+    let size = bucket_size(options, extent)
+    let offset = number(options, "bucket_offset") ?? 0.0
+    let first = std.f64.floor((extent.low - offset) / size)
+    let last = std.f64.min(std.f64.floor((extent.high - offset) / size), first + MOST_BUCKETS)
+    let count = std.f64.max(last - first, 0.0).to_u64() + 1
+    let edges = [((first + i.to_f64()) * size + offset, (first + i.to_f64() + 1.0) * size + offset) for i in 0..count]
+    let fields: Vec<frame.Field> = []
+    for i in 0..samples.len() {
+        let counts = Vec.filled<f64>(count, 0.0)
+        for x in samples[i] {
+            let at = std.f64.min(std.f64.max(std.f64.floor((x - offset) / size) - first, 0.0), last - first).to_u64()
+            counts[at] = counts[at] + 1.0
+        }
+        fields.push(frame.Field { cells: [frame.Cell.Number { value } for value in counts], ..sources[i].clone() })
+    }
+    Buckets { edges, lines: count_lines(panel, frame.Table.new("", []), fields) }
+}
+
+priv fn bucket_size(options: Map<str, str>, extent: Extent) -> f64 {
+    let kept = spread(extent, .Linear)
+    let least = (kept.high / 4.0 - kept.low / 4.0) / MOST_BUCKETS * 4.0
+    if number(options, "bucket_size") is .Some(size) { if size > 0.0 { return std.f64.max(size, least) } }
+    std.f64.max(nice_step(kept.low, kept.high, number_in(options, "bucket_count", 30.0, 1.0, 1_000.0).to_u64(), false), least)
+}
+
+priv fn count_lines(panel: dashboard.Panel, table: frame.Table, fields: [frame.Field]) -> Vec<Line> {
+    let plain = panel.clone()
+    plain.style.unit = "none"
+    plain.style.low = .None
+    plain.style.high = .None
+    let lines: Vec<Line> = []
+    for i in 0..std.num.min(fields.len(), MOST_LINES) {
+        let points = [Point { x: row.to_f64(), y: finite(fields[i].cells[row].as_number()) } for row in 0..fields[i].cells.len()]
+        let settings = settings_for(panel, table, fields[i])
+        settings.insert("unit", "none")
+        settings.insert("min", "")
+        settings.insert("max", "")
+        settings.insert("draw", "bars")
+        if choice(settings, "values", "").is_empty() { settings.insert("values", "never") }
+        lines.push(line_from(plain, fields[i], settings, i, points))
+    }
+    lines
+}

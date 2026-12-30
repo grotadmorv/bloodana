@@ -1,0 +1,190 @@
+namespace chart
+
+priv struct Shading {
+    mode: str
+    stops: Vec<str>
+    tint: Tint
+    low: f64
+    high: f64
+    steps: f64
+    exponent: f64
+    reversed: bool
+}
+
+priv fn draw_heatmap(panel: dashboard.Panel, tables: [frame.Table], annotations: [dashboard.Annotation], view: dashboard.View) -> html.Html {
+    let options = panel.options
+    let whole = view_area(view)
+    let heat = heat_from(panel, tables, view, whole)
+    if heat.cells.is_empty() { return notice(panel, "No data") }
+    let shading = shading_for(options, heat)
+    let has_key = choice(options, "legend", "list") != "hidden"
+    let beside = choice(options, "legend_place", "bottom") == "right"
+    let room = if !has_key { whole } else if beside { Area { w: whole.w * 0.88, ..whole } } else { Area { h: whole.h - 30.0, ..whole } }
+    let axis = heat_axis(panel, heat, room.h - 32.0)
+    let zones = offsets_from(options, view.offset_minutes)
+    let on_right = axis.side == "right"
+    let area = inset(room, if on_right { 6.0 } else { 6.0 + axis.width }, 10.0, if on_right { 10.0 + axis.width } else { 16.0 }, 8.0 + 14.0 * zones.len().to_f64())
+    let across = time_scale(view.range)
+    let legend = legend_for(options, [], [], whole, "hidden")
+    let out = sheet(panel, legend, whole, "heatmap of ${counted(heat.cells.len(), "cell", "cells")}")
+    open(mut out, "defs", [])
+    if shading.mode != "opacity" { write_blends(mut out, [.Blend { stops: shading.stops.clone() }]) }
+    close(mut out, "defs")
+    write_time_axis(mut out, area, view.range, across, zones, false)
+    write_heat_axis(mut out, area, axis, heat, options)
+    let hits = write_heat_cells(mut out, panel, view, area, across, axis, heat, shading)
+    write_notes(mut out, bare_scene(room, area, across), notes_for(panel, annotations, view.range), options, view.offset_minutes)
+    if has_key { write_color_key(mut out, panel, whole, beside, shading) }
+    write_hits(mut out, room, hits, "ch-band", options)
+    sealed(move out, legend)
+}
+
+priv fn heat_axis(panel: dashboard.Panel, heat: Heat, height: f64) -> Axis {
+    let options = panel.options
+    let side = choice(options, "axis", "left")
+    if side != "right" && side != "hidden" { side = "left" }
+    let style = panel.style.clone()
+    if !heat.names.is_empty() {
+        let scale = Scale { curve: .Linear, low: 0.0, high: heat.names.len().to_f64() }
+        let axis = axis_from("", side, options, style, scale, [], slot_tint(0))
+        let widest: f64 = 0.0
+        for name in heat.names { widest = std.f64.max(widest, text_width(name, TICK_SIZE)) }
+        if side != "hidden" { axis.width = number_in(options, "axis_width", widest + 10.0, 0.0, 400.0) }
+        return axis
+    }
+    let curve = bucket_curve(options)
+    let low = hard(style.low, curve) ?? heat.data.low
+    let high = hard(style.high, curve) ?? heat.data.high
+    let kept = if low < high { Extent { low, high } } else { spread(heat.data, curve) }
+    let scale = Scale { curve, low: kept.low, high: kept.high }
+    let count = std.f64.min(std.f64.max(std.f64.floor(height / 42.0), 2.0), 12.0).to_u64()
+    axis_from("", side, options, style, scale, ticks_of(scale, count, is_binary(style.unit)), slot_tint(0))
+}
+
+priv fn write_heat_axis(mut out: str, area: Area, axis: Axis, heat: Heat, options: Map<str, str>) {
+    if axis.side == "hidden" { return }
+    let on_left = axis.side == "left"
+    let edge = if on_left { area.x } else { right_of(area) }
+    if heat.names.is_empty() {
+        let shown = axis_from("", axis.side, options, axis.style, axis.scale, axis.ticks, axis.tint)
+        if flag(options, "reverse", false) { shown.ticks = [mirrored(axis.scale, tick) for tick in axis.ticks] }
+        write_axis(mut out, area, shown, edge, on_left)
+        return
+    }
+    let count = heat.names.len()
+    let step = area.h / count.to_f64()
+    let stride = std.f64.max(std.f64.ceil(13.0 / step), 1.0).to_u64()
+    let shift: f64 = match choice(options, "tick_align", "auto") {
+        "top" => 1.0
+        "bottom" => 0.0
+        "middle" => 0.5
+        _ => if bucket_bound(heat.names[0]).is_some() { 1.0 } else { 0.5 }
+    }
+    open(mut out, "g", [("class", "ch-axis")])
+    for i in 0..count {
+        if i % stride != 0 { continue }
+        let share = (i.to_f64() + shift) / count.to_f64()
+        let y = area.y + area.h * if flag(options, "reverse", false) { share } else { 1.0 - share }
+        text_at(mut out, if on_left { edge - 6.0 } else { edge + 6.0 }, y + 4.0, if on_left { "ch-end" } else { "ch-start" }, heat.names[i])
+    }
+    close(mut out, "g")
+}
+
+priv fn mirrored(scale: Scale, value: f64) -> f64 { value_at(scale, 1.0 - share_in(scale, value)) }
+
+priv fn shading_for(options: Map<str, str>, heat: Heat) -> Shading {
+    let counts = no_extent()
+    for cell in heat.cells { counts = widened(counts, cell.count) }
+    let stops = scheme_stops(choice(options, "color_scheme", "oranges"))
+    let low = number(options, "color_min") ?? std.f64.min(counts.low, 0.0)
+    let high = number(options, "color_max") ?? counts.high
+    Shading {
+        mode: choice(options, "color_mode", "scheme"), stops: if stops.is_empty() { scheme_stops("oranges") } else { stops }
+        tint: named_tint(choice(options, "color", "orange")) ?? slot_tint(0), low, high: if high > low { high } else { low + 1.0 }
+        steps: std.f64.round(number_in(options, "color_steps", 64.0, 1.0, 128.0))
+        exponent: if choice(options, "color_scale", "exponential") == "linear" { 1.0 } else { number_in(options, "exponent", 0.5, 0.01, 10.0) }
+        reversed: flag(options, "color_reverse", false)
+    }
+}
+
+priv fn shade_of(shading: Shading, count: f64) -> (Tint, f64) {
+    let share = display.share_of(count, shading.low, shading.high)
+    if shading.mode == "opacity" { return (shading.tint.clone(), stepped(std.f64.pow(share, shading.exponent), shading.steps)) }
+    let placed = stepped(share, shading.steps)
+    (blend_tint(shading.stops, if shading.reversed { 1.0 - placed } else { placed }), 1.0)
+}
+
+priv fn stepped(share: f64, steps: f64) -> f64 {
+    if steps < 2.0 { return 1.0 }
+    std.f64.min(std.f64.floor(share * steps) / (steps - 1.0), 1.0)
+}
+
+priv fn write_heat_cells(
+    mut out: str, panel: dashboard.Panel, view: dashboard.View, area: Area, across: Scale, axis: Axis, heat: Heat, shading: Shading
+) -> Vec<Hit> {
+    let options = panel.options
+    let gap = number_in(options, "cell_gap", 1.0, 0.0, 25.0)
+    let hide_low = number(options, "hide_below") ?? 0.0
+    let hide_high = number(options, "hide_above") ?? std.f64.INFINITY
+    let reverse = flag(options, "reverse", false)
+    let hits: Vec<Hit> = []
+    let unit = display.Unit.find(choice(options, "cell_unit", "none"))
+    let axis_unit = display.Unit.find(axis.style.unit)
+    let value_name = choice(options, "value_name", "Count")
+    for cell in heat.cells {
+        if cell.count <= hide_low || cell.count >= hide_high { continue }
+        let left = std.f64.max(x_in(area, across, cell.left), area.x)
+        let right = std.f64.min(x_in(area, across, cell.right), right_of(area))
+        let low = share_in(axis.scale, cell.low)
+        let high = share_in(axis.scale, cell.high)
+        if right - left <= 0.0 || high <= 0.0 || low >= 1.0 { continue }
+        let top = area.y + area.h * std.f64.max(if reverse { low } else { 1.0 - high }, 0.0)
+        let bottom = area.y + area.h * std.f64.min(if reverse { high } else { 1.0 - low }, 1.0)
+        let (tint, opacity) = shade_of(shading, cell.count)
+        let shown = unit.show(cell.count, number_decimals(options))
+        let bucket = if heat.names.is_empty() { "${axis_unit.show(cell.low, axis.style.decimals)} – ${axis_unit.show(cell.high, axis.style.decimals)}" } else { heat.names[std.num.min(cell.low.to_u64(), heat.names.len() - 1)].clone() }
+        let head = full_time(cell.left.to_i64(), view.offset_minutes, window.SECOND)
+        let block = Area { x: left, y: top, w: std.f64.max(right - left - gap, 0.5), h: std.f64.max(bottom - top - gap, 0.5) }
+        leaf(mut out, "rect", [
+            ("x", px(block.x)), ("y", px(block.y)), ("width", px(block.w)), ("height", px(block.h)), ("class", tint.class.clone())
+            ("fill", tint.ink.clone()), ("fill-opacity", if opacity < 1.0 { px(opacity) } else { "" })
+        ])
+        hits.push(Hit { area: block, round: false, head, rows: [TipRow { tint, name: "$value_name in $bucket", value: shown, rank: cell.count }] })
+    }
+    hits
+}
+
+priv fn number_decimals(options: Map<str, str>) -> Option<u8> {
+    let .Some(count) = number(options, "cell_decimals") else { return .None }
+    .Some(std.f64.min(std.f64.max(count, 0.0), 15.0).to_u8())
+}
+
+priv fn write_color_key(mut out: str, panel: dashboard.Panel, whole: Area, beside: bool, shading: Shading) {
+    let options = panel.options
+    let count = std.f64.min(shading.steps, 32.0)
+    let unit = display.Unit.find(choice(options, "cell_unit", "none"))
+    let low = unit.show(shading.low, number_decimals(options))
+    let high = unit.show(shading.high, number_decimals(options))
+    let long = if beside { whole.h * 0.6 } else { std.f64.min(whole.w * 0.4, 220.0) }
+    let x = if beside { whole.w * 0.9 } else { 8.0 + text_width(low, TICK_SIZE) + 6.0 }
+    let y = if beside { whole.h * 0.2 } else { whole.h - 14.0 }
+    open(mut out, "g", [("class", "ch-axis")])
+    for i in 0..count.to_u64() {
+        let share = (i.to_f64() + 0.5) / count
+        let (tint, opacity) = shade_of(shading, shading.low + (shading.high - shading.low) * share)
+        let size = long / count
+        let place = i.to_f64() * size
+        leaf(mut out, "rect", [
+            ("x", px(if beside { x } else { x + place })), ("y", px(if beside { y + long - place - size } else { y })), ("width", px(if beside { 10.0 } else { size + 0.3 }))
+            ("height", px(if beside { size + 0.3 } else { 8.0 })), ("class", tint.class), ("fill", tint.ink), ("fill-opacity", px(opacity))
+        ])
+    }
+    if beside {
+        text_at(mut out, x, y + long + 14.0, "ch-start", low)
+        text_at(mut out, x, y - 6.0, "ch-start", high)
+    } else {
+        text_at(mut out, x - 6.0, y + 8.0, "ch-end", low)
+        text_at(mut out, x + long + 6.0, y + 8.0, "ch-start", high)
+    }
+    close(mut out, "g")
+}

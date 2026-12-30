@@ -1,0 +1,72 @@
+namespace chart
+
+priv const LARGEST: f64 = 1.0e300
+priv const SMALLEST: f64 = 1.0e-300
+priv const FARTHEST_SHARE: f64 = 50.0
+
+@derive(Copy, Eq, Show)
+priv enum Curve {
+    Linear
+    Log { base: f64 }
+    SymLog { base: f64, threshold: f64 }
+}
+
+@derive(Copy, Eq, Show)
+priv struct Scale {
+    curve: Curve
+    low: f64
+    high: f64
+}
+
+priv fn curve_from(settings: Map<str, str>) -> Curve {
+    let base: f64 = if number_in(settings, "log_base", 10.0, 2.0, 10.0) == 2.0 { 2.0 } else { 10.0 }
+    match choice(settings, "scale", "linear") {
+        "log2" => .Log { base: 2.0 }
+        "log10" | "log" => .Log { base }
+        "symlog" => .SymLog { base, threshold: number_in(settings, "linear_threshold", 1.0, 1.0e-12, 1.0e12) }
+        _ => .Linear
+    }
+}
+
+priv fn accepts(curve: Curve, value: f64) -> bool {
+    std.f64.is_finite(value) && (value >= SMALLEST || !(curve is .Log { .. }))
+}
+
+priv fn forward(curve: Curve, value: f64) -> f64 {
+    match curve {
+        .Linear => held(value) / 4.0
+        .Log { base } => if value > 0.0 { std.f64.ln(value) / std.f64.ln(base) } else { -400.0 }
+        .SymLog { base, threshold } => {
+            let size = std.f64.abs(value) / threshold
+            if size <= 1.0 { return value / threshold }
+            std.f64.copysign(1.0 + std.f64.ln(std.f64.min(size, LARGEST)) / std.f64.ln(base), value)
+        }
+    }
+}
+
+priv fn backward(curve: Curve, place: f64) -> f64 {
+    match curve {
+        .Linear => place * 4.0
+        .Log { base } => std.f64.pow(base, place)
+        .SymLog { base, threshold } => {
+            let size = std.f64.abs(place)
+            if size <= 1.0 { return place * threshold }
+            std.f64.copysign(threshold * std.f64.pow(base, size - 1.0), place)
+        }
+    }
+}
+
+priv fn share_in(scale: Scale, value: f64) -> f64 {
+    let start = forward(scale.curve, scale.low)
+    let span = forward(scale.curve, scale.high) - start
+    if span <= 0.0 { return 0.5 }
+    let share = (forward(scale.curve, value) - start) / span
+    std.f64.min(std.f64.max(share, -FARTHEST_SHARE), FARTHEST_SHARE)
+}
+
+priv fn value_at(scale: Scale, share: f64) -> f64 {
+    let start = forward(scale.curve, scale.low)
+    backward(scale.curve, start + (forward(scale.curve, scale.high) - start) * share)
+}
+
+priv fn held(value: f64) -> f64 { std.f64.min(std.f64.max(value, -LARGEST), LARGEST) }

@@ -1,0 +1,82 @@
+namespace chart
+
+priv struct Track {
+    line: u64
+    xs: Vec<f64>
+    tops: Vec<Option<f64>>
+    bases: Vec<Option<f64>>
+    percent: bool
+}
+
+priv struct Pile {
+    xs: Vec<f64>
+    above: Vec<f64>
+    below: Vec<f64>
+    totals: Vec<f64>
+}
+
+priv fn stacked(lines: [Line]) -> Vec<Track> {
+    let tracks: Vec<Track> = []
+    let done: Vec<str> = []
+    for i in 0..lines.len() {
+        let key = stack_key(lines[i])
+        if key.is_empty() {
+            tracks.push(Track { line: i, xs: lines[i].xs.clone(), tops: lines[i].drawn.clone(), bases: [.None for _ in lines[i].xs], percent: false })
+            continue
+        }
+        if done.contains(key) { continue }
+        let members = [j for j in 0..lines.len() if stack_key(lines[j]) == key]
+        for track in stack_group(lines, members) { tracks.push(track.clone()) }
+        done.push(key)
+    }
+    tracks.sort_by({ (a: Track, b: Track) -> std.Ordering => a.line.cmp(b.line) })
+    tracks
+}
+
+priv fn stack_mode(line: Line) -> str { choice(line.settings, "stacking", "none") }
+
+priv fn stack_key(line: Line) -> str {
+    let mode = stack_mode(line)
+    if mode != "normal" && mode != "percent" { return "" }
+    "$mode|${choice(line.settings, "stack_group", "")}|${axis_key(line)}"
+}
+
+priv fn stack_group(lines: [Line], members: [u64]) -> Vec<Track> {
+    let xs: Vec<f64> = []
+    for member in members { for x in lines[member].xs { xs.push(x) } }
+    xs.sort_by({ (a: f64, b: f64) -> std.Ordering => compare(a, b) })
+    xs.dedup()
+    let count = xs.len()
+    let pile = Pile { xs, above: Vec.filled(count, 0.0), below: Vec.filled(count, 0.0), totals: Vec.filled(count, 0.0) }
+    let percent = !members.is_empty() && stack_mode(lines[members[0]]) == "percent"
+    for member in members { add_totals(mut pile, lines[member]) }
+    [stack_line(mut pile, lines[member], member, percent) for member in members]
+}
+
+priv fn add_totals(mut pile: Pile, line: Line) {
+    let at: u64 = 0
+    for i in 0..line.xs.len() {
+        while at + 1 < pile.xs.len() && pile.xs[at] < line.xs[i] { at += 1 }
+        if line.drawn[i] is .Some(value) { pile.totals[at] = held(pile.totals[at] + std.f64.abs(value)) }
+    }
+}
+
+priv fn stack_line(mut pile: Pile, line: Line, member: u64, percent: bool) -> Track {
+    let track = Track { line: member, xs: line.xs.clone(), tops: [], bases: [], percent }
+    let at: u64 = 0
+    for i in 0..line.xs.len() {
+        while at + 1 < pile.xs.len() && pile.xs[at] < line.xs[i] { at += 1 }
+        let .Some(raw) = line.drawn[i] else {
+            track.tops.push(.None)
+            track.bases.push(.None)
+            continue
+        }
+        let value = if percent { if pile.totals[at] > 0.0 { raw / pile.totals[at] * 100.0 } else { 0.0 } } else { raw }
+        let start = if value < 0.0 { pile.below[at] } else { pile.above[at] }
+        let end = held(start + value)
+        if value < 0.0 { pile.below[at] = end } else { pile.above[at] = end }
+        track.tops.push(.Some(end))
+        track.bases.push(.Some(start))
+    }
+    track
+}

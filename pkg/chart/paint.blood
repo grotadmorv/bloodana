@@ -1,0 +1,134 @@
+namespace chart
+
+priv const SLOTS: u64 = 10
+priv const BLEND_LEVELS: u64 = 32
+
+@derive(Eq, Show)
+priv struct Tint {
+    class: str
+    ink: str
+    again: bool
+}
+
+@derive(Eq, Show)
+priv enum Paint {
+    Flat { tint: Tint }
+    Shade { stops: Vec<str>, share: f64 }
+    ByThreshold
+    Blend { stops: Vec<str> }
+}
+
+priv fn slot_tint(at: u64) -> Tint { Tint { class: "s${at % SLOTS}", ink: "currentColor", again: at >= SLOTS } }
+
+priv fn color_tint(color: display.Color) -> Tint { Tint { class: color_class(color), ink: "currentColor", again: false } }
+
+priv fn color_class(color: display.Color) -> str { "c-${color.name()}" }
+
+priv fn paint_for(settings: Map<str, str>, title: str, at: u64, otherwise: str) -> Paint {
+    let color = choice(settings, "color", "")
+    let scheme = choice(settings, "color_scheme", if color.is_empty() { otherwise } else { "fixed" })
+    match scheme {
+        "fixed" => .Flat { tint: named_tint(color) ?? slot_tint(at) }
+        "shades" => shade_paint(color, at)
+        "thresholds" => .ByThreshold
+        "palette_by_name" => .Flat { tint: slot_tint(name_slot(title)) }
+        _ => {
+            let stops = scheme_stops(scheme)
+            if stops.is_empty() { .Flat { tint: slot_tint(at) } } else { .Blend { stops } }
+        }
+    }
+}
+
+priv fn named_tint(name: str) -> Option<Tint> {
+    if display.Color.from_name(name) is .Some(color) { return .Some(color_tint(color)) }
+    if name.len() == 2 && name.starts_with("s") && name.byte(1) >= 48 && name.byte(1) <= 57 {
+        return .Some(slot_tint((name.byte(1) - 48).to_u64()))
+    }
+    .None
+}
+
+priv fn shade_paint(color: str, at: u64) -> Paint {
+    let base = named_tint(color) ?? slot_tint(0)
+    if at % 5 == 0 { return .Flat { tint: base } }
+    .Shade { stops: [base.class.clone(), "ch-pale"], share: (at % 5).to_f64() * 0.18 }
+}
+
+priv fn name_slot(title: str) -> u64 {
+    let sum: u64 = 7
+    for scalar in title.chars() { sum = (sum * 31 + scalar.to_u64()) % 1_000_003 }
+    sum % SLOTS
+}
+
+priv fn scheme_stops(name: str) -> Vec<str> {
+    match name {
+        "green-yellow-red" => ["c-green", "c-yellow", "c-red"]
+        "red-yellow-green" => ["c-red", "c-yellow", "c-green"]
+        "blue-yellow-red" => ["c-blue", "c-yellow", "c-red"]
+        "yellow-red" => ["c-yellow", "c-red"]
+        "blue-purple" => ["c-blue", "c-purple"]
+        "yellow-blue" => ["c-yellow", "c-blue"]
+        "blues" => ["ch-dim", "c-blue", "ch-pale"]
+        "reds" => ["ch-dim", "c-red", "ch-pale"]
+        "greens" => ["ch-dim", "c-green", "ch-pale"]
+        "purples" => ["ch-dim", "c-purple", "ch-pale"]
+        "oranges" => ["ch-dim", "c-orange", "ch-pale"]
+        _ => []
+    }
+}
+
+priv fn blend_tint(stops: [str], share: f64) -> Tint {
+    let level = std.f64.round(std.f64.min(std.f64.max(share, 0.0), 1.0) * BLEND_LEVELS.to_f64()).to_u64()
+    Tint { class: "", ink: "url(#ch-${std.text.join(stops.to_vec(), "-")}-$level)", again: false }
+}
+
+priv fn value_tint(paint: Paint, style: display.Style, value: Option<f64>, extent: Extent) -> Tint {
+    let low = style.low ?? extent.low
+    let high = style.high ?? extent.high
+    match paint {
+        .Flat { tint } => tint.clone()
+        .Shade { stops, share } => blend_tint(stops, share)
+        .ByThreshold => color_tint(style.show(frame.Cell.of(value), low, high).color)
+        .Blend { stops } => blend_tint(stops, display.share_of(value ?? low, low, high))
+    }
+}
+
+priv fn mapped_tint(tint: Tint, style: display.Style, cell: frame.Cell) -> Tint {
+    if style.mappings.is_empty() { return tint.clone() }
+    let plain = style.clone()
+    plain.thresholds = display.Thresholds.none()
+    plain.thresholds.base = .White
+    let shown = plain.show(cell, 0.0, 1.0)
+    let other = style.clone()
+    other.thresholds = display.Thresholds.none()
+    other.thresholds.base = .Gray
+    if other.show(cell, 0.0, 1.0).color == shown.color { color_tint(shown.color) } else { tint.clone() }
+}
+
+priv fn write_blends(mut out: str, paints: [Paint]) {
+    let written: Vec<str> = []
+    for paint in paints {
+        match paint {
+            .Blend { stops } | .Shade { stops, .. } => write_blend(mut out, mut written, stops)
+            .Flat { .. } | .ByThreshold => {}
+        }
+    }
+}
+
+priv fn write_blend(mut out: str, mut written: Vec<str>, stops: [str]) {
+    let name = std.text.join(stops.to_vec(), "-")
+    if stops.len() < 2 || written.contains(name) { return }
+    let last = (stops.len() - 1).to_f64()
+    for level in 0..=BLEND_LEVELS {
+        let place = level.to_f64() / BLEND_LEVELS.to_f64() * last
+        let at = std.num.min(std.f64.floor(place).to_u64(), stops.len() - 2)
+        let share = place - at.to_f64()
+        open(mut out, "linearGradient", [
+            ("id", "ch-$name-$level"), ("gradientUnits", "userSpaceOnUse")
+            ("x1", px(-share * 90_000.0)), ("x2", px((1.0 - share) * 90_000.0)), ("y1", "0"), ("y2", "0")
+        ])
+        leaf(mut out, "stop", [("offset", "0"), ("class", "ch-stop ${stops[at]}")])
+        leaf(mut out, "stop", [("offset", "1"), ("class", "ch-stop ${stops[at + 1]}")])
+        close(mut out, "linearGradient")
+    }
+    written.push(name)
+}

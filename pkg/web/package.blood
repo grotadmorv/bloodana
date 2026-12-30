@@ -1,0 +1,25 @@
+Package {
+    name: "web"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "access" }
+        Dep { name: "alerting" }
+        Dep { name: "chart" }
+        Dep { name: "contact", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "dashboard" }
+        Dep { name: "display" }
+        Dep { name: "expression" }
+        Dep { name: "frame" }
+        Dep { name: "grafana" }
+        Dep { name: "html", source: .Blood }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "source" }
+        Dep { name: "template" }
+        Dep { name: "transform" }
+        Dep { name: "variable" }
+        Dep { name: "watch", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "widget" }
+        Dep { name: "window" }
+    ]
+}

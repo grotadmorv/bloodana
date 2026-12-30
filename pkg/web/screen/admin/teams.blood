@@ -1,0 +1,93 @@
+namespace web
+
+pub struct TeamForm {
+    id: u64
+    name: str
+    email: str
+    members: Vec<u64>
+    leaders: Vec<u64>
+}
+
+priv fn teams_page(visit: Visit) -> http.Response {
+    team_list(visit, 200, known_team(visit, visit.asked("edit")), "")
+}
+
+priv fn known_team(visit: Visit, id: str) -> TeamForm {
+    for team in visit.who.directory.teams {
+        if "${team.id}" != id { continue }
+        return TeamForm {
+            id: team.id, name: team.name.clone(), email: team.email.clone(), members: [member.user_id for member in team.members]
+            leaders: [member.user_id for member in team.members if member.admin]
+        }
+    }
+    TeamForm { id: 0, name: "", email: "", members: [], leaders: [] }
+}
+
+priv fn team_list(visit: Visit, status: u16, chosen: TeamForm, reason: str) -> http.Response {
+    let directory = visit.who.directory
+    let items = [team_item(visit, team) for team in directory.teams]
+    let list = if items.is_empty() { html"<p class='quiet section'>No team yet. A team gives several people access to the same folders at once.</p>" } else { html"<ul class='list section'>$items</ul>" }
+    page_with(visit, status, Frame.of(.Admin, "Admin"), html"${admin_tabs(visit, "/admin/teams")}${error_box(reason)}$list<section class='section narrow'><h2>${if chosen.id == 0 { "Add a team" } else { "Edit ${chosen.name}" }}</h2>${post_form(visit, "/admin/teams", team_fields(visit, chosen))}</section>")
+}
+
+priv fn team_fields(visit: Visit, chosen: TeamForm) -> html.Html {
+    let choices = [choice("${user.id}", if user.name.is_empty() { user.login } else { user.name }) for user in visit.who.directory.users]
+    html"""
+        ${hidden("id", "${chosen.id}")}
+        ${input("Name", "name", chosen.name, required: true)}${input("Email", "email", chosen.email, kind: "email", help: "Optional")}
+        ${select_many("Members", "member", choices, ["$id" for id in chosen.members], help: "Hold Ctrl to choose several")}
+        ${select_many("Who may change this team", "leader", choices, ["$id" for id in chosen.leaders], help: "Optional. They become members too")}
+        <div class="actions"><button class="button main">${if chosen.id == 0 { "Add" } else { "Save" }}</button></div>
+        """
+}
+
+priv fn team_item(visit: Visit, team: access.Team) -> html.Html {
+    let names: Vec<str> = []
+    for member in team.members { if visit.who.directory.user(member.user_id) is .Some(user) { names.push(user.login.clone()) } }
+    let members = if names.is_empty() { "no member" } else { commas(names) }
+    html"<li><span><a class='name' href='/admin/teams?edit=${team.id}'>${team.name}</a> <span class='meta'>$members</span></span>${post_button(visit, "/admin/teams/${team.id}/remove", "Remove", "tiny risk", [])}</li>"
+}
+
+priv fn read_ids(texts: [str]) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    for text in texts {
+        let id: Option<u64> = try std.num.parse_u64(text)
+        if id is .Some(id) { if !ids.contains(id) { ids.push(id) } }
+    }
+    ids
+}
+
+priv fn save_team(sent: Visit) -> http.Response needs { access.Store, std.sys.Clock } fails { Problem } {
+    let visit = sent.over(team_fields(sent, known_team(sent, sent.sent("id"))))
+    let leaders = read_ids(values_of(visit.form, "leader"))
+    let members = read_ids(values_of(visit.form, "member"))
+    for id in leaders { if !members.contains(id) { members.push(id) } }
+    let typed = TeamForm { id: std.num.parse_u64(visit.sent("id")) ?? 0, name: visit.sent("name").trim(), email: visit.sent("email").trim(), members, leaders }
+    try { apply_team(visit, typed)? } catch {
+        Problem.Invalid { reason } => return team_list(visit, 400, typed, reason)
+        other => fail other
+    }
+    done("/admin/teams", .Saved)
+}
+
+priv fn apply_team(visit: Visit, typed: TeamForm) needs { access.Store, std.sys.Clock } fails { Problem } {
+    let kept: Vec<access.Member> = []
+    let id = typed.id
+    if id == 0 {
+        id = administer(visit, .AddTeam { name: typed.name.clone(), email: typed.email.clone() })?
+    } else {
+        let .Some(old) = visit.who.directory.team(id) else { fail .Missing { what: "This team" } }
+        kept = old.members.clone()
+        administer(visit, .EditTeam { id, name: typed.name.clone(), email: typed.email.clone() })?
+    }
+    for member in kept { if !typed.members.contains(member.user_id) { administer(visit, .DropMember { team_id: id, user_id: member.user_id })? } }
+    for user_id in typed.members {
+        let member = access.Member { user_id, admin: typed.leaders.contains(user_id) }
+        if !kept.contains(member) { administer(visit, .SetMember { team_id: id, user_id, admin: member.admin })? }
+    }
+}
+
+priv fn remove_team(visit: Visit) -> http.Response needs { access.Store, std.sys.Clock } fails { Problem } {
+    administer(visit, .RemoveTeam { id: visit.slot_id(0)? })?
+    done("/admin/teams", .Removed)
+}

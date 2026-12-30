@@ -7,12 +7,12 @@ The monitoring and observability platform, written in [Blood](https://blood-lang
 The goal: query, visualize and alert on your metrics, wherever they are stored. Bloodana takes the concepts of [Grafana](https://github.com/grafana/grafana) and rebuilds them from scratch as one small native program.
 
 > [!WARNING]
-> Bloodana is under construction: there is no server to run yet, only the engines below. Blood itself is pre-alpha.
+> Bloodana is young: it runs, but its screens still change every day. Blood itself is pre-alpha. Do not trust it with your only monitoring yet.
 
 **Written and tested**
 
-- **Panels:** 26 kinds, from time series, gauges and heatmaps to logs, traces, maps and canvases, all drawn on the server without JavaScript.
-- **Data sources:** this machine, Prometheus, Loki, CSV, JSON and test data. Prometheus and Loki have only met stand-ins so far.
+- **Panels:** 26 kinds, from time series, gauges and heatmaps to logs, traces, maps and canvases, all drawn on the server as HTML and SVG.
+- **Data sources:** this machine, Prometheus, Loki, CSV, JSON and test data. Prometheus was checked against a real server, Loki only against a stand-in.
 - **Transformations:** 34, such as joins, group by, pivot, calculated fields and trendlines. Expressions combine and reduce queries.
 - **Dashboards:** variables, folders, versions, library panels, playlists, snapshots, annotations and provisioning.
 - **Alerting:** rules, policies, silences, timings, templates and 10 kinds of contact points, tested without calling the real services.
@@ -21,19 +21,24 @@ The goal: query, visualize and alert on your metrics, wherever they are stored. 
 
 **Next**
 
-- The server and its screens, then Explore.
-- A benchmark against Grafana.
+- Charts that scroll by themselves, shared crosshair and zoom by dragging.
+- A new look, then a benchmark against Grafana.
 
 [docs/parity.md](docs/parity.md) compares Bloodana with Grafana, line by line.
 
-## Build
+## Get started
 
-Needs Blood 0.0.26 and Clang 16 or later.
+Needs Linux, Blood 0.0.26 and Clang 16 or later.
 
 ```sh
-blood check
-blood test
+git clone https://github.com/grotadmorv/bloodana && cd bloodana
+blood build apps/bloodana --release -o ./bloodana.bin
+./bloodana.bin --port 3300
 ```
+
+The first start prints the password of `admin` once. Open http://127.0.0.1:3300 and sign in: a dashboard of your own machine is already there. The data stays in `~/.local/share/bloodana`.
+
+`blood check` and `blood test` verify the code.
 
 ## Architecture
 

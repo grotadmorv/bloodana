@@ -1,0 +1,25 @@
+namespace bloodana
+
+pub layer MailerOf(config: Option<contact.SmtpConfig>): contact.Mailer needs {
+    http.HostLookup, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots
+} {
+    fn post(mail: contact.Mail) fails { contact.Failure } {
+        let .Some(server) = config else { return provide { contact.Mailer.Missing } { contact.Mailer.post(mail)? } }
+        provide { contact.Mailer.Smtp(server.clone()) } { contact.Mailer.post(mail)? }
+    }
+}
+
+priv fn mail_server(options: Options) -> Option<contact.SmtpConfig> needs { std.sys.Env } fails { Failure } {
+    let .Some(given) = options.smtp else { return .None }
+    let end = given.rfind(":") ?? given.len()
+    let port = if end < given.len() { std.num.parse_i64(given[end + 1..given.len()]) ?? 0 } else { 587 }
+    if port < 1 || port > 65_535 { fail Failure { reason: "$given is not a mail server such as mail.example.com:587" } }
+    let config = contact.SmtpConfig {
+        host: given[0..end].clone(), port: port.to_u16(), user: options.smtp_user.clone() ?? "", password: std.sys.Env.var_non_empty(MAIL_PASSWORD) ?? ""
+        from: options.smtp_from.clone() ?? "", sender: "Bloodana", hello: "localhost", security: if port == 465 { .Implicit } else { .StartTls }
+    }
+    config.check() catch { alerting.Invalid { reason } => fail Failure { reason: "the mail server: $reason" } }
+    .Some(config)
+}
+
+priv const MAIL_PASSWORD: str = "BLOODANA_SMTP_PASSWORD"

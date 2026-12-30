@@ -1,0 +1,53 @@
+namespace web
+
+priv const LEAST_PACKED: u64 = 1_024
+priv const QUICK: u8 = 1
+priv const PACKABLE: [str; 6] = ["text/html", "text/css", "text/csv", "text/javascript", "image/svg+xml", "application/json"]
+
+priv fn packed(move answer: http.Response, accepted: str, page: Page) -> http.Response {
+    let kind = answer.content_type.split(";")[0].trim().clone()
+    if !PACKABLE.to_vec().contains(kind) || answer.body.as_bytes().len() < LEAST_PACKED { return answer }
+    let told = answer.with_added_header("Vary", "Accept-Encoding")
+    if holds_secret(page) || !takes_gzip(accepted) { return told }
+    let small = std.compress.gzip.compress_level(told.body.as_bytes(), QUICK)
+    let body = http.Response.bytes(told.status, small)
+    body.content_type = told.content_type.clone()
+    body.headers = told.headers.clone()
+    body.with_header("Content-Encoding", "gzip")
+}
+
+priv fn holds_secret(page: Page) -> bool { page is .Share | .AddKey | .SaveContact }
+
+priv fn takes_gzip(accepted: str) -> bool {
+    for part in std.text.ascii_lower_str(accepted).split(",") {
+        let pieces = part.split(";")
+        let name = pieces[0].trim()
+        if name != "gzip" && name != "*" { continue }
+        if pieces.len() < 2 { return true }
+        let weight = pieces[1].replace(" ", "")
+        return !(weight.starts_with("q=0") && weight.replace("q=0", "").replace(".", "").replace("0", "").is_empty())
+    }
+    false
+}
+
+priv fn masked(token: str) -> str needs { std.sys.Random } {
+    let mask = random_name()
+    if mask.len() != token.len() { return "" }
+    "$mask${crossed(mask, token)}"
+}
+
+priv fn unmasked(given: str) -> str {
+    if given.len() != 128 || !std.text.is_ascii(given) { return "" }
+    crossed(given[0..64], given[64..128])
+}
+
+priv fn crossed(left: str, right: str) -> str {
+    let a = unhexed(left)
+    let b = unhexed(right)
+    if a.len() != b.len() { return "" }
+    std.enc.hex_str([a[at] ^ b[at] for at in 0..a.len()])
+}
+
+priv fn unhexed(text: str) -> Vec<u8> {
+    std.enc.hex_decode_vec(text) catch { std.Malformed => Vec.new() }
+}

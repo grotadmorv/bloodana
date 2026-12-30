@@ -1,0 +1,87 @@
+namespace web
+
+priv fn local_tables(visit: Visit, panel: dashboard.Panel, range: window.TimeRange) -> Vec<frame.Table> needs { dashboard.Store, watch.Board } {
+    match panel.visual {
+        .DashboardList => [dashboard_listing(visit)]
+        .AlertList => [alert_listing(visit)]
+        .AnnotationList => [annotation_listing(visit, range)]
+        _ => []
+    }
+}
+
+priv fn dashboard_listing(visit: Visit) -> frame.Table needs { dashboard.Store } {
+    let boards = visible_boards(visit) ?? []
+    let folders = dashboard.Store.folders() ?? []
+    let starred = frame.Field.new("starred", .Truth, [frame.Cell.Truth { value: visit.stars.contains(board.uid) } for board in boards])
+    let table = text_table("dashboards", [
+        ("title", [board.title.clone() for board in boards])
+        ("url", ["/d/${board.uid}" for board in boards])
+        ("tags", [std.text.join(board.tags, ", ") for board in boards])
+        ("folder", [dashboard.folder_path(folders, board.folder_uid) for board in boards])
+        ("folder_uid", [board.folder_uid.clone() for board in boards])
+        ("description", [board.description.clone() for board in boards])
+    ])
+    table.fields.push(starred)
+    table
+}
+
+priv struct AlertLine {
+    view: watch.RuleView
+    state: str
+    labels: str
+    since_ms: i64
+    count: u64
+}
+
+priv fn alert_lines(visit: Visit) -> Vec<AlertLine> needs { watch.Board } {
+    let lines: Vec<AlertLine> = []
+    for view in visible_rules(visit) {
+        let state = shown_state(view)
+        if view.rule.recording.is_some() || (view.status.evaluated_ms == 0 && !view.rule.paused) { continue }
+        if view.status.instances.is_empty() || view.rule.paused { lines.push(AlertLine { view: view.clone(), state, labels: "", since_ms: 0, count: 0 }) }
+        for instance in view.status.instances {
+            if view.rule.paused || lines.len() >= MOST_LINES { break }
+            lines.push(AlertLine { view: view.clone(), state: state_name(instance.state), labels: label_text(instance.labels), since_ms: instance.since_ms, count: 1 })
+        }
+    }
+    lines
+}
+
+priv const MOST_LINES: u64 = 2_000
+
+priv fn alert_listing(visit: Visit) -> frame.Table needs { watch.Board } {
+    let lines = alert_lines(visit)
+    let table = text_table("alerts", [
+        ("name", [line.view.rule.name.clone() for line in lines])
+        ("state", [line.state.clone() for line in lines])
+        ("labels", [line.labels.clone() for line in lines])
+        ("folder", [folder_of(line.view.rule) for line in lines])
+        ("summary", [line.view.rule.annotations.get(alerting.SUMMARY) ?? "" for line in lines])
+        ("dashboard_uid", [line.view.rule.annotations.get(alerting.DASHBOARD_UID) ?? "" for line in lines])
+        ("url", ["/alerts/rules/${segment(line.view.rule.uid)}" for line in lines])
+    ])
+    table.fields.push(frame.Field.new("instances", .Number, [frame.Cell.Number { value: line.count.to_f64() } for line in lines]))
+    table.fields.push(frame.Field.new("since", .Time, [if line.since_ms > 0 { frame.Cell.Time { ms: line.since_ms } } else { frame.Cell.Null } for line in lines]))
+    table
+}
+
+priv fn annotation_listing(visit: Visit, range: window.TimeRange) -> frame.Table needs { dashboard.Store } {
+    let boards = visible_boards(visit) ?? []
+    let seen = [board.uid.clone() for board in boards]
+    let notes = [note.clone() for note in dashboard.Store.annotations(range) ?? [] if seen.contains(note.dashboard_uid)]
+    let table = text_table("annotations", [
+        ("text", [note.text.clone() for note in notes])
+        ("tags", [std.text.join(note.tags, ", ") for note in notes])
+        ("user", [note.author.clone() for note in notes])
+        ("dashboard_uid", [note.dashboard_uid.clone() for note in notes])
+        ("url", ["/d/${note.dashboard_uid}" for note in notes])
+    ])
+    table.fields.push(frame.Field.new("time", .Time, [frame.Cell.Time { ms: note.from_ms } for note in notes]))
+    table.fields.push(frame.Field.new("time_end", .Time, [frame.Cell.Time { ms: note.to_ms } for note in notes]))
+    table
+}
+
+priv fn text_table(name: str, columns: [(str, Vec<str>)]) -> frame.Table {
+    let fields = [frame.Field.new(column.0, .Text, [frame.Cell.Text { value: text.clone() } for text in column.1]) for column in columns]
+    frame.Table { name: name.clone(), ..frame.Table.new("local", fields) }
+}

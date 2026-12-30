@@ -1,6 +1,6 @@
 namespace filedata
 
-pub service Reader {
+pub shareable service Reader {
     fn read(config: source.Config) -> str fails { source.Failure }
 }
 

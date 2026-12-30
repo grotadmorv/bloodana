@@ -1,0 +1,9 @@
+namespace web
+
+priv fn transform_label(id: str) -> str {
+    if transform.Description.find(id) is .Some(known) { known.title.clone() } else { "Another transformation" }
+}
+
+priv fn transform_choices() -> Vec<Choice> {
+    [choice(known.id, "${known.title}: ${known.summary}") for known in transform.Description.all()]
+}

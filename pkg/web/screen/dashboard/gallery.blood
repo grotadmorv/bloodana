@@ -1,0 +1,58 @@
+namespace web
+
+priv fn gallery(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let action = "/d/${board.uid}/add"
+    let kinds: Vec<html.Html> = []
+    for item in VISUALS {
+        kinds.push(html"<button class='pick' name='visual' value='${item.0.name()}'><strong>${item.1}</strong><small>${item.2}</small></button>")
+    }
+    kinds.push(html"<button class='pick' name='visual' value='row'><strong>Row</strong><small>A heading that folds the panels below it</small></button>")
+    let shared = dashboard.Store.library_panels() ?? []
+    let ready = [html"<button class='pick' name='library' value='${panel.library_uid}'><strong>${panel.title}</strong><small>${visual_label(panel.visual)}</small></button>" for panel in shared]
+    let library = if ready.is_empty() { html.Html.empty() } else { html"<section class='section'><h2>From the library</h2><div class='choices'>$ready</div></section>" }
+    let body = html"$library<section class='section'><h2>New panel</h2><div class='choices'>$kinds</div></section>"
+    page(visit, board_frame(board, "Add a panel"), post_form(visit, action, body))
+}
+
+priv fn add_panel(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let library = visit.sent("library")
+    let id = free_panel_id(board)
+    let next = board.clone()
+    if !library.is_empty() {
+        for shared in dashboard.Store.library_panels() ?? [] {
+            if shared.library_uid != library { continue }
+            let place = dashboard.Place { x: 0, y: below(board), ..shared.place.inside() }
+            next.panels.push(dashboard.Panel { id, place, ..shared.clone() })
+            keep(visit, next, "Add ${shared.title}")?
+            return done("/d/${board.uid}", .Added)
+        }
+        fail .Missing { what: "This library panel" }
+    }
+    let visual = picked(dashboard.Visual.from_name(visit.sent("visual")), "the visualization")?
+    next.panels.push(blank_panel(id, visual, below(board), source.Gateway.sources()))
+    keep(visit, next, "Add a panel")?
+    if visual == .Row { done("/d/${board.uid}/arrange", .Added) } else { done("/d/${board.uid}/panels/$id/edit", .Created) }
+}
+
+priv fn blank_panel(id: u64, visual: dashboard.Visual, y: i64, configs: [source.Config]) -> dashboard.Panel {
+    let place = match visual {
+        .Row => dashboard.Place { x: 0, y, w: 24, h: 1 }
+        .Stat | .Gauge => dashboard.Place { x: 0, y, w: 6, h: 6 }
+        _ => dashboard.Place { x: 0, y, w: 12, h: 8 }
+    }
+    let panel = dashboard.Panel.new(id, if visual == .Row { "New section" } else { visual_label(visual) }, visual, place)
+    let asks = !(visual is .Row | .Text | .AlertList | .DashboardList | .AnnotationList | .News)
+    if asks { panel.queries.push(source.Query.new("A", default_source(configs), "")) }
+    panel
+}
+
+priv fn library_page(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
+    let panels = dashboard.Store.library_panels() catch { failure => fail from_store(failure) }
+    let items = [html"<li><span><strong>${panel.title}</strong> <span class='meta'>${visual_label(panel.visual)}</span></span><span class='meta'>${panel.description}</span></li>" for panel in panels]
+    let body = if panels.is_empty() {
+        empty_state("The library is empty", "Save a panel here from its editor to use it on several dashboards.", link_button("See dashboards", "/dashboards"))
+    } else { html"<ul class='list'>$items</ul>" }
+    page(visit, Frame.of(.Dashboards, "Library panels"), html"${dashboard_tabs(visit, "/library")}$body")
+}

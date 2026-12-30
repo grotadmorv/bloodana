@@ -1,0 +1,130 @@
+namespace bloodana
+
+priv const FORMAT: u64 = 1
+priv const PRIVATE_FILE: u32 = 0o600
+priv const LARGEST_FILE: u64 = 4_194_304
+priv const MOST_SOURCES: u64 = 500
+
+@derive(std.Json)
+priv struct WireSource {
+    uid: str
+    name: str
+    kind: str
+    url: str
+    user: str
+    secret: str
+    scrape_ms: i64
+    is_default: bool
+    options: Vec<WireOption>
+}
+
+@derive(std.Json)
+priv struct WireOption {
+    name: str
+    value: str
+}
+
+@derive(std.Json)
+priv struct WireSources {
+    format: u64
+    sources: Vec<WireSource>
+}
+
+priv fn to_wire(config: source.Config) -> WireSource {
+    WireSource {
+        uid: config.uid.clone(), name: config.name.clone(), kind: config.kind.name(), url: config.url.clone(), user: config.user.clone()
+        secret: config.secret.clone(), scrape_ms: config.scrape_ms, is_default: config.is_default
+        options: [WireOption { name: pair.0.clone(), value: pair.1.clone() } for pair in config.options.entries()]
+    }
+}
+
+priv fn from_wire(wire: WireSource) -> source.Config fails { Failure } {
+    let .Some(kind) = source.Kind.from_name(wire.kind) else { fail Failure { reason: "the source ${wire.uid} has an unknown type" } }
+    let options: Map<str, str> = Map.new()
+    for option in wire.options { options.insert(option.name.clone(), option.value.clone()) }
+    source.Config {
+        uid: wire.uid.clone(), name: wire.name.clone(), kind, url: wire.url.clone(), user: wire.user.clone(), secret: wire.secret.clone()
+        scrape_ms: std.num.clamp(wire.scrape_ms, 1_000, window.DAY), is_default: wire.is_default, options
+    }
+}
+
+priv fn encode_sources(configs: [source.Config]) -> str {
+    std.json.encode(WireSources { format: FORMAT, sources: [to_wire(config) for config in configs] })
+}
+
+priv fn decode_sources(text: str) -> Vec<source.Config> fails { Failure } {
+    let wire = std.json.decode<WireSources>(text) catch { bad => fail Failure { reason: "the file of sources is damaged: ${bad.format()}" } }
+    if wire.format != FORMAT { fail Failure { reason: "the file of sources comes from another version" } }
+    if wire.sources.len() > MOST_SOURCES { fail Failure { reason: "the file of sources holds more than $MOST_SOURCES sources" } }
+    [from_wire(one)? for one in wire.sources]
+}
+
+priv fn sources_path(dir: str) -> str { std.path.join(dir, "sources.json") }
+
+priv fn read_sources(dir: str) -> Vec<source.Config> needs { std.sys.Fs } fails { Failure } {
+    let path = sources_path(dir)
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, LARGEST_FILE) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return gateway.builtins()
+        std.sys.IoError { kind, .. } => fail Failure { reason: "$path: ${kind.message()}" }
+    }
+    decode_sources(std.text.from_utf8_lossy(bytes.view_of()))?
+}
+
+priv fn hold_sources(dir: str) -> std.sync.Shared<std.sync.Mutex<Vec<source.Config>>> needs { std.sys.Fs } fails { Failure } {
+    std.sync.Shared.new_mutex<Vec<source.Config>>(read_sources(dir)?)
+}
+
+priv fn write_sources(dir: str, configs: [source.Config]) needs { std.sys.Fs } fails { web.Unsaved } {
+    let text = encode_sources(configs)
+    if text.len() > LARGEST_FILE { fail web.Unsaved { reason: "the sources take too much room" } }
+    try {
+        let file = std.sys.AtomicFile.create(sources_path(dir), PRIVATE_FILE)?
+        if (try file.write_all(std.bytes.of_str(text))) is .Err(error) {
+            std.sys.AtomicFile.abort(move file)
+            fail error
+        }
+        std.sys.AtomicFile.commit_durable(move file, .Stable)?
+    } catch { std.sys.IoError { kind, .. } => fail web.Unsaved { reason: "the source could not be saved: ${kind.message()}" } }
+}
+
+priv fn with_source(configs: [source.Config], config: source.Config) -> Vec<source.Config> fails { web.Unsaved } {
+    let next: Vec<source.Config> = []
+    let found = false
+    for known in configs {
+        if known.uid == config.uid {
+            next.push(config.clone())
+            found = true
+        } else { next.push(source.Config { is_default: known.is_default && !config.is_default, ..known.clone() }) }
+    }
+    if !found { next.push(config.clone()) }
+    if next.len() > MOST_SOURCES { fail web.Unsaved { reason: "there are already $MOST_SOURCES sources" } }
+    next
+}
+
+pub layer SourcesOnDisk(dir: str): web.Connections needs { std.sys.Fs } fails { Failure } {
+    let held: std.sync.Shared<std.sync.Mutex<Vec<source.Config>>> = hold_sources(dir)?
+
+    fn all() -> Vec<source.Config> { std.sync.Shared.with_mutex(held, { configs => configs.clone() }) }
+
+    fn save(config: source.Config) fails { web.Unsaved } {
+        let done = std.sync.Shared.with_mutex(held, { mut configs => try {
+            let next = with_source(configs, config)?
+            write_sources(dir, next)?
+            configs = next
+        } })
+        done?
+    }
+
+    fn delete(uid: str) fails { web.Unsaved } {
+        let done = std.sync.Shared.with_mutex(held, { mut configs => try {
+            let next = [known.clone() for known in configs if known.uid != uid]
+            write_sources(dir, next)?
+            configs = next
+        } })
+        done?
+    }
+}
+
+pub layer RegistryOfConnections: gateway.Registry needs { web.Connections } {
+    fn configs() -> Vec<source.Config> { web.Connections.all() }
+}

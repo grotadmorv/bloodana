@@ -1,0 +1,121 @@
+namespace web
+
+priv fn read_panel(form: [(str, str)], known: [(str, str)], kept: dashboard.Panel) -> dashboard.Panel fails { Problem } {
+    let time_from = value_of(form, "time_from").trim()
+    let time_shift = value_of(form, "time_shift").trim()
+    for pair in [("time_from", time_from.clone()), ("time_shift", time_shift.clone())] {
+        if !pair.1.is_empty() && !is_duration(pair.1) { fail .Wrong { field: pair.0.clone(), reason: "${pair.1} is not a duration such as 1h or 7d" } }
+    }
+    let variable_name = value_of(form, "repeat").trim()
+    let repeat: Option<dashboard.Repeat> = if variable_name.is_empty() { .None } else {
+        Option.Some(dashboard.Repeat {
+            variable: variable_name, direction: if value_of(form, "repeat_direction") == "vertical" { .Vertical } else { .Horizontal }
+            most_per_row: whole(form, "repeat_most", 4, 1, 24)
+        })
+    }
+    let style = read_style(form)?
+    style.mappings = reused(form, known, "m", kept.style.mappings, style.mappings)
+    dashboard.Panel {
+        title: value_of(form, "title").trim(), description: value_of(form, "description").trim()
+        visual: if has_field(form, "visual") { picked(dashboard.Visual.from_name(value_of(form, "visual")), "the visualization")? } else { kept.visual }
+        queries: read_queries(form, kept.queries)?, transforms: reused(form, known, "t", kept.transforms, read_transforms(form)?), style
+        overrides: reused(form, known, "o", kept.overrides, read_overrides(form, kept.overrides)), options: read_options(form, kept), links: reused(form, known, "l", kept.links, read_links(form)?)
+        repeat, time_from, time_shift, transparent: is_on(form, "transparent"), ..kept.clone()
+    }
+}
+
+priv fn read_gently(form: [(str, str)], known: [(str, str)], kept: dashboard.Panel) -> (dashboard.Panel, Vec<str>) fails { Problem } {
+    let fields = form.to_vec()
+    let reasons: Vec<str> = []
+    while reasons.len() < 50 {
+        let read = try read_panel(fields, known, kept)
+        match read {
+            .Ok(panel) => return (panel, reasons)
+            .Err(.Wrong { field, reason }) => {
+                reasons.push(reason)
+                for pair in mut fields { if pair.0 == field { pair.1 = "" } }
+            }
+            .Err(other) => fail other
+        }
+    }
+    (kept.clone(), reasons)
+}
+
+priv fn is_duration(text: str) -> bool {
+    let bare = text.replace("now-", "")
+    let _ = window.parse_duration(bare) catch { std.Malformed { .. } => return false }
+    true
+}
+
+priv fn stepped(panel: dashboard.Panel, form: [(str, str)], configs: [source.Config]) -> dashboard.Panel fails { Problem } {
+    let step = read_step(value_of(form, "step"))
+    let next = panel.clone()
+    next.queries = rearranged(panel.queries, step, "q")
+    next.transforms = rearranged(panel.transforms, step, "t")
+    next.style.thresholds.steps = rearranged(panel.style.thresholds.steps, step, "s")
+    next.style.mappings = rearranged(panel.style.mappings, step, "m")
+    next.overrides = rearranged(panel.overrides, step, "o")
+    next.links = rearranged(panel.links, step, "l")
+    if step.verb != "add" { return next }
+    match step.list {
+        "q" => {
+            let last = if next.queries.is_empty() { default_source(configs) } else { next.queries[next.queries.len() - 1].source_uid.clone() }
+            next.queries.push(source.Query.new(free_ref(next.queries), if last.is_empty() { default_source(configs) } else { last }, ""))
+        }
+        "e" => {
+            let input_ref = if next.queries.is_empty() { "" } else { next.queries[next.queries.len() - 1].ref_id.clone() }
+            let query = source.Query.new(free_ref(next.queries), "", "")
+            query.operation = .Some(blank_operation(value_of(form, "new_operation"), input_ref))
+            next.queries.push(query)
+        }
+        "t" => next.transforms.push(read_transform([], "", value_of(form, "new_transform"))?)
+        "s" => next.style.thresholds.steps.push(display.Step { start: next_start(next.style.thresholds), color: .Red })
+        "m" => next.style.mappings.push(display.Mapping { when: .Value { text: "" }, text: .None, color: .None })
+        "o" => next.overrides.push(dashboard.Override { when: .Named { name: "" }, settings: Map.new() })
+        "l" => next.links.push(blank_link())
+        _ => ()
+    }
+    next
+}
+
+priv fn next_start(thresholds: display.Thresholds) -> f64 {
+    let count = thresholds.steps.len()
+    if count == 0 { 80.0 } else { thresholds.steps[count - 1].start + 10.0 }
+}
+
+priv fn panel_fields(panel: dashboard.Panel, configs: [source.Config], variables: [dashboard.Variable]) -> html.Html {
+    let names: Vec<Choice> = [choice("", "Do not repeat")]
+    for item in variables { names.push(choice(item.name, item.name)) }
+    let (repeated, direction, most): (str, str, i64) = if panel.repeat is .Some(repeat) {
+        (repeat.variable.clone(), if repeat.direction == .Vertical { "vertical" } else { "horizontal" }, repeat.most_per_row)
+    } else { ("", "horizontal", 4) }
+    html"""
+        <div class="editor"><div class="stack">
+        <fieldset class="stack"><legend>Queries</legend>${query_rows(panel.queries, configs)}
+        <div class="row">${submit("Add a query", "add-q-0")}
+        ${select("Calculation", "new_operation", pairs_to_choices(OPERATIONS), "math")}${submit("Add a calculation", "add-e-0")}</div>
+        </fieldset>
+        <details class="fold" ${html.flag("open", !panel.transforms.is_empty())}><summary>Transformations (${panel.transforms.len()})</summary><div class="stack">
+        ${transform_rows(panel.transforms)}
+        <div class="row">${select("Transformation", "new_transform", transform_choices(), "organize")}${submit("Add", "add-t-0")}</div>
+        </div></details>
+        </div>
+        <div class="stack">
+        ${input("Title", "title", panel.title)}
+        ${area("Description", "description", panel.description, 2)}
+        ${visual_picker(panel.visual)}
+        <details class="fold" open><summary>Options</summary><div class="stack">${option_fields(panel)}${check("Transparent background", "transparent", panel.transparent)}</div></details>
+        <details class="fold"><summary>Unit and range</summary><div class="stack">${style_fields(panel.style)}</div></details>
+        <details class="fold" ${html.flag("open", !panel.style.thresholds.steps.is_empty())}><summary>Thresholds (${panel.style.thresholds.steps.len()})</summary><div class="stack">${threshold_fields(panel.style.thresholds)}</div></details>
+        <details class="fold" ${html.flag("open", !panel.style.mappings.is_empty())}><summary>Value mappings (${panel.style.mappings.len()})</summary><div class="stack">${mapping_fields(panel.style.mappings)}</div></details>
+        <details class="fold" ${html.flag("open", !panel.overrides.is_empty())}><summary>Overrides (${panel.overrides.len()})</summary><div class="stack">${override_rows(panel.overrides)}</div></details>
+        <details class="fold" ${html.flag("open", !panel.links.is_empty())}><summary>Links (${panel.links.len()})</summary><div class="stack">${link_rows(panel.links, false)}</div></details>
+        <details class="fold"><summary>Time and repetition</summary><div class="stack">
+        ${input("Always show the last", "time_from", panel.time_from, help: "For example 1h. Empty: the time range of the dashboard")}
+        ${input("Go back by", "time_shift", panel.time_shift, help: "For example 7d, to compare with last week")}
+        ${select("Repeat for each value of", "repeat", names, repeated)}
+        <div class="row">${select("Direction", "repeat_direction", [choice("horizontal", "Side by side"), choice("vertical", "One above the other")], direction)}${number("Most per row", "repeat_most", "$most")}</div>
+        </div></details>
+        </div></div>
+        """
+}

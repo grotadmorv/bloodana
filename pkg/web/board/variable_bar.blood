@@ -1,0 +1,19 @@
+namespace web
+
+priv fn variable_fields(variables: [dashboard.Chosen]) -> html.Html {
+    html.each(variables) { item => variable_field(item) }
+}
+
+priv fn variable_field(item: dashboard.Chosen) -> html.Html {
+    let kept = item.asked
+    if kept.hide == .Everything || kept.kind == .Constant { return html.Html.empty() }
+    let name = "var-${kept.name}"
+    let label = if kept.label.is_empty() { kept.name.clone() } else { kept.label.clone() }
+    let picked = item.address_values()
+    if kept.kind == .TextBox || kept.kind == .AdHoc { return input(label, name, commas(picked), help: item.failure.clone()) }
+    let choices = [choice(if kept.kind == .Interval { one.text } else { one.value }, one.text) for one in item.choices]
+    if kept.includes_all { choices = after(choice(dashboard.ALL, dashboard.ALL_TEXT), choices) }
+    for value in picked { if !has_choice(choices, value) { choices.push(choice(value, value)) } }
+    if kept.multi { return select_many(label, name, choices, picked, help: item.failure.clone()) }
+    select(label, name, choices, if picked.is_empty() { "" } else { picked[0].clone() }, help: item.failure.clone())
+}

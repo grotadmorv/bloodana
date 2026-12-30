@@ -1,0 +1,75 @@
+namespace web
+
+priv fn open_board(visit: Visit, action: access.Action) -> dashboard.Dashboard needs { dashboard.Store } fails { Problem } {
+    let board = dashboard.Store.dashboard(visit.slot(0)) catch { failure => fail from_store(failure) }
+    must(visit.on_board(.View, board) && visit.on_board(action, board))?
+    let changes_settings = visit.page == .SaveSettings || visit.page == .DashboardSettings
+    if action == .Edit && !board.editable && !changes_settings {
+        fail .Invalid { reason: "this dashboard is read-only: allow editing in its settings first" }
+    }
+    board
+}
+
+priv fn open_panel(visit: Visit, board: dashboard.Dashboard) -> dashboard.Panel fails { Problem } {
+    let id = visit.slot_id(1)?
+    for panel in board.panels { if panel.id == id { return panel.clone() } }
+    fail .Missing { what: "This panel" }
+}
+
+priv fn create_board(visit: Visit, board: dashboard.Dashboard, message: str) -> dashboard.Dashboard
+    needs { access.Store, dashboard.Store, std.sys.Clock } fails { Problem } {
+    must(visit.on_board(.Create, board))?
+    let saved = save_board(visit, board, 0, message) catch { failure => fail from_store(failure) }
+    let _ = administer(visit, .Created { target: visit.board_target(saved) })?
+    saved
+}
+
+priv fn save_board(visit: Visit, board: dashboard.Dashboard, based_on: u64, message: str) -> dashboard.Dashboard
+    needs { dashboard.Store } fails { dashboard.StoreFailure } {
+    let next = dashboard.Dashboard {
+        panels: dashboard.settle(board.panels)
+        updated_ms: visit.now_ms, updated_by: visit.person.login.clone(), message: message.clone(), ..board.clone()
+    }
+    dashboard.Store.save(next, based_on)?
+}
+
+priv fn keep(visit: Visit, board: dashboard.Dashboard, message: str) needs { dashboard.Store } fails { Problem } {
+    let _ = save_board(visit, board, board.version, message) catch { failure => fail from_store(failure) }
+}
+
+priv fn free_panel_id(board: dashboard.Dashboard) -> u64 {
+    let highest: u64 = 0
+    for panel in board.panels { if panel.id < 1_000_000_000 { highest = std.num.max(highest, panel.id) } }
+    highest + 1
+}
+
+priv fn free_ref(queries: [source.Query]) -> str {
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let used = [query.ref_id.clone() for query in queries]
+    for at in 0..letters.len() { if !used.contains(letters[at..at + 1].clone()) { return letters[at..at + 1].clone() } }
+    "Q${queries.len() + 1}"
+}
+
+priv fn below(board: dashboard.Dashboard) -> i64 {
+    let bottom: i64 = 0
+    for panel in board.panels {
+        let place = panel.place.inside()
+        bottom = std.num.max(bottom, place.y + place.h)
+    }
+    bottom
+}
+
+priv fn board_trail(board: dashboard.Dashboard) -> Vec<(str, str)> needs { dashboard.Store } {
+    let trail: Vec<(str, str)> = [("Dashboards", "/dashboards")]
+    for folder in dashboard.folder_line(dashboard.Store.folders() ?? [], board.folder_uid) {
+        trail.push((folder.title.clone(), address("/dashboards", [("folder", folder.uid.clone())])))
+    }
+    trail
+}
+
+priv fn board_frame(board: dashboard.Dashboard, title: str) -> Frame {
+    let trail: Vec<(str, str)> = [("Dashboards", "/dashboards"), (board.title.clone(), "/d/${board.uid}")]
+    Frame { trail, ..Frame.of(.Dashboards, title) }
+}
+
+priv fn random_uid(prefix: str) -> str needs { std.sys.Clock } { "$prefix${std.sys.Clock.wall().ns / 1_000}" }

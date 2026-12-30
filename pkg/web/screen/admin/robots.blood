@@ -1,0 +1,71 @@
+namespace web
+
+priv fn robots_page(visit: Visit) -> http.Response { robot_list(visit, 200, "", "") }
+
+priv fn robot_list(visit: Visit, status: u16, reason: str, fresh_key: str) -> http.Response {
+    let items = [robot_item(visit, robot) for robot in visit.who.directory.accounts]
+    let list = if items.is_empty() { html"<p class='quiet section'>No service account yet. Programs use one to call Bloodana without a person.</p>" } else { html"<ul class='list section'>$items</ul>" }
+    let shown_key = if fresh_key.is_empty() { html.Html.empty() } else {
+        html"<section class='block section' role='status'><h2>Copy this key now</h2><p class='quiet'>It is shown only once. Send it as Authorization: Bearer, then the key.</p><pre>$fresh_key</pre></section>"
+    }
+    let form = html"""
+        ${hidden("id", "0")}${input("Name", "name", visit.sent("name"), required: true)}${select("Role", "role", role_choices(), "Viewer")}
+        <div class="actions"><button class="button main">Add</button></div>
+        """
+    page_with(visit, status, Frame.of(.Admin, "Admin"), html"${admin_tabs(visit, "/admin/accounts")}${error_box(reason)}$shown_key$list<section class='section narrow'><h2>Add a service account</h2>${post_form(visit, "/admin/accounts", form)}</section>")
+}
+
+priv fn robot_item(visit: Visit, robot: access.Account) -> html.Html {
+    let path = "/admin/accounts/${robot.id}"
+    let keys = [html"<li><span class='mono'>${key.name}</span><span class='meta'>${key_end(key, visit)}</span>${post_button(visit, "$path/keys/${key.id}/remove", "Remove key", "tiny risk", [])}</li>" for key in robot.tokens]
+    let flip = post_button(visit, "/admin/accounts", if robot.disabled { "Unblock" } else { "Block" }, "tiny", [
+        ("id", "${robot.id}"), ("name", robot.name.clone()), ("role", robot.role.name()), ("disabled", if robot.disabled { "" } else { "on" })
+    ])
+    let state = if robot.disabled { badge("Blocked", "warn") } else { html.Html.empty() }
+    html"""
+        <li><div class="stack"><span><strong>${robot.name}</strong> <span class="meta">${robot.role.name()}</span> $state</span><ul>$keys</ul>
+        ${post_form(visit, "$path/keys", html"<div class='row'>${input("Key name", "key", "", required: true)}${select("Ends", "ends", [choice("30d", "In 30 days"), choice("90d", "In 90 days"), choice("1y", "In one year"), choice("", "Never")], "90d")}<button class='button'>Make a key</button></div>")}</div>
+        <span class="actions">$flip${post_button(visit, "$path/remove", "Remove", "tiny risk", [])}</span></li>
+        """
+}
+
+priv fn key_end(key: access.Token, visit: Visit) -> str {
+    if key.expired(visit.now_ms) { return "ended" }
+    if key.expires_ms is .Some(ms) { "until ${moment(ms, visit.offset_minutes)}" } else { "never ends" }
+}
+
+priv fn save_robot(sent: Visit) -> http.Response needs { access.Store, std.sys.Clock } fails { Problem } {
+    let id = std.num.parse_u64(sent.sent("id")) ?? 0
+    let visit = if sent.who.directory.account(id) is .Some(old) {
+        sent.over(html"${hidden("name", old.name)}${hidden("role", old.role.name())}${hidden("disabled", if old.disabled { "on" } else { "" })}")
+    } else { sent.clone() }
+    let name = visit.sent("name").trim()
+    let role = picked(access.Role.from_name(visit.sent("role")), "the role")?
+    let change: access.Change = if id == 0 { .AddAccount { name, role } } else { .EditAccount { id, name, role, disabled: is_on(visit.form, "disabled") } }
+    try { administer(visit, change)? } catch {
+        Problem.Invalid { reason } => return robot_list(visit, 400, reason, "")
+        other => fail other
+    }
+    done("/admin/accounts", .Saved)
+}
+
+priv fn remove_robot(visit: Visit) -> http.Response needs { access.Store, std.sys.Clock } fails { Problem } {
+    administer(visit, .RemoveAccount { id: visit.slot_id(0)? })?
+    done("/admin/accounts", .Removed)
+}
+
+priv fn add_key(visit: Visit) -> http.Response needs { access.Store, std.sys.Clock, std.sys.Random } fails { Problem } {
+    let ends = visit.sent("ends")
+    let length: Option<i64> = if ends.is_empty() { .None } else { .Some(picked(try window.parse_duration(ends), "the end of the key")?) }
+    let id = visit.slot_id(0)?
+    let key = access.issue_token(visit.who.actor, id, visit.sent("key").trim(), length) catch {
+        access.Refusal.Invalid { reason } => return robot_list(visit, 400, reason, "")
+        refusal => fail from_access(refusal)
+    }
+    robot_list(visit, 200, "", key)
+}
+
+priv fn remove_key(visit: Visit) -> http.Response needs { access.Store, std.sys.Clock } fails { Problem } {
+    administer(visit, .RemoveToken { account_id: visit.slot_id(0)?, token_id: visit.slot_id(1)? })?
+    done("/admin/accounts", .Removed)
+}

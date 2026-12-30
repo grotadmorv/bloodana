@@ -1,0 +1,22 @@
+Package {
+    name: "bloodana"
+    version: "0.1.0"
+    entry: "bloodana.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    deps: [
+        Dep { name: "alerting" }
+        Dep { name: "contact", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "access" }
+        Dep { name: "accessfile", caps: [.Fs] }
+        Dep { name: "dashboard" }
+        Dep { name: "filestore", caps: [.Fs] }
+        Dep { name: "gateway", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "host", caps: [.Clock, .Fs, .Process] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "source" }
+        Dep { name: "upstream", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "watch", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "web", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "window" }
+    ]
+}

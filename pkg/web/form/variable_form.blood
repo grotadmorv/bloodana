@@ -1,0 +1,95 @@
+namespace web
+
+priv const VARIABLE_KINDS: [(dashboard.VariableKind, str, str); 8] = [
+    (.Query, "query", "Answers of a query"), (.Custom, "custom", "A list you write"), (.TextBox, "textbox", "Free text")
+    (.Constant, "constant", "A fixed value"), (.Datasource, "datasource", "A data source"), (.Interval, "interval", "A time step")
+    (.AdHoc, "adhoc", "Free filters"), (.Switch, "switch", "On or off")
+]
+
+priv const SORTS: [(dashboard.Sort, str, str); 5] = [
+    (.Unsorted, "none", "As they come"), (.Ascending, "az", "A to Z"), (.Descending, "za", "Z to A")
+    (.NumberAscending, "19", "Smallest first"), (.NumberDescending, "91", "Largest first")
+]
+
+priv const HIDES: [(dashboard.Hide, str, str); 3] = [(.Nothing, "nothing", "Shown"), (.Label, "label", "Shown without label"), (.Everything, "all", "Hidden")]
+
+priv fn blank_variable(count: u64) -> dashboard.Variable {
+    dashboard.Variable {
+        name: "variable${count + 1}", label: "", kind: .Custom, source_uid: "", text: "", pattern: "", sort: .Unsorted, multi: false
+        includes_all: false, all_value: "", current: [], hide: .Nothing
+    }
+}
+
+priv fn variable_rows(variables: [dashboard.Variable], configs: [source.Config]) -> html.Html {
+    let rows = [variable_row(variables[at], at, variables.len(), configs) for at in 0..variables.len()]
+    html"${hidden("v", "${variables.len()}")}$rows${submit("Add a variable", "add-v-0")}"
+}
+
+priv fn variable_row(item: dashboard.Variable, at: u64, count: u64, configs: [source.Config]) -> html.Html {
+    let name = "v$at"
+    let kind = name_in(VARIABLE_KINDS, item.kind)
+    html"""
+        <div class="block"><div class="block-head"><h3>$$${item.name}</h3>${row_buttons("v", at, count, item.name)}</div>
+        <div class="row">
+        ${input("Name", "$name.name", item.name, help: "Use it as $$${item.name} in queries and titles", required: true)}
+        ${input("Label", "$name.label", item.label)}
+        ${select("Values from", "$name.kind", triples(VARIABLE_KINDS), kind)}
+        ${select("Show", "$name.hide", triples(HIDES), name_in(HIDES, item.hide))}
+        </div>
+        ${area("Values", "$name.text", item.text, 2, help: "A query, or a list separated by commas. Write label : value to show another name. For a data source, its type")}
+        <div class="row">
+        ${select("Source of the query", "$name.source", after(choice("", "None"), source_choices(configs, item.source_uid)), item.source_uid)}
+        ${input("Keep what matches", "$name.pattern", item.pattern, help: "A regular expression. Its first group is the value")}
+        ${select("Order", "$name.sort", triples(SORTS), name_in(SORTS, item.sort))}
+        ${input("Chosen at first", "$name.current", commas(item.current))}
+        </div>
+        ${check("Several values at once", "$name.multi", item.multi)}
+        ${check("Offer All", "$name.all", item.includes_all)}
+        ${input("Value of All", "$name.all_value", item.all_value, help: "Empty: every value")}
+        </div>
+        """
+}
+
+priv fn triples<T>(items: [(T, str, str)]) -> Vec<Choice> { [choice(item.1, item.2) for item in items] }
+
+priv fn name_in<T: Eq>(items: [(T, str, str)], wanted: T) -> str {
+    for item in items { if item.0 == wanted { return item.1.clone() } }
+    ""
+}
+
+priv fn read_variables(form: [(str, str)]) -> Vec<dashboard.Variable> {
+    let variables: Vec<dashboard.Variable> = []
+    for at in 0..count_of(form, "v") {
+        let field = "v$at"
+        let name = value_of(form, "$field.name").trim()
+        variables.push(dashboard.Variable {
+            name, label: value_of(form, "$field.label").trim(), kind: item_in(VARIABLE_KINDS, value_of(form, "$field.kind")) ?? .Custom
+            source_uid: value_of(form, "$field.source"), text: value_of(form, "$field.text").trim(), pattern: value_of(form, "$field.pattern").trim()
+            sort: item_in(SORTS, value_of(form, "$field.sort")) ?? .Unsorted, multi: is_on(form, "$field.multi")
+            includes_all: is_on(form, "$field.all"), all_value: value_of(form, "$field.all_value").trim()
+            current: words(value_of(form, "$field.current")), hide: item_in(HIDES, value_of(form, "$field.hide")) ?? .Nothing
+        })
+    }
+    variables
+}
+
+priv fn variables_trouble(variables: [dashboard.Variable]) -> str {
+    let seen: Vec<str> = []
+    for item in variables {
+        if !is_variable_name(item.name) { return "a variable name holds letters, digits and _ only" }
+        if seen.contains(item.name) { return "two variables are named ${item.name}" }
+        seen.push(item.name.clone())
+    }
+    ""
+}
+
+priv fn item_in<T: std.Clone>(items: [(T, str, str)], name: str) -> Option<T> {
+    for item in items { if item.1 == name { return .Some(item.0.clone()) } }
+    .None
+}
+
+priv fn is_variable_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || name.starts_with("__") || std.text.is_ascii_digit(name.byte(0)) { return false }
+    for byte in std.bytes.of_str(name) { if !std.text.is_ascii_alnum(byte) && byte != 95 { return false } }
+    true
+}

@@ -1,0 +1,35 @@
+namespace web
+
+priv fn link_rows(links: [dashboard.Link], with_tags: bool) -> html.Html {
+    let rows: Vec<html.Html> = []
+    for at in 0..links.len() {
+        let link = links[at].clone()
+        let tags = if with_tags { input("Or dashboards tagged", "l$at.tags", commas(link.tags)) } else { html.Html.empty() }
+        rows.push(html"""
+            <div class="block"><div class="block-head"><h3>Link ${at + 1}</h3>${row_buttons("l", at, links.len(), "link ${at + 1}")}</div>
+            <div class="row">${input("Title", "l$at.title", link.title)}${input("Address", "l$at.url", link.url)}$tags</div>
+            ${check("Keep the time range", "l$at.time", link.keeps_time)}
+            ${check("Keep the variables", "l$at.variables", link.keeps_variables)}
+            ${check("Open in a new tab", "l$at.tab", link.new_tab)}
+            </div>
+            """)
+    }
+    html"${hidden("l", "${links.len()}")}$rows${submit("Add a link", "add-l-0", "tiny")}"
+}
+
+priv fn read_links(form: [(str, str)]) -> Vec<dashboard.Link> fails { Problem } {
+    let links: Vec<dashboard.Link> = []
+    for at in 0..count_of(form, "l") {
+        let url = value_of(form, "l$at.url").trim()
+        if !url.is_empty() && !html.is_safe_url(url) { fail .Wrong { field: "l$at.url", reason: "a link starts with a slash, http or https" } }
+        links.push(dashboard.Link {
+            title: value_of(form, "l$at.title").trim(), url, tags: words(value_of(form, "l$at.tags"))
+            keeps_time: is_on(form, "l$at.time"), keeps_variables: is_on(form, "l$at.variables"), new_tab: is_on(form, "l$at.tab")
+        })
+    }
+    links
+}
+
+priv fn blank_link() -> dashboard.Link {
+    dashboard.Link { title: "", url: "", tags: [], keeps_time: true, keeps_variables: true, new_tab: false }
+}

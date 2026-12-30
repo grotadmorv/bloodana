@@ -1,0 +1,18 @@
+namespace web
+
+@derive(Copy, Eq, Show)
+priv enum Sign { Back, Forward, ZoomOut, Refresh }
+
+priv fn icon(sign: Sign) -> html.Html {
+    let line = match sign {
+        .Back => "M15 5l-7 7 7 7"
+        .Forward => "M9 5l7 7-7 7"
+        .ZoomOut => "M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500L20 20M7.500 10.500h6"
+        .Refresh => "M20 11a8 8 0 1 0-2.300 6.300M20 5v6h-6"
+    }
+    html"<svg class='icon' viewBox='0 0 24 24' aria-hidden='true'><path d='$line'/></svg>"
+}
+
+priv fn icon_link(sign: Sign, label: str, target: str) -> html.Html {
+    html"<a class='button icon-only' href='$target' aria-label='$label' title='$label'>${icon(sign)}</a>"
+}

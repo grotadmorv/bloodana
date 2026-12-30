@@ -1,0 +1,66 @@
+namespace web
+
+priv const STATE: str = "state."
+priv const REPEATED: u64 = 1_000_000
+
+priv struct Placing {
+    path: str
+    serial: u64
+    width: f64
+    height: f64
+}
+
+priv fn draw_visual(panel: dashboard.Panel, tables: [frame.Table], notes: [dashboard.Annotation], view: dashboard.View) -> html.Html {
+    if chart.draw_with(panel, tables, notes, view) is .Some(drawn) { return drawn.clone() }
+    let shown = panel.clone()
+    if panel.visual == .News { shown.options.insert("show_image", "false") }
+    widget.draw(shown, tables, view) ?? html"<p class='quiet'>No data</p>"
+}
+
+priv fn drawing_style() -> str { "${chart.stylesheet()}${widget.stylesheet()}" }
+
+priv fn draw(visit: Visit, drawn: Drawn, notes: [dashboard.Annotation], at: Placing) -> html.Html {
+    let panel = with_state(visit, drawn.panel, at)
+    let view = dashboard.View { width: at.width, height: at.height, range: drawn.range, offset_minutes: drawn.offset_minutes, now_ms: visit.now_ms }
+    let css = html.Css.raw_trusted("#v${panel.id}{height:${at.height.to_i64()}px}")
+    html"<style nonce='${visit.nonce}'>$css</style><div class='canvas' id='v${panel.id}'>${draw_visual(panel, drawn.tables, notes, view)}</div>${pages(visit, panel, drawn.tables, at.path)}"
+}
+
+priv fn with_state(visit: Visit, panel: dashboard.Panel, at: Placing) -> dashboard.Panel {
+    let shown = panel.clone()
+    if at.serial > 0 { shown.id = (panel.id % REPEATED + 1) * REPEATED + at.serial }
+    let mark = "p${shown.id}."
+    for pair in visit.query {
+        if !pair.0.starts_with(mark) || shown.options.len() > 300 { continue }
+        let name = pair.0[mark.len()..pair.0.len()].clone()
+        if name == "page" && is_paged(panel) { shown.options.insert(name.clone(), pair.1.clone()) }
+        let before = shown.options.lookup("$STATE$name")
+        shown.options.insert("$STATE$name", if before is .Some(text) { "$text\n${pair.1}" } else { pair.1.clone() })
+    }
+    shown.options.insert("link_base", address(at.path, visit.query))
+    shown.options.insert("dashboard_uid", if visit.path.starts_with("/d/") && !visit.slots.is_empty() { visit.slots[0].clone() } else { "" })
+    shown
+}
+
+priv fn is_paged(panel: dashboard.Panel) -> bool { panel.visual is .StateTimeline | .StatusHistory && !panel.option("page_size", "").is_empty() }
+
+priv fn pages(visit: Visit, panel: dashboard.Panel, tables: [frame.Table], path: str) -> html.Html {
+    if !is_paged(panel) { return html.Html.empty() }
+    let lanes: u64 = 0
+    for table in tables {
+        if table.first_of(.Time).is_none() { continue }
+        for field in table.fields { if field.kind != .Time { lanes += 1 } }
+    }
+    let size = std.num.clamp(std.num.parse_u64(panel.option("page_size", "")) ?? 200, 1, 200)
+    let count = std.num.min((lanes + size - 1) / size, 50)
+    if count < 2 { return html.Html.empty() }
+    let name = "p${panel.id}.page"
+    let current = std.num.clamp(std.num.parse_u64(panel.option("page", "1")) ?? 1, 1, count)
+    let links: Vec<html.Html> = []
+    for page in 1..=count {
+        let query = [pair.clone() for pair in visit.query if pair.0 != name]
+        query.push((name.clone(), "$page"))
+        links.push(html"<a href='${address(path, query)}' ${html.attr_if("aria-current", "page", page == current)}>$page</a>")
+    }
+    html"<nav class='pages' aria-label='Pages of ${panel.title}'>$links</nav>"
+}

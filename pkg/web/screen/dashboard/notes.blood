@@ -1,0 +1,116 @@
+namespace web
+
+priv const MOST_NOTES: u64 = 200
+
+priv fn notes_of(visit: Visit, board: dashboard.Dashboard, scene: dashboard.Scene) -> Vec<dashboard.Annotation>
+    needs { dashboard.Store, source.Gateway } {
+    let filter = dashboard.AnnotationFilter { dashboard_uid: .Some(board.uid.clone()), most: MOST_NOTES }
+    let notes = filter.run(dashboard.Store.annotations(scene.range) ?? [], scene.range)
+    for asked in board.annotations {
+        if !asked.enabled { continue }
+        if asked.query.source_uid == grafana.OWN_SOURCE {
+            add_kept(visit, mut notes, asked.query, board, scene.range)
+            continue
+        }
+        let filled = scene.queries_of(asking_tile(asked.query), source.Gateway.sources(), request_for(scene.range, 200))
+        for answer in ask(visit, filled, request_for(scene.range, 200), Map.new()) {
+            for table in answer.tables { add_found(mut notes, asked, table, scene.range) }
+        }
+    }
+    notes.sort_by({ (a: dashboard.Annotation, b: dashboard.Annotation) -> std.Ordering => b.from_ms.cmp(a.from_ms) })
+    notes
+}
+
+priv fn asking_tile(query: source.Query) -> dashboard.Tile {
+    let panel = dashboard.Panel.new(1, "", .Table, dashboard.Place { x: 0, y: 0, w: 1, h: 1 })
+    panel.queries = [query.clone()]
+    lone_tile(panel)
+}
+
+priv fn add_kept(visit: Visit, mut notes: Vec<dashboard.Annotation>, query: source.Query, board: dashboard.Dashboard, range: window.TimeRange)
+    needs { dashboard.Store } {
+    let tags = words(query.option("tags", ""))
+    let most = std.num.clamp(std.num.parse_u64(query.option("limit", "")) ?? 100, 1, MOST_NOTES)
+    let filter = dashboard.AnnotationFilter {
+        dashboard_uid: if tags.is_empty() { .Some(board.uid.clone()) } else { .None }, tags, any_tag: query.option("match_any", "") == "true", most
+    }
+    let seen = [one.uid.clone() for one in visible_boards(visit) ?? []]
+    let known = [note.id for note in notes]
+    for note in filter.run([one.clone() for one in dashboard.Store.annotations(range) ?? [] if seen.contains(one.dashboard_uid)], range) {
+        if notes.len() < MOST_NOTES && !known.contains(note.id) { notes.push(dashboard.Annotation { panel_id: .None, ..note.clone() }) }
+    }
+}
+
+priv fn note_list(visit: Visit, board: dashboard.Dashboard, lens: Lens, notes: [dashboard.Annotation], can_edit: bool) -> html.Html {
+    if lens.kiosk { return html.Html.empty() }
+    if notes.is_empty() && visit.asked("annotate") != "1" { return html.Html.empty() }
+    let items = [note_item(visit, board, lens, note, can_edit) for note in notes]
+    let form = if can_edit { note_form(visit, board, lens) } else { html.Html.empty() }
+    html"<section class='group section' id='annotations'><h2>Annotations</h2><ul class='list'>$items</ul>$form</section>"
+}
+
+priv fn note_item(visit: Visit, board: dashboard.Dashboard, lens: Lens, note: dashboard.Annotation, can_edit: bool) -> html.Html {
+    let tags = [badge(tag, "") for tag in note.tags]
+    let remove = if note.id > 0 && can_edit {
+        post_button(visit, "/d/${board.uid}/annotations/${note.id}/remove", "Remove", "tiny risk", [])
+    } else { html.Html.empty() }
+    html"<li><span><span class='mono quiet'>${moment(note.from_ms, lens.offset_minutes)}</span> ${note.text}</span><span class='actions'>$tags$remove</span></li>"
+}
+
+priv fn note_form(visit: Visit, board: dashboard.Dashboard, lens: Lens) -> html.Html {
+    html"""
+        <details class="fold" ${html.flag("open", visit.asked("annotate") == "1")}><summary>Add an annotation</summary>
+        ${post_form(visit, "/d/${board.uid}/annotations", html"""
+            <div class="row">
+            ${input("When", "at", moment(visit.now_ms, lens.offset_minutes), required: true)}
+            ${input("Until", "until", "", help: "Leave empty for a single moment")}
+            ${input("What happened", "text", "", required: true)}
+            ${input("Tags", "tags", "", help: "Separated by commas")}
+            <button class="button">Add</button>
+            </div>
+            """)}
+        </details>
+        """
+}
+
+priv fn annotate(visit: Visit) -> http.Response needs { dashboard.Store, window.Zones } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    must(visit.can(.Edit, .Annotations))?
+    let .Some(from_ms) = read_moment(visit.sent("at"), board_minutes(visit, board), visit.now_ms) else { fail .Invalid { reason: "the moment is not a date" } }
+    let until = visit.sent("until").trim()
+    let to_ms: Option<i64> = if until.is_empty() { .Some(from_ms) } else { read_moment(until, board_minutes(visit, board), visit.now_ms) }
+    let .Some(end_ms) = to_ms else { fail .Invalid { reason: "the end is not a date" } }
+    if end_ms < from_ms { fail .Invalid { reason: "an annotation ends after it starts" } }
+    if visit.sent("text").trim().is_empty() { fail .Invalid { reason: "say what happened" } }
+    let note = dashboard.Annotation {
+        id: 0, dashboard_uid: board.uid.clone(), panel_id: .None, from_ms, to_ms: end_ms, text: visit.sent("text").trim()
+        tags: words(visit.sent("tags")), author: visit.person.login.clone()
+    }
+    let _ = dashboard.Store.save_annotation(note) catch { failure => fail from_store(failure) }
+    done("/d/${board.uid}", .Added)
+}
+
+priv fn remove_annotation(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    must(visit.can(.Edit, .Annotations))?
+    let id = visit.slot_id(1)?
+    let kept = dashboard.Store.annotations(window.TimeRange { from_ms: 0, to_ms: LATEST_MS }) ?? []
+    let mine = [note.id for note in kept if note.dashboard_uid == board.uid]
+    if !mine.contains(id) { fail .Missing { what: "This annotation" } }
+    dashboard.Store.delete_annotation(id) catch { failure => fail from_store(failure) }
+    done("/d/${board.uid}", .Removed)
+}
+
+priv fn read_moment(text: str, offset_minutes: i64, now_ms: i64) -> Option<i64> {
+    let ms = window.parse_instant(to_instant(text, offset_minutes), now_ms, .Start) catch { std.Malformed { .. } => return .None }
+    if ms < 0 || ms > LATEST_MS { .None } else { .Some(ms) }
+}
+
+priv fn words(text: str) -> Vec<str> {
+    let kept: Vec<str> = []
+    for part in text.split(",") {
+        let word = part.trim()
+        if !word.is_empty() && !kept.contains(word) { kept.push(word) }
+    }
+    kept
+}

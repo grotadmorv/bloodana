@@ -1,0 +1,88 @@
+namespace web
+
+pub struct Knob {
+    name: str
+    label: str
+    otherwise: str
+    choices: Vec<str>
+}
+
+priv fn one_of(name: str, label: str, choices: [str]) -> Knob {
+    Knob { name: name.clone(), label: label.clone(), otherwise: if choices.is_empty() { "" } else { choices[0].clone() }, choices: choices.to_vec() }
+}
+
+priv fn free(name: str, label: str, otherwise: str) -> Knob {
+    Knob { name: name.clone(), label: label.clone(), otherwise: otherwise.clone(), choices: [] }
+}
+
+priv fn switch(name: str, label: str, otherwise: bool) -> Knob {
+    Knob { name: name.clone(), label: label.clone(), otherwise: "$otherwise", choices: ["true", "false"] }
+}
+
+priv const SIDES: [str; 3] = ["auto", "horizontal", "vertical"]
+
+priv fn options_for(visual: dashboard.Visual) -> Vec<Knob> {
+    match visual {
+        .TimeSeries | .Trend => joined([line_knobs(), axis_knobs(), legend_knobs("list"), tip_knobs()])
+        .XyChart => joined([[one_of("show", "Show", ["points", "lines", "both"]), free("x_field", "Horizontal field", ""), free("y_field", "Vertical field", ""), free("size_field", "Size from field", ""), free("color_field", "Color from field", "")], legend_knobs("list")])
+        .BarChart => joined([[one_of("orientation", "Direction", SIDES), stacking(), one_of("values", "Values on bars", ["auto", "always", "never"]), free("bar_width", "Bar width, 0 to 1", ""), free("group_width", "Group width, 0 to 1", "0.7"), free("label_rotate", "Turn the labels, in degrees", "0")], legend_knobs("list"), tip_knobs()])
+        .Stat => [reduction(), one_of("graph", "Small graph", ["area", "none"]), one_of("color_mode", "Color", ["value", "background", "none"]), one_of("orientation", "Direction", SIDES), switch("percent_change", "Show the change", false), one_of("show", "Values", ["calculate", "all"])]
+        .Gauge => [reduction(), one_of("style", "Shape", ["arc", "circle"]), one_of("orientation", "Direction", SIDES), switch("threshold_band", "Thresholds around", true), switch("threshold_labels", "Threshold values", false), switch("sparkline", "Small graph", true), one_of("show", "Values", ["calculate", "all"])]
+        .BarGauge => [reduction(), one_of("display", "Look", ["gradient", "lcd", "basic"]), one_of("orientation", "Direction", SIDES), one_of("value_display", "Value", ["color", "text", "hidden"]), one_of("name_placement", "Names", ["auto", "top", "left", "hidden"]), one_of("show", "Values", ["calculate", "all"])]
+        .PieChart => joined([[reduction(), one_of("type", "Shape", ["pie", "donut"]), one_of("sort", "Order", ["descending", "ascending", "none"]), free("labels", "Labels: name, value, percent", "")], legend_knobs("list")])
+        .StateTimeline => joined([[switch("merge", "Join equal values", true), values_shown(), free("row_height", "Row height, 0 to 1", "0.9"), free("page_size", "Rows per page", "")], legend_knobs("list"), tip_knobs()])
+        .StatusHistory => joined([[values_shown(), free("column_width", "Column width, 0 to 1", "0.9"), free("page_size", "Rows per page", "")], legend_knobs("list"), tip_knobs()])
+        .Histogram => joined([[free("bucket_count", "Number of buckets", "30"), free("bucket_size", "Bucket size, empty for automatic", ""), switch("combine", "Combine every series", false)], legend_knobs("list")])
+        .Heatmap => [one_of("calculate", "Count into buckets", ["auto", "on", "off"]), one_of("color_scheme", "Colors", ["oranges", "reds", "blues", "greens", "purples"]), one_of("color_scale", "Color scale", ["exponential", "linear"]), free("cell_gap", "Gap between cells", "1"), one_of("legend", "Legend", ["list", "hidden"])]
+        .Candlestick => [one_of("mode", "Show", ["both", "candles", "volume"]), one_of("candle_style", "Candles", ["candles", "ohlc"]), one_of("up_color", "Rising", ["green", "red", "blue", "yellow"]), one_of("down_color", "Falling", ["red", "green", "blue", "yellow"])]
+        .Table => [switch("show_header", "Column names", true), switch("pagination", "Pages", false), free("page_size", "Rows per page", ""), free("sort_by", "Sort by", "")]
+        .Text => [one_of("mode", "Written in", ["markdown", "code", "html"]), free("content", "Content", "")]
+        .Logs => [one_of("order", "Order", ["newest", "oldest"]), switch("show_time", "Time", false), switch("show_level", "Level", true), switch("wrap_lines", "Wrap long lines", false), one_of("deduplication", "Merge alike lines", ["none", "exact", "numbers", "signature"]), free("limit", "Most lines", "1000")]
+        .News => [free("feed_url", "Feed address", ""), switch("show_image", "Images", true), free("limit", "Most news", "30")]
+        .AlertList => [free("max_items", "Most alerts", "20"), free("filter_name", "Name contains", ""), switch("this_dashboard", "Only this dashboard", false)]
+        .DashboardList => [switch("show_starred", "Starred", true), switch("show_recent", "Recently opened", false), switch("show_search", "Search", false), free("query", "Search text", ""), free("tags", "Tags", ""), free("max_items", "Most dashboards", "10")]
+        .AnnotationList => [one_of("filter", "From", ["all", "this_dashboard"]), free("tags", "Tags", ""), free("limit", "Most notes", "10")]
+        _ => []
+    }
+}
+
+priv fn joined(groups: Vec<Vec<Knob>>) -> Vec<Knob> {
+    let all: Vec<Knob> = []
+    for group in groups { for knob in group { all.push(knob.clone()) } }
+    all
+}
+
+priv fn stacking() -> Knob { one_of("stacking", "Stack", ["none", "normal", "percent"]) }
+
+priv fn values_shown() -> Knob { one_of("values", "Write the values", ["auto", "always", "never"]) }
+
+priv fn line_knobs() -> Vec<Knob> {
+    [
+        one_of("draw", "Draw as", ["lines", "bars", "points"]), one_of("interpolation", "Line shape", ["linear", "smooth", "step_before", "step_after"])
+        free("line_width", "Line width", "1.5"), free("fill", "Fill, 0 to 100", "0"), one_of("gradient", "Fill with", ["none", "opacity", "hue", "scheme"])
+        one_of("line_style", "Line style", ["solid", "dash", "dots"]), stacking(), one_of("connect_nulls", "Join over missing values", ["never", "always"])
+    ]
+}
+
+priv fn axis_knobs() -> Vec<Knob> {
+    [
+        one_of("axis", "Axis", ["auto", "left", "right", "hidden"]), free("axis_label", "Axis name", ""), one_of("scale", "Scale", ["linear", "log", "symlog"])
+        free("soft_min", "Lowest at least to", ""), free("soft_max", "Highest at least to", ""), one_of("thresholds", "Thresholds drawn as", THRESHOLDS)
+    ]
+}
+
+priv const THRESHOLDS: [str; 5] = ["off", "line", "area", "dashed", "area_line"]
+
+priv fn legend_knobs(first: str) -> Vec<Knob> {
+    [
+        one_of("legend", "Legend", [first.clone(), if first == "list" { "table" } else { "list" }, "hidden"]), one_of("legend_place", "Legend place", ["bottom", "right"])
+        free("legend_values", "Legend values, for example min, max, mean", "")
+    ]
+}
+
+priv fn tip_knobs() -> Vec<Knob> { [one_of("tooltip", "On hover show", ["all", "single", "hidden"])] }
+
+priv fn reduction() -> Knob {
+    let names = [item.name() for item in frame.Calculation.all()]
+    Knob { name: "calculation", label: "Show", otherwise: "lastNotNull", choices: names }
+}

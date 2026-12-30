@@ -1,0 +1,71 @@
+namespace web
+
+priv const MOST_ROWS: u64 = 60
+
+priv fn count_of(form: [(str, str)], name: str) -> u64 {
+    std.num.min(std.num.parse_u64(value_of(form, name)) ?? 0, MOST_ROWS)
+}
+
+priv fn is_on(form: [(str, str)], name: str) -> bool { value_of(form, name) == "on" }
+
+priv fn decimal(form: [(str, str)], name: str, label: str) -> Option<f64> fails { Problem } {
+    let text = value_of(form, name).trim()
+    if text.is_empty() { return .None }
+    let value = std.num.parse_f64(text) catch { std.Malformed { .. } => fail .Wrong { field: name.clone(), reason: "$label is not a number" } }
+    if std.f64.is_nan(value) || std.f64.is_infinite(value) { fail .Wrong { field: name.clone(), reason: "$label is not a number" } }
+    .Some(value)
+}
+
+priv fn whole(form: [(str, str)], name: str, otherwise: i64, low: i64, high: i64) -> i64 {
+    std.num.clamp(std.num.parse_i64(value_of(form, name).trim()) ?? otherwise, low, high)
+}
+
+priv fn duration(form: [(str, str)], name: str, label: str, otherwise: i64) -> i64 fails { Problem } {
+    let text = value_of(form, name).trim()
+    if text.is_empty() { return otherwise }
+    if text == "0" { return 0 }
+    window.parse_duration(text) catch { std.Malformed { .. } => fail .Wrong { field: name.clone(), reason: "$label is not a duration such as 30s, 5m or 2h" } }
+}
+
+priv fn exact(value: f64) -> str {
+    let text = "$value"
+    if text.ends_with(".0") { text[0..text.len() - 2].clone() } else { text }
+}
+
+priv fn shown(value: Option<f64>) -> str { if value is .Some(x) { exact(x) } else { "" } }
+
+pub struct Step {
+    verb: str
+    list: str
+    at: u64
+}
+
+priv fn read_step(text: str) -> Step {
+    let parts = text.split("-")
+    if parts.len() != 3 { return Step { verb: text.clone(), list: "", at: 0 } }
+    Step { verb: parts[0].clone(), list: parts[1].clone(), at: std.num.parse_u64(parts[2]) ?? std.u64.MAX }
+}
+
+priv fn rearranged<T: std.Clone>(items: Vec<T>, step: Step, list: str) -> Vec<T> {
+    if step.list != list || step.at >= items.len() { return items.clone() }
+    let next = items.clone()
+    match step.verb {
+        "drop" => { let gone = try next.remove(step.at)
+            assert gone.is_ok() }
+        "up" => if step.at > 0 { next.swap(step.at, step.at - 1) }
+        "down" => if step.at + 1 < next.len() { next.swap(step.at, step.at + 1) }
+        _ => ()
+    }
+    next
+}
+
+priv fn row_buttons(list: str, at: u64, count: u64, name: str) -> html.Html {
+    let up = if at > 0 { html"<button class='button tiny' name='step' value='up-$list-$at' aria-label='Move $name up'>&uarr;</button>" } else { html.Html.empty() }
+    let down = if at + 1 < count { html"<button class='button tiny' name='step' value='down-$list-$at' aria-label='Move $name down'>&darr;</button>" } else { html.Html.empty() }
+    html"<span class='actions'>$up$down<button class='button tiny risk' name='step' value='drop-$list-$at' aria-label='Remove $name'>Remove</button></span>"
+}
+
+priv fn picked<T: std.Clone>(found: Option<T>, what: str) -> T fails { Problem } {
+    let .Some(value) = found else { fail .Invalid { reason: "$what is not one of the choices" } }
+    value.clone()
+}

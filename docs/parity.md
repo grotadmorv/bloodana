@@ -1,6 +1,6 @@
 # Parity with Grafana
 
-What Bloodana covers, checked against the Grafana documentation. A line is marked done only when tests cover it. "Engine" means the behavior is written and tested, but no screen uses it yet.
+What Bloodana covers, checked against the Grafana documentation. A line is marked done only when tests cover it. "Engine" means the behavior is written and tested in the code. The screens now use these engines, but have not been checked line by line yet. Recovery thresholds, inhibition rules and the import of an alert setup have no screen.
 
 | Concept | Status |
 | --- | --- |
@@ -12,7 +12,7 @@ What Bloodana covers, checked against the Grafana documentation. A line is marke
 | Expressions: math, reduce, resample, threshold | Engine |
 | Transformations | Engine, 34 of them; not applied to annotations, and lookup only knows countries, US states and airports |
 | Data source: this machine, 37 live metrics | Engine, history in memory |
-| Data source: Prometheus | Engine, tested against stand-ins only; no exemplars or native histograms |
+| Data source: Prometheus | Engine, range queries checked against a real server; no exemplars or native histograms |
 | Data source: Loki | Engine, tested against stand-ins only |
 | Data sources: CSV, JSON, test data, mixed, another panel, expressions | Engine |
 | Other data sources, plugins, streaming | Not started |
@@ -23,7 +23,7 @@ What Bloodana covers, checked against the Grafana documentation. A line is marke
 | Time series, bar chart, stat, gauge, bar gauge, pie, state timeline, status history, heatmap, histogram, candlestick, trend, XY chart | Engine, drawn as SVG on the server; no zoom by dragging, no shared crosshair, no legend click |
 | Table, logs, text, news, alert list, dashboard list, annotation list, node graph, flame graph, traces, canvas | Engine, drawn on the server; no action buttons, no dragging |
 | Geomap: markers, heatmap, route, night and day, network, photos | Engine, on a built-in outline map; no street map tiles, no GeoJSON |
-| Explore | Not started |
+| Explore: run a query, read the graph and the table, keep it as a panel | Usable, one query at a time |
 | Alert rule states, pending period, no data, errors, missing series | Engine |
 | Notification policies, grouping, repeat | Engine |
 | Silences, mute and active timings, inhibition | Engine, with named time zones |

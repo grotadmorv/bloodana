@@ -1,0 +1,118 @@
+namespace web
+
+priv fn admin_tabs(visit: Visit, current: str) -> html.Html {
+    let items: Vec<(str, str)> = [("Users", "/admin")]
+    if Gate.ManagesTeams.admits(visit) { items.push(("Teams", "/admin/teams")) }
+    if Gate.ManagesAccounts.admits(visit) { items.push(("Service accounts", "/admin/accounts")) }
+    if Gate.ManagesOrganization.admits(visit) { items.push(("Organization", "/admin/organization")) }
+    if Gate.SeesTrail.admits(visit) { items.push(("Activity", "/admin/trail")) }
+    tabs("Admin", items, current)
+}
+
+priv fn role_choices() -> Vec<Choice> {
+    [choice("Viewer", "Viewer: sees dashboards"), choice("Editor", "Editor: changes them"), choice("Admin", "Admin: manages everything"), choice("None", "None: only what is shared")]
+}
+
+pub struct PersonForm {
+    id: u64
+    login: str
+    name: str
+    email: str
+    role: access.Role
+    server_admin: bool
+    disabled: bool
+}
+
+priv fn people_page(visit: Visit) -> http.Response {
+    people_list(visit, 200, known_person(visit, visit.asked("edit")), "")
+}
+
+priv fn known_person(visit: Visit, id: str) -> PersonForm {
+    for user in visit.who.directory.users {
+        if "${user.id}" != id { continue }
+        return PersonForm {
+            id: user.id, login: user.login.clone(), name: user.name.clone(), email: user.email.clone(), role: user.role
+            server_admin: user.server_admin, disabled: user.disabled
+        }
+    }
+    PersonForm { id: 0, login: "", name: "", email: "", role: .Viewer, server_admin: false, disabled: false }
+}
+
+priv fn people_list(visit: Visit, status: u16, chosen: PersonForm, reason: str) -> http.Response {
+    let rows = [person_row(visit, user) for user in visit.who.directory.users]
+    let is_new = chosen.id == 0
+    page_with(visit, status, Frame.of(.Admin, "Admin"), html"""
+        ${admin_tabs(visit, "/admin")}${error_box(reason)}
+        <div class="table section"><table><thead><tr><th scope="col">Name</th><th scope="col">Username</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col"></th></tr></thead><tbody>$rows</tbody></table></div>
+        <section class="section narrow"><h2>${if is_new { "Add a user" } else { "Edit ${chosen.login}" }}</h2>${post_form(visit, "/admin/people", person_fields(visit, chosen))}</section>
+        """)
+}
+
+priv fn person_fields(visit: Visit, chosen: PersonForm) -> html.Html {
+    let is_new = chosen.id == 0
+    let is_server_admin = visit.can(.Edit, .Server)
+    let secret = if is_new || is_server_admin {
+        input("Password", "password", "", kind: "password", help: if is_new { "At least 8 characters" } else { "Leave empty to keep it" })
+    } else { html.Html.empty() }
+    let server_only = if !is_new && is_server_admin {
+        html"${check("Manages this server", "server_admin", chosen.server_admin)}${check("Block this account", "disabled", chosen.disabled)}"
+    } else { html.Html.empty() }
+    html"""
+        ${hidden("id", "${chosen.id}")}
+        <div class="row">${input("Name", "name", chosen.name)}${input("Username", "login", chosen.login, required: true)}</div>
+        ${input("Email", "email", chosen.email, kind: "email")}$secret
+        ${select("Role", "role", role_choices(), chosen.role.name())}$server_only
+        <div class="actions"><button class="button main">${if is_new { "Add" } else { "Save" }}</button></div>
+        """
+}
+
+priv fn person_row(visit: Visit, user: access.User) -> html.Html {
+    let blocked = if user.disabled { badge("Blocked", "warn") } else { html.Html.empty() }
+    let remove = if user.id == visit.person.id { badge("You", "") } else if visit.can(.Delete, .Server) {
+        post_button(visit, "/admin/people/${user.id}/remove", "Remove", "tiny risk", [])
+    } else { html.Html.empty() }
+    let role = if user.server_admin { "${user.role.name()}, server" } else { user.role.name() }
+    html"<tr><td>${user.name} $blocked</td><td>${user.login}</td><td>${user.email}</td><td>$role</td><td><span class='actions'><a href='/admin?edit=${user.id}'>Edit</a>$remove</span></td></tr>"
+}
+
+priv fn read_person(visit: Visit) -> PersonForm {
+    PersonForm {
+        id: std.num.parse_u64(visit.sent("id")) ?? 0, login: visit.sent("login").trim(), name: visit.sent("name").trim(), email: visit.sent("email").trim()
+        role: access.Role.from_name(visit.sent("role")) ?? .Viewer, server_admin: is_on(visit.form, "server_admin"), disabled: is_on(visit.form, "disabled")
+    }
+}
+
+priv fn save_person(visit: Visit) -> http.Response needs { access.Store, std.sys.Clock, std.sys.Random } fails { Problem } {
+    let typed = read_person(visit.over(person_fields(visit, known_person(visit, visit.sent("id")))))
+    try { apply_person(visit, typed)? } catch {
+        Problem.Invalid { reason } => return people_list(visit, 400, typed, reason)
+        other => fail other
+    }
+    done("/admin", .Saved)
+}
+
+priv fn apply_person(visit: Visit, typed: PersonForm) needs { access.Store, std.sys.Clock, std.sys.Random } fails { Problem } {
+    let password = visit.sent("password")
+    if typed.id == 0 {
+        let new = access.NewUser { login: typed.login.clone(), name: typed.name.clone(), email: typed.email.clone(), role: typed.role, password }
+        let _ = access.add_member(visit.who.actor, new) catch { refusal => fail from_access(refusal) }
+        return
+    }
+    let .Some(old) = visit.who.directory.user(typed.id) else { fail .Missing { what: "This user" } }
+    if old.login != typed.login || old.name != typed.name || old.email != typed.email {
+        administer(visit, .EditUser { id: old.id, login: typed.login.clone(), name: typed.name.clone(), email: typed.email.clone() })?
+    }
+    if old.role != typed.role { administer(visit, .SetRole { id: old.id, role: typed.role })? }
+    if !visit.can(.Edit, .Server) { return }
+    if old.server_admin != typed.server_admin { administer(visit, .SetServerAdmin { id: old.id, on: typed.server_admin })? }
+    if old.disabled != typed.disabled { administer(visit, .SetDisabled { id: old.id, on: typed.disabled })? }
+    if password.is_empty() { return }
+    access.reset_password(visit.who.actor, old.id, password) catch { refusal => fail from_access(refusal) }
+}
+
+priv fn remove_person(visit: Visit) -> http.Response needs { access.Store, std.sys.Clock } fails { Problem } {
+    let id = visit.slot_id(0)?
+    if id == visit.person.id { fail .Invalid { reason: "you cannot remove yourself" } }
+    administer(visit, .RemoveUser { id })?
+    done("/admin", .Removed)
+}

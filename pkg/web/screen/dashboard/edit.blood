@@ -1,0 +1,92 @@
+namespace web
+
+priv fn edit_panel(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let panel = open_panel(visit, board)?
+    editor_page(visit, 200, board, panel, "", board.version)
+}
+
+priv fn change_panel(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let kept = open_panel(visit, board)?
+    let based_on = std.num.parse_u64(visit.sent("based_on")) ?? 0
+    let known = fields_in(panel_fields(kept, source.Gateway.sources(), board.variables).as_str())
+    let form = completed(visit.form, known)
+    let (read, wrong) = read_gently(form, known, kept)?
+    if !wrong.is_empty() { return editor_page(visit, 400, board, read, std.text.join(wrong, ". "), based_on) }
+    let panel = stepped(read, form, source.Gateway.sources())?
+    if visit.sent("step") == "library" { return keep_in_library(visit, board, panel)? }
+    if visit.sent("step") != "save" { return editor_page(visit, 200, board, panel, "", based_on) }
+    let next = with_panel(board, panel)
+    let message = visit.sent("message").trim()
+    try {
+        let _ = save_board(visit, next, based_on, if message.is_empty() { "Edit ${panel.title}" } else { message })?
+    } catch {
+        dashboard.StoreFailure.Conflict { version } => return editor_page(visit, 409, board, panel, conflict_text(version), version)
+        dashboard.StoreFailure.Refused { reason } => return editor_page(visit, 400, board, panel, reason, based_on)
+        failure => fail from_store(failure)
+    }
+    done("/d/${board.uid}", .Saved)
+}
+
+priv fn conflict_text(version: u64) -> str {
+    "someone else saved version $version while you were editing. Your changes are still here: save again to keep them on top of theirs"
+}
+
+priv fn with_panel(board: dashboard.Dashboard, panel: dashboard.Panel) -> dashboard.Dashboard {
+    let next = board.clone()
+    next.panels = [if old.id == panel.id { panel.clone() } else { old.clone() } for old in board.panels]
+    next
+}
+
+priv fn editor_page(visit: Visit, status: u16, board: dashboard.Dashboard, panel: dashboard.Panel, reason: str, based_on: u64) -> http.Response
+    needs { Reach } {
+    let scene = open_scene(visit, dashboard.Dashboard { panels: [], ..board.clone() })
+    let lens = Lens.read(visit, scene)
+    let drawn = run_tile(visit, scene, edited_tile(scene, panel))
+    let site = Spot { path: "/d/${board.uid}", lens: lens.clone(), can_edit: false, live: false }
+    let card = panel_card(visit, drawn, scene, site, "", "preview", draw(visit, drawn, [], Placing { path: visit.path.clone(), serial: 0, width: beside_options(visit), height: 300.0 }))
+    let path = "/d/${board.uid}/panels/${panel.id}/edit"
+    let form = html"""
+        <button class="skip" name="step" value="preview" tabindex="-1" aria-hidden="true">Preview</button>
+        ${hidden("based_on", "$based_on")}
+        <div class="preview">$card</div>
+        <div class="row">
+        ${input("What changed", "message", visit.sent("message"), help: "Optional, kept with the version")}
+        <div class="actions">${submit("Preview", "preview")}${submit("Save", "save", "main")}${link_button("Cancel", "/d/${board.uid}")}</div>
+        </div>
+        ${panel_fields(panel, source.Gateway.sources(), board.variables)}
+        <div class="group actions">${submit("Save to the library", "library", "tiny")}</div>
+        """
+    page_with(visit, status, board_frame(board, "Edit ${if panel.title.is_empty() { "panel" } else { panel.title }}"), html"${error_box(reason)}${post_form(visit, path, form)}")
+}
+
+priv fn keep_in_library(visit: Visit, board: dashboard.Dashboard, panel: dashboard.Panel) -> http.Response needs { Reach } fails { Problem } {
+    must(visit.can(.Edit, .LibraryPanels))?
+    let uid = if panel.library_uid.is_empty() { random_uid("lib") } else { panel.library_uid.clone() }
+    let shared = dashboard.Panel { library_uid: uid, ..panel.clone() }
+    dashboard.Store.save_library_panel(shared) catch { failure => fail from_store(failure) }
+    keep(visit, with_panel(board, shared), "Save ${panel.title} to the library")?
+    done("/library", .Added)
+}
+
+priv fn duplicate_panel(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let panel = open_panel(visit, board)?
+    let place = panel.place.inside()
+    let twin = dashboard.Panel { id: free_panel_id(board), place: dashboard.Place { y: place.y + place.h, ..place }, ..panel.clone() }
+    let next = board.clone()
+    next.panels.push(twin)
+    next.panels = dashboard.settle(next.panels)
+    keep(visit, next, "Duplicate ${panel.title}")?
+    done("/d/${board.uid}", .Added)
+}
+
+priv fn remove_panel(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let panel = open_panel(visit, board)?
+    let next = board.clone()
+    next.panels = dashboard.settle([old.clone() for old in board.panels if old.id != panel.id])
+    keep(visit, next, "Remove ${panel.title}")?
+    done("/d/${board.uid}", .Removed)
+}

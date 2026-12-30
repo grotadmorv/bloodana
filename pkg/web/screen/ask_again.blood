@@ -1,0 +1,27 @@
+namespace web
+
+priv const RISKY: [Page; 8] = [.DeleteContact, .DeleteTiming, .DeleteTemplate, .DeleteSource, .RemovePerson, .RemoveTeam, .RemoveRobot, .RemoveKey]
+
+priv fn needs_second_look(visit: Visit) -> bool { visit.sent("sure") != "yes" }
+
+priv fn ask_again(visit: Visit) -> http.Response {
+    let kept = [hidden(pair.0, pair.1) for pair in visit.form if pair.0 != "token" && pair.0 != "sure"]
+    let answer = html"""
+        $kept${hidden("sure", "yes")}
+        <div class="actions"><button class="button main">Yes, remove it</button>${link_button("Keep it", section_of(visit.path))}</div>
+        """
+    page(visit, Frame.of(.Nowhere, "Are you sure?"), html"""
+        <section class="empty"><p>This cannot be undone.</p>
+        ${post_form(visit, visit.path, answer)}</section>
+        """)
+}
+
+priv fn section_of(path: str) -> str {
+    let parts = path.split("/")
+    if parts.len() < 3 { return "/" }
+    if parts[1] == "admin" && parts[2] == "people" { return "/admin" }
+    if parts[1] == "alerts" && parts[2] == "rules" { return "/alerts" }
+    if parts[1] == "admin" || parts[1] == "alerts" { return "/${parts[1]}/${parts[2]}" }
+    if parts[1] == "d" { return "/d/${parts[2]}" }
+    "/${parts[1]}"
+}

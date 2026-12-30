@@ -1,0 +1,110 @@
+namespace web
+
+priv fn share_page(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway, window.Zones } fails { Problem } {
+    let board = open_board(visit, .View)?
+    let lens = Lens.read(visit, open_scene(visit, board))
+    let path = "/d/${board.uid}"
+    let locked = lens.moved(path, lens.range.from_ms, lens.range.to_ms)
+    let snapshot = if visit.can(.Create, .Snapshots) { snapshot_form(visit, lens, path) } else { html.Html.empty() }
+    let outside = if visit.on_board(.Share, board) { public_link_form(visit, board, path) } else { html.Html.empty() }
+    page(visit, board_frame(board, "Share"), html"""
+        <div class="stack narrow">
+        <section class="section"><h2>Link</h2>
+        ${input("With this exact time range", "exact", locked)}
+        ${input("With a moving time range", "moving", lens.address(path, []))}
+        <p class="quiet">Add the address of this server in front. People who open it need access to this dashboard.</p>
+        <div class="actions">${link_button("Open the exact link", locked)}${link_button("Full screen link", lens.address(path, [("kiosk", "1")]))}</div></section>
+        $snapshot$outside
+        </div>
+        """)
+}
+
+priv fn snapshot_form(visit: Visit, lens: Lens, path: str) -> html.Html {
+    let form = html"""
+        ${select("Keep it", "keep", [choice("1h", "One hour"), choice("1d", "One day"), choice("7d", "One week"), choice("", "Forever")], "7d")}
+        <div class="actions"><button class="button main">Take a snapshot</button></div>
+        """
+    html"""
+        <section class="section"><h2>Snapshot</h2><p class="quiet">A copy of the dashboard with its data as it is now. It never changes and does not query the sources.</p>
+        ${post_form(visit, lens.address("$path/snapshots", []), form)}</section>
+        """
+}
+
+priv fn public_link_form(visit: Visit, board: dashboard.Dashboard, path: str) -> html.Html {
+    let about = html"<h2>Public link</h2><p class='quiet'>Anyone who has this link sees the dashboard without signing in. They cannot choose variables or see queries.</p>"
+    let .Some(link) = visit.who.directory.link_for(board.uid) else {
+        return html"<section class='section'>$about${post_button(visit, "$path/public", "Make a public link", "", [("step", "start")])}</section>"
+    }
+    let form = html"""
+        ${link_fields(link)}
+        <div class="actions"><button class="button">Save</button></div>
+        """
+    html"""
+        <section class="section">$about${input("Address", "public", "/public/${link.token}")}
+        ${post_form(visit, "$path/public", form)}
+        ${post_button(visit, "$path/public", "Remove the link", "risk", [("step", "stop")])}</section>
+        """
+}
+
+priv fn link_fields(link: access.PublicLink) -> html.Html {
+    html"""
+        ${check("Let visitors choose the time range", "picks_time", link.picks_time)}
+        ${check("Show annotations", "annotations", link.shows_annotations)}
+        ${check("Pause the link", "paused", link.paused)}
+        """
+}
+
+priv fn take_snapshot(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
+    let board = open_board(visit, .View)?
+    must(visit.can(.Create, .Snapshots))?
+    let scene = open_scene(visit, unfolded(board))
+    let kept = dashboard.Dashboard {
+        panels: [], variables: [], annotations: [], links: [], from: "${scene.range.from_ms}", to: "${scene.range.to_ms}", refresh_ms: 0, ..board.clone()
+    }
+    let answers: Vec<dashboard.PanelAnswers> = []
+    for tile in scene.tiles {
+        let drawn = run_tile(visit, scene, tile)
+        let id = answers.len() + 1
+        kept.panels.push(dashboard.Panel { id, queries: [], transforms: [], links: [], repeat: .None, library_uid: "", time_from: "", time_shift: "", ..drawn.panel.clone() })
+        answers.push(dashboard.PanelAnswers { panel_id: id, tables: drawn.tables.clone() })
+    }
+    let key = random_name()
+    if key.is_empty() { fail .Broken { reason: "this machine gave no random number" } }
+    let length = window.parse_duration(visit.sent("keep")) ?? 0
+    let snapshot = dashboard.Snapshot {
+        key: key.clone(), dashboard: kept, answers, created_ms: visit.now_ms
+        expires_ms: if length > 0 { .Some(visit.now_ms + length) } else { .None }
+    }
+    dashboard.Store.save_snapshot(snapshot) catch { failure => fail from_store(failure) }
+    done("/snapshots/$key", .Created)
+}
+
+priv fn view_snapshot(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway, window.Zones } fails { Problem } {
+    let snapshot = dashboard.Store.snapshot(visit.slot(0)) catch {
+        dashboard.StoreFailure.Missing { .. } => fail .Missing { what: "This snapshot" }
+        failure => fail from_store(failure)
+    }
+    if snapshot.is_expired(visit.now_ms) { fail .Missing { what: "This snapshot" } }
+    let scene = open_scene(visit, snapshot.dashboard)
+    let lens = Lens.read(visit, scene)
+    let site = Spot { path: "", lens: lens.clone(), can_edit: false, live: false }
+    let rules = ""
+    let cards: Vec<html.Html> = []
+    let seen: Vec<u64> = []
+    for panel in snapshot.dashboard.panels {
+        if cards.len() >= MOST_SHOWN { break }
+        let mark = "p${cards.len()}"
+        rules.push(grid_rule(mark, panel.place.inside()))
+        if panel.visual == .Row {
+            cards.push(html"<h2 class='grid-row' id='$mark'>${panel.title}</h2>")
+            continue
+        }
+        let tables: Vec<frame.Table> = []
+        for answer in snapshot.answers { if answer.panel_id == panel.id { tables = answer.tables.clone() } }
+        let drawn = Drawn { panel: panel.clone(), sent: [], raw: [], tables, troubles: [], note: "", range: scene.range, offset_minutes: scene.offset_minutes }
+        cards.push(panel_card(visit, drawn, scene, site, "", mark, draw(visit, drawn, [], placing_of(visit, panel, serial_of(mut seen, panel.id)))))
+    }
+    let css = html.Css.raw_trusted("@media (min-width:761px){$rules}")
+    let frame = Frame { trail: [("Dashboards", "/dashboards")], ..Frame.of(.Dashboards, snapshot.dashboard.title) }
+    page(visit, frame, html"<p class='quiet'>Snapshot taken ${ago(snapshot.created_ms, visit.now_ms)}, ${lens.label()}.</p><style nonce='${visit.nonce}'>$css</style><div class='grid'>$cards</div>")
+}

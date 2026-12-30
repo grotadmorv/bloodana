@@ -1,0 +1,87 @@
+namespace web
+
+pub struct Choice {
+    value: str
+    label: str
+}
+
+pub struct Extra {
+    help: str = ""
+    kind: str = "text"
+    required: bool = false
+}
+
+priv fn choice(value: str, label: str) -> Choice { Choice { value: value.clone(), label: label.clone() } }
+
+priv fn slug(name: str) -> str { "f-${name.replace(".", "-")}" }
+
+priv fn wrapped(label: str, name: str, help: str, control: html.Html) -> html.Html {
+    let hint = if help.is_empty() { html.Html.empty() } else { html"<small>$help</small>" }
+    html"<div class='field'><label for='${slug(name)}'>$label</label>$control$hint</div>"
+}
+
+priv fn input(label: str, name: str, value: str, extra: Extra = Extra {}) -> html.Html {
+    wrapped(label, name, extra.help, html"<input id='${slug(name)}' type='${extra.kind}' name='$name' value='$value' ${html.flag("required", extra.required)}>")
+}
+
+priv fn number(label: str, name: str, value: str, extra: Extra = Extra {}) -> html.Html {
+    wrapped(label, name, extra.help, html"<input id='${slug(name)}' name='$name' value='$value' inputmode='decimal'>")
+}
+
+priv fn area(label: str, name: str, value: str, rows: u64, extra: Extra = Extra {}) -> html.Html {
+    wrapped(label, name, extra.help, html"<textarea id='${slug(name)}' name='$name' rows='$rows' spellcheck='false'>\n$value</textarea>")
+}
+
+priv fn select(label: str, name: str, choices: [Choice], current: str, extra: Extra = Extra {}) -> html.Html {
+    wrapped(label, name, extra.help, select_box(name, "", choices, [current.clone()]))
+}
+
+priv fn select_many(label: str, name: str, choices: [Choice], current: Vec<str>, extra: Extra = Extra {}) -> html.Html {
+    wrapped(label, name, extra.help, html"${select_box(name, "multiple size='4'", choices, current)}${hidden(name, "")}")
+}
+
+priv fn select_box(name: str, traits: str, choices: [Choice], current: Vec<str>) -> html.Html {
+    let opening = html.Html.raw_trusted("<select id='${html.escape_attr(slug(name))}' name='${html.escape_attr(name)}' $traits>")
+    html.Html.concat([opening, html.Html.concat(choice_items(choices, current)), html.Html.raw_trusted("</select>")])
+}
+
+priv fn choice_items(choices: [Choice], current: Vec<str>) -> Vec<html.Html> {
+    [html"<option value='${item.value}' ${html.flag("selected", current.contains(item.value))}>${item.label}</option>" for item in choices]
+}
+
+priv fn check(label: str, name: str, on: bool, extra: Extra = Extra {}) -> html.Html {
+    let hint = if extra.help.is_empty() { html.Html.empty() } else { html"<small>${extra.help}</small>" }
+    html"<div class='check'><label><input type='checkbox' name='$name' value='on' ${html.flag("checked", on)}> $label</label>${hidden(name, "")}$hint</div>"
+}
+
+priv fn hidden(name: str, value: str) -> html.Html { html"<input type='hidden' name='$name' value='$value'>" }
+
+priv fn submit(label: str, step: str, look: str = "") -> html.Html {
+    html"<button class='button $look' name='step' value='$step'>$label</button>"
+}
+
+priv fn link_button(label: str, target: str, look: str = "") -> html.Html {
+    html"<a class='button $look' href='$target'>$label</a>"
+}
+
+priv fn post_form(visit: Visit, action: str, body: html.Html, look: str = "stack") -> html.Html {
+    html"<form method='post' action='$action' class='$look'>${hidden("token", visit.token)}$body</form>"
+}
+
+priv fn post_button(visit: Visit, action: str, label: str, look: str, pairs: [(str, str)]) -> html.Html {
+    let fields = [hidden(pair.0, pair.1) for pair in pairs]
+    post_form(visit, action, html"$fields<button class='button $look'>$label</button>", "inline")
+}
+
+priv fn badge(text: str, tone: str) -> html.Html { html"<span class='badge $tone'>$text</span>" }
+
+priv fn after<T: std.Clone>(first: T, rest: [T]) -> Vec<T> {
+    let all: Vec<T> = [first.clone()]
+    for item in rest { all.push(item.clone()) }
+    all
+}
+
+priv fn has_choice(choices: [Choice], value: str) -> bool {
+    for item in choices { if item.value == value { return true } }
+    false
+}

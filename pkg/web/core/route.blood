@@ -1,0 +1,130 @@
+namespace web
+
+@derive(Copy, Eq, Show)
+pub enum Page {
+    Stylesheet, Icon, Home, LoginForm, Login, Logout
+    Dashboards, NewDashboard, CreateDashboard, SaveFolder, DeleteFolder, Playlists, SavePlaylist, Play, Library
+    ViewDashboard, ViewPanel, InspectPanel, PanelCsv, EditPanel, ChangePanel, Gallery, AddPanel, DuplicatePanel, RemovePanel
+    Arrange, SaveArrangement, DashboardSettings, SaveSettings, DashboardJson, SaveJson, Versions, CompareVersions, RestoreVersion
+    Share, TakeSnapshot, ViewSnapshot, Annotate, RemoveAnnotation, CopyDashboard, ConfirmDelete, DeleteDashboard
+    Explore, ExploreToDashboard
+    Rules, NewRule, EditRule, SaveRule, DeleteRule, PauseRule, Contacts, EditContact, SaveContact, DeleteContact
+    Policies, SavePolicies, Silences, AddSilence, EndSilence, Timings, SaveTiming, DeleteTiming, AlertHistory
+    Sources, NewSource, EditSource, SaveSource, TestSource, DeleteSource
+    People, SavePerson, RemovePerson, Teams, SaveTeam, RemoveTeam, Robots, SaveRobot, RemoveRobot, AddKey, RemoveKey
+    ImportForm, ReviewImport, SaveImport
+    Organization, SaveOrganization, Trail, Profile, ChangePassword, BoardRules, SaveBoardRules, FolderRules, SaveFolderRules
+    ChangePublicLink, PublicBoard, Screen, Templates, SaveTemplate, DeleteTemplate, RuleLink, RulesLink, SilenceLink, Star
+}
+
+pub struct Way {
+    method: http.Method
+    path: str
+    page: Page
+    gate: Gate
+}
+
+priv const WAYS: [Way; 102] = [
+    Way { method: .Get, path: "/app.css", page: .Stylesheet, gate: .Open }
+    Way { method: .Get, path: "/icon.svg", page: .Icon, gate: .Open }
+    Way { method: .Get, path: "/screen/{width}", page: .Screen, gate: .Open }
+    Way { method: .Get, path: "/login", page: .LoginForm, gate: .Open }
+    Way { method: .Post, path: "/login", page: .Login, gate: .Open }
+    Way { method: .Post, path: "/logout", page: .Logout, gate: .Known }
+    Way { method: .Get, path: "/", page: .Home, gate: .Known }
+    Way { method: .Get, path: "/dashboards", page: .Dashboards, gate: .Known }
+    Way { method: .Get, path: "/dashboards/new", page: .NewDashboard, gate: .Known }
+    Way { method: .Post, path: "/dashboards", page: .CreateDashboard, gate: .Known }
+    Way { method: .Post, path: "/folders", page: .SaveFolder, gate: .Known }
+    Way { method: .Post, path: "/folders/{uid}/delete", page: .DeleteFolder, gate: .Known }
+    Way { method: .Get, path: "/playlists", page: .Playlists, gate: .SeesPlaylists }
+    Way { method: .Post, path: "/playlists", page: .SavePlaylist, gate: .ChangesPlaylists }
+    Way { method: .Get, path: "/playlists/{uid}", page: .Play, gate: .SeesPlaylists }
+    Way { method: .Get, path: "/library", page: .Library, gate: .SeesLibrary }
+    Way { method: .Get, path: "/import", page: .ImportForm, gate: .Known }
+    Way { method: .Post, path: "/import/review", page: .ReviewImport, gate: .Known }
+    Way { method: .Post, path: "/import", page: .SaveImport, gate: .Known }
+    Way { method: .Get, path: "/d/{uid}", page: .ViewDashboard, gate: .Known }
+    Way { method: .Get, path: "/d/{uid}/panels/{id}", page: .ViewPanel, gate: .Known }
+    Way { method: .Get, path: "/d/{uid}/panels/{id}/inspect", page: .InspectPanel, gate: .Known }
+    Way { method: .Get, path: "/d/{uid}/panels/{id}/data.csv", page: .PanelCsv, gate: .Known }
+    Way { method: .Get, path: "/d/{uid}/panels/{id}/edit", page: .EditPanel, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/panels/{id}/edit", page: .ChangePanel, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/panels/{id}/duplicate", page: .DuplicatePanel, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/panels/{id}/remove", page: .RemovePanel, gate: .Known }
+    Way { method: .Get, path: "/d/{uid}/add", page: .Gallery, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/add", page: .AddPanel, gate: .Known }
+    Way { method: .Get, path: "/d/{uid}/arrange", page: .Arrange, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/arrange", page: .SaveArrangement, gate: .Known }
+    Way { method: .Get, path: "/d/{uid}/settings", page: .DashboardSettings, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/settings", page: .SaveSettings, gate: .Known }
+    Way { method: .Get, path: "/d/{uid}/json", page: .DashboardJson, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/json", page: .SaveJson, gate: .Known }
+    Way { method: .Get, path: "/d/{uid}/versions", page: .Versions, gate: .Known }
+    Way { method: .Get, path: "/d/{uid}/versions/compare", page: .CompareVersions, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/versions/restore", page: .RestoreVersion, gate: .Known }
+    Way { method: .Get, path: "/d/{uid}/share", page: .Share, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/snapshots", page: .TakeSnapshot, gate: .Known }
+    Way { method: .Get, path: "/snapshots/{key}", page: .ViewSnapshot, gate: .SeesSnapshots }
+    Way { method: .Post, path: "/d/{uid}/annotations", page: .Annotate, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/annotations/{id}/remove", page: .RemoveAnnotation, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/star", page: .Star, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/copy", page: .CopyDashboard, gate: .Known }
+    Way { method: .Get, path: "/d/{uid}/delete", page: .ConfirmDelete, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/delete", page: .DeleteDashboard, gate: .Known }
+    Way { method: .Get, path: "/explore", page: .Explore, gate: .Explores }
+    Way { method: .Post, path: "/explore/add", page: .ExploreToDashboard, gate: .Explores }
+    Way { method: .Get, path: "/alerts", page: .Rules, gate: .SeesAlerts }
+    Way { method: .Get, path: "/alerts/new", page: .NewRule, gate: .SeesAlerts }
+    Way { method: .Post, path: "/alerts/rules", page: .SaveRule, gate: .SeesAlerts }
+    Way { method: .Get, path: "/alerts/rules/{uid}", page: .EditRule, gate: .SeesAlerts }
+    Way { method: .Post, path: "/alerts/rules/{uid}/delete", page: .DeleteRule, gate: .SeesAlerts }
+    Way { method: .Post, path: "/alerts/rules/{uid}/pause", page: .PauseRule, gate: .SeesAlerts }
+    Way { method: .Get, path: "/alerts/contacts", page: .Contacts, gate: .ChangesAlerts }
+    Way { method: .Post, path: "/alerts/contacts", page: .SaveContact, gate: .ChangesAlerts }
+    Way { method: .Get, path: "/alerts/contacts/{uid}", page: .EditContact, gate: .ChangesAlerts }
+    Way { method: .Post, path: "/alerts/contacts/{uid}/delete", page: .DeleteContact, gate: .ChangesAlerts }
+    Way { method: .Get, path: "/alerts/policies", page: .Policies, gate: .ChangesAlerts }
+    Way { method: .Post, path: "/alerts/policies", page: .SavePolicies, gate: .ChangesAlerts }
+    Way { method: .Get, path: "/alerts/silences", page: .Silences, gate: .SeesAlerts }
+    Way { method: .Post, path: "/alerts/silences", page: .AddSilence, gate: .ChangesAlerts }
+    Way { method: .Post, path: "/alerts/silences/{id}/end", page: .EndSilence, gate: .ChangesAlerts }
+    Way { method: .Get, path: "/alerts/timings", page: .Timings, gate: .ChangesAlerts }
+    Way { method: .Post, path: "/alerts/timings", page: .SaveTiming, gate: .ChangesAlerts }
+    Way { method: .Post, path: "/alerts/timings/delete", page: .DeleteTiming, gate: .ChangesAlerts }
+    Way { method: .Get, path: "/alerts/history", page: .AlertHistory, gate: .SeesAlerts }
+    Way { method: .Get, path: "/alerts/templates", page: .Templates, gate: .ChangesAlerts }
+    Way { method: .Post, path: "/alerts/templates", page: .SaveTemplate, gate: .ChangesAlerts }
+    Way { method: .Post, path: "/alerts/templates/delete", page: .DeleteTemplate, gate: .ChangesAlerts }
+    Way { method: .Get, path: "/alerting/{uid}/edit", page: .RuleLink, gate: .SeesAlerts }
+    Way { method: .Get, path: "/alerting/list", page: .RulesLink, gate: .SeesAlerts }
+    Way { method: .Get, path: "/alerting/silence/new", page: .SilenceLink, gate: .SeesAlerts }
+    Way { method: .Get, path: "/connections", page: .Sources, gate: .Explores }
+    Way { method: .Get, path: "/connections/new", page: .NewSource, gate: .Connects }
+    Way { method: .Post, path: "/connections", page: .SaveSource, gate: .Connects }
+    Way { method: .Get, path: "/connections/{uid}", page: .EditSource, gate: .Connects }
+    Way { method: .Post, path: "/connections/{uid}/test", page: .TestSource, gate: .Connects }
+    Way { method: .Post, path: "/connections/{uid}/delete", page: .DeleteSource, gate: .Connects }
+    Way { method: .Get, path: "/admin", page: .People, gate: .ManagesUsers }
+    Way { method: .Post, path: "/admin/people", page: .SavePerson, gate: .ManagesUsers }
+    Way { method: .Post, path: "/admin/people/{id}/remove", page: .RemovePerson, gate: .ManagesUsers }
+    Way { method: .Get, path: "/admin/teams", page: .Teams, gate: .ManagesTeams }
+    Way { method: .Post, path: "/admin/teams", page: .SaveTeam, gate: .ManagesTeams }
+    Way { method: .Post, path: "/admin/teams/{id}/remove", page: .RemoveTeam, gate: .ManagesTeams }
+    Way { method: .Get, path: "/admin/accounts", page: .Robots, gate: .ManagesAccounts }
+    Way { method: .Post, path: "/admin/accounts", page: .SaveRobot, gate: .ManagesAccounts }
+    Way { method: .Post, path: "/admin/accounts/{id}/remove", page: .RemoveRobot, gate: .ManagesAccounts }
+    Way { method: .Post, path: "/admin/accounts/{id}/keys", page: .AddKey, gate: .ManagesAccounts }
+    Way { method: .Post, path: "/admin/accounts/{id}/keys/{key}/remove", page: .RemoveKey, gate: .ManagesAccounts }
+    Way { method: .Get, path: "/admin/organization", page: .Organization, gate: .ManagesOrganization }
+    Way { method: .Post, path: "/admin/organization", page: .SaveOrganization, gate: .ManagesOrganization }
+    Way { method: .Get, path: "/admin/trail", page: .Trail, gate: .SeesTrail }
+    Way { method: .Get, path: "/profile", page: .Profile, gate: .Known }
+    Way { method: .Post, path: "/profile/password", page: .ChangePassword, gate: .Known }
+    Way { method: .Get, path: "/d/{uid}/permissions", page: .BoardRules, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/permissions", page: .SaveBoardRules, gate: .Known }
+    Way { method: .Get, path: "/folders/{uid}/permissions", page: .FolderRules, gate: .Known }
+    Way { method: .Post, path: "/folders/{uid}/permissions", page: .SaveFolderRules, gate: .Known }
+    Way { method: .Post, path: "/d/{uid}/public", page: .ChangePublicLink, gate: .Known }
+    Way { method: .Get, path: "/public/{token}", page: .PublicBoard, gate: .Open }
+]

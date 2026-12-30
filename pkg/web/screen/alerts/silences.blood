@@ -1,0 +1,94 @@
+namespace web
+
+priv fn silences_page(visit: Visit) -> http.Response needs { watch.Board } { silence_list(visit, 200, "") }
+
+priv fn silence_list(visit: Visit, status: u16, reason: str) -> http.Response needs { watch.Board } {
+    let can_edit = visit.can(.Edit, .Alerting)
+    let views = watch.Board.read().silence_views(visit.now_ms)
+    let items = [silence_item(visit, view, can_edit) for view in views]
+    let list = if items.is_empty() { html"<p class='quiet section'>No silence. Alerts are sent as the routing says.</p>" } else { html"<ul class='list section'>$items</ul>" }
+    let conditions = if visit.has_sent("match") { visit.sent("match") } else { visit.asked("match") }
+    let form = if can_edit {
+        html"<section class='section narrow'><h2>Silence some alerts</h2><p class='quiet'>Rules are still checked. Only the messages stop.</p>${post_form(visit, "/alerts/silences", html"""
+            ${area("Alerts where", "match", conditions, 3, help: MATCHER_HELP)}
+            <div class="row">${input("From", "from", given(visit.sent("from"), "", "now"))}${input("For", "length", given(visit.sent("length"), "", "2h"), help: "For example 30m, 2h or 1d")}</div>
+            ${input("Why", "comment", visit.sent("comment"), required: true)}
+            <div class="actions"><button class="button main">Silence</button></div>
+            """)}</section>"
+    } else { html.Html.empty() }
+    page_with(visit, status, alert_frame("Silences"), html"${alert_tabs(visit, "/alerts/silences")}${error_box(reason)}$list$form")
+}
+
+priv fn silence_item(visit: Visit, view: watch.SilenceView, can_edit: bool) -> html.Html {
+    let silence = view.silence
+    let state = match view.phase {
+        .Active => badge("Active", "warn")
+        .Waiting => badge("Planned", "")
+        .Expired => badge("Ended", "")
+    }
+    let end = if can_edit && view.phase != .Expired { post_button(visit, "/alerts/silences/${segment(silence.uid)}/end", "End now", "tiny", []) } else { html.Html.empty() }
+    let covered = if view.phase == .Active && view.covered > 0 { "${view.covered} alerts held back, " } else { "" }
+    html"<li><span>$state <code>${matcher_text(silence.matchers).replace("\n", ", ")}</code> <span class='meta'>$covered${silence.comment}, by ${silence.author}, until ${moment(silence.ends_ms, visit.offset_minutes)}</span></span>$end</li>"
+}
+
+priv fn silence_link(visit: Visit) -> http.Response {
+    let lines: Vec<str> = []
+    for part in visit.asked("matchers").split(",") {
+        if part.contains("=") || lines.is_empty() { lines.push(part.clone()) } else { lines[lines.len() - 1].push(",$part") }
+    }
+    redirect(address("/alerts/silences", [("match", std.text.join(lines, "\n"))]))
+}
+
+priv fn add_silence(visit: Visit) -> http.Response needs { watch.Board, std.sys.Random } fails { Problem } {
+    let made = try { read_silence(visit)? } catch {
+        Problem.Invalid { reason } | Problem.Wrong { reason, .. } => return silence_list(visit, 400, reason)
+        other => fail other
+    }
+    made.uid = new_uid()?
+    change_alerts(visit, .AddSilence { silence: made }) catch { problem => return silence_list(visit, 400, problem.explain().advice) }
+    done("/alerts/silences", .Added)
+}
+
+priv fn read_silence(visit: Visit) -> alerting.Silence fails { Problem } {
+    let .Some(starts_ms) = read_moment(visit.sent("from"), visit.offset_minutes, visit.now_ms) else { fail .Invalid { reason: "the start is not a date" } }
+    let length = std.num.clamp(duration(visit.form, "length", "the length", 2 * window.HOUR)?, 0, LATEST_MS)
+    let comment = visit.sent("comment").trim()
+    if comment.is_empty() { fail .Invalid { reason: "say why, so that others understand" } }
+    let matchers = read_matchers(visit.sent("match"))?
+    alerting.Silence.new(matchers, starts_ms, starts_ms + length, comment, visit.person.login) catch {
+        alerting.Invalid { reason } => fail .Invalid { reason }
+    }
+}
+
+priv fn end_silence(visit: Visit) -> http.Response needs { watch.Board } fails { Problem } {
+    change_alerts(visit, .ExpireSilence { uid: visit.slot(0) })?
+    done("/alerts/silences", .Ended)
+}
+
+priv fn alert_history(visit: Visit) -> http.Response needs { watch.Board } {
+    let desk = watch.Board.read()
+    let rules = [view.rule.clone() for view in visible_rules(visit)]
+    let text = std.text.ascii_lower_str(visit.asked("q").trim())
+    let changes: Vec<alerting.Transition> = []
+    let all = desk.history.all()
+    let at = all.len()
+    while at > 0 && changes.len() < 500 {
+        at -= 1
+        let name = rule_name(rules, all[at].rule_uid)
+        if name.is_empty() { continue }
+        if text.is_empty() || std.text.ascii_lower_str("$name ${label_text(all[at].labels)}").contains(text) { changes.push(all[at].clone()) }
+    }
+    let body = if changes.is_empty() { empty_state("Nothing happened", "Each time an alert changes state, it is written here.", html.Html.empty()) } else { change_table(visit, changes, rules) }
+    let search = html"<form class='bar' method='get' action='/alerts/history' role='search'>${input("Search", "q", visit.asked("q"), kind: "search")}<button class='button'>Search</button></form>"
+    page(visit, alert_frame("History"), html"${alert_tabs(visit, "/alerts/history")}$search$body")
+}
+
+priv fn rule_name(rules: [alerting.Rule], uid: str) -> str {
+    for rule in rules { if rule.uid == uid { return rule.name.clone() } }
+    ""
+}
+
+priv fn change_table(visit: Visit, changes: [alerting.Transition], rules: [alerting.Rule]) -> html.Html {
+    let rows = [html"<tr><td class='mono'>${moment(event.at_ms, visit.offset_minutes)}</td><td><a href='/alerts/rules/${segment(event.rule_uid)}'>${rule_name(rules, event.rule_uid)}</a></td><td>${label_text(event.labels)}</td><td>${state_badge(event.from)} to ${state_badge(event.to)}</td><td class='num'>${alerting.value_text(event.measures)}</td></tr>" for event in changes]
+    html"<div class='table'><table><thead><tr><th scope='col'>When</th><th scope='col'>Rule</th><th scope='col'>Labels</th><th scope='col'>Change</th><th scope='col' class='num'>Values</th></tr></thead><tbody>$rows</tbody></table></div>"
+}

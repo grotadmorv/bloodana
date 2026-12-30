@@ -1,0 +1,89 @@
+namespace web
+
+priv const STATES: [str; 9] = ["", "Firing", "Pending", "Recovering", "Normal", "No data", "Error", "Paused", "Not checked yet"]
+
+priv fn rules_page(visit: Visit) -> http.Response needs { watch.Board, dashboard.Store } {
+    let rules = visible_rules(visit)
+    let wanted = visit.asked("state")
+    let text = std.text.ascii_lower_str(visit.asked("q").trim())
+    let folders = folder_choices(visit)
+    let parts: Vec<html.Html> = []
+    let titles: Vec<str> = []
+    for view in rules { if matches_rule(view, wanted, text) && !titles.contains(group_title(view, folders)) { titles.push(group_title(view, folders)) } }
+    for title in titles {
+        let lines = [rule_line(view, visit.now_ms) for view in rules if matches_rule(view, wanted, text) && group_title(view, folders) == title]
+        parts.push(html"<section class='section'><h2>$title</h2><ul class='list'>$lines</ul></section>")
+    }
+    let add = if may_make_rules(visit) { link_button("New rule", "/alerts/new", "main add") } else { html.Html.empty() }
+    let states = [choice(state, if state.is_empty() { "Any state" } else { state }) for state in STATES]
+    let body = if rules.is_empty() {
+        empty_state("No alert rule yet", "A rule asks a question again and again, and tells you when the answer crosses a limit.", add)
+    } else {
+        let list = if parts.is_empty() { html"<p class='quiet'>No rule matches.</p>" } else { html"$parts" }
+        html"""
+            <form class="bar" method="get" action="/alerts" role="search">${input("Search", "q", visit.asked("q"), kind: "search")}
+            ${select("State", "state", states, wanted)}<button class="button">Search</button></form>$list
+            """
+    }
+    let actions = if rules.is_empty() { html.Html.empty() } else { add }
+    page(visit, Frame { actions, ..Frame.of(.Alerts, "Alerts") }, html"${alert_tabs(visit, "/alerts")}${alert_trouble(visit)}${told_now(visit)}$body")
+}
+
+priv fn may_make_rules(visit: Visit) -> bool needs { dashboard.Store } {
+    if visit.on_rules_of(.Edit, "") { return true }
+    for folder in dashboard.Store.folders() ?? [] { if visit.on_rules_of(.Edit, folder.uid) { return true } }
+    false
+}
+
+priv fn told_now(visit: Visit) -> html.Html needs { watch.Board } {
+    if !visit.can(.Edit, .Alerting) { return html.Html.empty() }
+    let items: Vec<html.Html> = []
+    for group in watch.Board.read().group_views(visit.now_ms) {
+        let silent: u64 = 0
+        let firing: u64 = 0
+        for item in group.alerts {
+            if item.alert.firing { firing += 1 }
+            if item.suppressed { silent += 1 }
+        }
+        if firing == 0 || items.len() >= 50 { continue }
+        let mark = if silent == 0 { html.Html.empty() } else { badge("$silent silenced", "warn") }
+        items.push(html"<li><span><strong>${group.contact}</strong> <span class='meta'>${label_text(group.labels)}</span></span><span class='actions'>$mark${badge("$firing firing", "bad")}</span></li>")
+    }
+    if items.is_empty() { return html.Html.empty() }
+    html"<section class='section'><h2>Who is being told now</h2><ul class='list'>$items</ul></section>"
+}
+
+priv fn matches_rule(view: watch.RuleView, wanted: str, text: str) -> bool {
+    (wanted.is_empty() || shown_state(view) == wanted)
+        && (text.is_empty() || std.text.ascii_lower_str("${view.rule.name} ${view.group} ${label_text(view.rule.labels)}").contains(text))
+}
+
+priv fn group_title(view: watch.RuleView, folders: [Choice]) -> str {
+    let place = view.group.clone()
+    for item in folders { if item.value == folder_of(view.rule) && !item.value.is_empty() { place = "${item.label} / ${view.group}" } }
+    "$place, every ${window.show_duration(view.interval_ms)}"
+}
+
+priv fn rule_line(view: watch.RuleView, now_ms: i64) -> html.Html {
+    let rule = view.rule
+    let mark = view_badge(view)
+    let firing: u64 = 0
+    for instance in view.status.instances { if instance.state.is_firing() { firing += 1 } }
+    let count = if firing > 1 { "$firing firing" } else { "" }
+    let checked = if view.status.evaluated_ms > 0 { "checked ${ago(view.status.evaluated_ms, now_ms)}" } else { "not checked yet" }
+    let note = if view.status.failure.is_empty() { html.Html.empty() } else { html"<span class='panel-note'>${view.status.failure}</span>" }
+    html"<li><span>$mark <a class='name' href='/alerts/rules/${segment(rule.uid)}'>${rule.name}</a> <span class='meta'>${rule.annotations.get(alerting.SUMMARY) ?? ""}</span>$note</span><span class='meta'>$count $checked</span></li>"
+}
+
+priv fn delete_rule(visit: Visit) -> http.Response needs { watch.Board } fails { Problem } {
+    let view = find_rule(visit, visit.slot(0))?
+    if needs_second_look(visit) { return ask_again(visit) }
+    change_alerts(visit, .DeleteRule { uid: view.rule.uid.clone() })?
+    done("/alerts", .Deleted)
+}
+
+priv fn pause_rule(visit: Visit) -> http.Response needs { watch.Board } fails { Problem } {
+    let rule = find_rule(visit, visit.slot(0))?.rule
+    change_alerts(visit, .PauseRule { uid: rule.uid.clone(), paused: !rule.paused })?
+    done("/alerts", if rule.paused { .Resumed } else { .Paused })
+}

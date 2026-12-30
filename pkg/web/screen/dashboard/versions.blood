@@ -1,0 +1,65 @@
+namespace web
+
+priv fn versions_of(board: dashboard.Dashboard) -> Vec<dashboard.Dashboard> needs { dashboard.Store } fails { Problem } {
+    let all = dashboard.Store.versions(board.uid) catch { failure => fail from_store(failure) }
+    all.sort_by({ (a: dashboard.Dashboard, b: dashboard.Dashboard) -> std.Ordering => b.version.cmp(a.version) })
+    all
+}
+
+priv fn versions_page(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let all = versions_of(board)?
+    let path = "/d/${board.uid}/versions"
+    let rows: Vec<html.Html> = []
+    for at in 0..all.len() {
+        let item = all[at].clone()
+        let is_live = item.version == board.version
+        let newer = if at == 0 { item.version } else { all[at - 1].version }
+        let restore = if is_live { badge("Current", "good") } else { post_button(visit, "$path/restore", "Restore", "tiny", [("version", "${item.version}")]) }
+        rows.push(html"""
+            <tr><td><input type="radio" name="left" value="${item.version}" form="compare" aria-label="Compare from version ${item.version}" ${html.flag("checked", at == 1 || all.len() == 1)}>
+            <input type="radio" name="right" value="${item.version}" form="compare" aria-label="Compare to version ${item.version}" ${html.flag("checked", at == 0)}></td>
+            <td class="num">${item.version}</td><td>${given(item.message, "", "No message")}</td><td>${item.updated_by}</td>
+            <td title="${moment(item.updated_ms, visit.offset_minutes)}">${ago(item.updated_ms, visit.now_ms)}</td>
+            <td><span class="actions"><a href="${address("$path/compare", [("left", "${item.version}"), ("right", "$newer")])}">Compare</a>$restore</span></td></tr>
+            """)
+    }
+    page(visit, board_frame(board, "Versions"), html"""
+        <form id="compare" method="get" action="$path/compare" class="actions"><button class="button">Compare the two selected</button></form>
+        <div class="table"><table><thead><tr><th scope="col">From, to</th><th scope="col" class="num">Version</th><th scope="col">What changed</th><th scope="col">Who</th><th scope="col">When</th><th scope="col"></th></tr></thead><tbody>$rows</tbody></table></div>
+        """)
+}
+
+priv fn version_named(all: [dashboard.Dashboard], text: str) -> dashboard.Dashboard fails { Problem } {
+    let wanted = std.num.parse_u64(text) catch { _ => fail .Missing { what: "This version" } }
+    for item in all { if item.version == wanted { return item.clone() } }
+    fail .Missing { what: "This version" }
+}
+
+priv fn compare_versions(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let all = versions_of(board)?
+    let first = version_named(all, visit.asked("left"))?
+    let second = version_named(all, visit.asked("right"))?
+    let (older, newer) = if first.version <= second.version { (first, second) } else { (second, first) }
+    let rows = [change_row(change) for change in older.changes_to(newer)]
+    let body = if rows.is_empty() { html"<p class='quiet'>These two versions are the same.</p>" } else {
+        html"<div class='table'><table><thead><tr><th scope='col'>What</th><th scope='col'>Before</th><th scope='col'>After</th></tr></thead><tbody>$rows</tbody></table></div>"
+    }
+    let restore = if older.version == board.version { html.Html.empty() } else {
+        post_button(visit, "/d/${board.uid}/versions/restore", "Restore version ${older.version}", "", [("version", "${older.version}")])
+    }
+    let frame = Frame { actions: restore, ..board_frame(board, "Version ${older.version} to ${newer.version}") }
+    page(visit, frame, body)
+}
+
+priv fn change_row(change: dashboard.Change) -> html.Html {
+    html"<tr><td class='mono'>${change.path}</td><td class='gone'><pre>${change.before}</pre></td><td class='new'><pre>${change.after}</pre></td></tr>"
+}
+
+priv fn restore_version(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let old = version_named(versions_of(board)?, visit.sent("version"))?
+    keep(visit, old.restored(board), "Restore version ${old.version}")?
+    done("/d/${board.uid}", .Restored)
+}

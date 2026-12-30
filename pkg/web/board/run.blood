@@ -1,0 +1,94 @@
+namespace web
+
+pub struct Drawn {
+    panel: dashboard.Panel
+    sent: Vec<source.Query>
+    raw: Vec<frame.Table>
+    tables: Vec<frame.Table>
+    troubles: Vec<str>
+    note: str
+    range: window.TimeRange
+    offset_minutes: i64
+}
+
+priv const PIXELS: i64 = 1_280
+
+priv fn run_tile(visit: Visit, scene: dashboard.Scene, tile: dashboard.Tile) -> Drawn needs { Reach } {
+    let time = scene.time_of(tile)
+    let request = request_of(visit, tile.panel, time.range)
+    let sent = scene.queries_of(tile, source.Gateway.sources(), request)
+    let raw: Vec<frame.Table> = []
+    let troubles: Vec<str> = []
+    for answer in dashboard.shown_answers(sent, ask(visit, sent, request, reused_tables(visit, scene, sent, request))) {
+        if answer.failure is .Some(failure) { troubles.push("${answer.ref_id}: ${failure.reason}") }
+        for table in answer.tables { raw.push(table.clone()) }
+    }
+    let tables = transform.apply_all_in(tile.panel.transforms, raw, context_of(scene, tile, request)) catch { transform.Invalid { reason } => {
+        troubles.push("Transformation: $reason")
+        raw.clone()
+    } }
+    tables.append_move(local_tables(visit, tile.panel, time.range))
+    if tile.panel.visual == .News { add_news(mut tables, mut troubles, tile.panel.option("feed_url", "").trim()) }
+    Drawn { panel: tile.panel.clone(), sent, raw, tables, troubles, note: time.note, range: time.range, offset_minutes: scene.offset_minutes }
+}
+
+priv fn context_of(scene: dashboard.Scene, tile: dashboard.Tile, request: source.Request) -> transform.Context needs { window.Zones } {
+    let scope = variable.Scope.empty()
+    for chosen in scene.variables { scope.bind(variable.Binding { name: chosen.asked.name.clone(), values: chosen.values(), text: chosen.text() }) }
+    for narrow in tile.narrowings { scope.bind(variable.Binding { name: narrow.name.clone(), values: [narrow.choice.value.clone()], text: narrow.choice.text.clone() }) }
+    scope.bind_time(request.range, request.interval_ms, 0)
+    transform.Context { scope, local: window.Zone.fixed(scene.offset_minutes), zones: zones_of(transform.zone_names(tile.panel.transforms)) }
+}
+
+priv fn reused_tables(visit: Visit, scene: dashboard.Scene, queries: [source.Query], request: source.Request) -> Map<u64, Vec<frame.Table>>
+    needs { source.Gateway } {
+    let panels: Map<u64, Vec<frame.Table>> = Map.new()
+    let sources = source.Gateway.sources()
+    for query in queries {
+        let .Some(config) = dashboard.find_source(sources, query.source_uid) else { continue }
+        let .Some(id) = query.panel_id() else { continue }
+        if config.kind != .Dashboard || panels.lookup(id).is_some() { continue }
+        for tile in scene.tiles {
+            if tile.panel.id != id || panels.lookup(id).is_some() { continue }
+            let sent = scene.queries_of(tile, sources, request)
+            let tables: Vec<frame.Table> = []
+            for answer in dashboard.shown_answers(sent, ask(visit, sent, request, Map.new())) { tables.append_move(answer.tables.clone()) }
+            panels.insert(id, tables)
+        }
+    }
+    panels
+}
+
+priv fn ask(visit: Visit, queries: [source.Query], request: source.Request, panels: Map<u64, Vec<frame.Table>>) -> Vec<source.Answer> needs { source.Gateway } {
+    if queries.is_empty() { return [] }
+    for query in queries {
+        if query.operation.is_none() && !visit.may_query(query.source_uid) {
+            return [source.Answer { ref_id: query.ref_id.clone(), tables: [], failure: .Some(source.Failure { reason: "you may not query this source" }) }]
+        }
+    }
+    source.Gateway.run_after(queries, request, panels)
+}
+
+priv fn request_for(range: window.TimeRange, points: u64) -> source.Request {
+    source.Request { range, interval_ms: std.num.max(range.interval_ms(points, window.SECOND), 1), max_points: points }
+}
+
+priv const MOST_POINTS: u64 = 5_000
+
+priv fn request_of(visit: Visit, panel: dashboard.Panel, range: window.TimeRange) -> source.Request {
+    let points = std.num.clamp(width_in(visit, panel.place).to_i64(), 100, PIXELS).to_u64()
+    let wanted = std.num.parse_u64(panel.option("max_points", "").trim()) ?? points
+    let request = request_for(range, std.num.clamp(wanted, 1, MOST_POINTS))
+    let least_ms = window.parse_duration(panel.option("min_interval", "").replace(">", "").trim()) ?? 0
+    request.interval_ms = std.num.max(request.interval_ms, least_ms)
+    request
+}
+
+priv fn add_news(mut tables: Vec<frame.Table>, mut troubles: Vec<str>, address: str) needs { Feeds } {
+    if address.is_empty() { return }
+    let text = Feeds.read(address) catch { source.Failure { reason } => {
+        troubles.push("Feed: ${reason.replace("data source", "feed")}")
+        return
+    } }
+    tables.push(feed_table(text))
+}

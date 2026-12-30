@@ -1,0 +1,158 @@
+namespace web
+
+test "a dashboard is created, renamed, restored, copied and deleted" {
+    provide { House } {
+        let boss = admin()?
+        let made = goes_to(send(boss, "/dashboards", [("title", "Shop"), ("folder", "")]))
+        assert made.starts_with("/d/")
+        let uid = dashboard.Store.dashboards()?[0].uid
+        assert body_of(see(boss, "/d/$uid")).contains("This dashboard is empty")
+        let settings: Vec<(str, str)> = [("based_on", "1"), ("tab", "general"), ("title", "Shop floor"), ("step", "save"), ("from", "now-1h"), ("to", "now")]
+        assert goes_to(send(boss, "/d/$uid/settings", settings)).starts_with("/d/$uid")
+        assert dashboard.Store.dashboard(uid)?.title == "Shop floor"
+        assert body_of(see(boss, "/d/$uid/versions/compare?left=1&right=2")).contains("Shop floor")
+        assert send(boss, "/d/$uid/versions/restore", [("restore", "1"), ("version", "1"), ("to", "1")]).status == 303
+        assert dashboard.Store.dashboard(uid)?.title == "Shop"
+        assert goes_to(send(boss, "/d/$uid/copy", [])).starts_with("/d/")
+        assert dashboard.Store.dashboards()?.len() == 2
+        assert goes_to(send(boss, "/d/$uid/delete", [])).starts_with("/dashboards")
+        assert dashboard.Store.dashboards()?.len() == 1
+        assert see(boss, "/d/$uid").status == 404
+    }
+}
+
+test "a dashboard without a title is refused with its reason" {
+    provide { House } {
+        let boss = admin()?
+        assert send(boss, "/dashboards", [("title", "  "), ("folder", "")]).status == 400
+        assert dashboard.Store.dashboards()?.is_empty()
+    }
+}
+
+test "panels are added, moved, duplicated and removed" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        assert goes_to(send(boss, "/d/one/add", [("visual", "stat")])).starts_with("/d/one/panels/3/edit")
+        assert send(boss, "/d/one/panels/1/duplicate", []).status == 303
+        assert dashboard.Store.dashboard("one")?.panels.len() == 4
+        assert send(boss, "/d/one/panels/2/remove", []).status == 303
+        assert dashboard.Store.dashboard("one")?.panels.len() == 3
+        assert send(boss, "/d/one/panels/99/remove", []).status == 404
+        assert send(boss, "/d/one/add", [("visual", "nothing")]).status == 400
+    }
+}
+
+test "hostile text is escaped wherever it shows" {
+    provide { House } {
+        let board = sample_board("one")
+        board.title = EVIL
+        board.description = EVIL
+        board.panels[0].title = EVIL
+        board.panels[0].queries[0].text = "fail"
+        let _ = dashboard.Store.save(board, 0)?
+        let boss = admin()?
+        for path in ["/", "/dashboards", "/d/one", "/d/one/panels/1", "/d/one/panels/2", "/d/one/panels/2/inspect", "/d/one/settings", "/d/one/panels/1/edit", "/d/one/json"] {
+            let shown = body_of(see(boss, path))
+            assert "$path ${shown.contains(EVIL)}" == "$path false"
+        }
+        let text = body_of(see(boss, "/explore?source=main&q=%3Cevil%3E&from=%3Cevil%3E"))
+        assert !text.contains("<evil")
+    }
+}
+
+test "the CSV download cannot start a formula" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        let answer = see(boss, "/d/one/panels/2/data.csv")
+        assert answer.content_type.starts_with("text/csv")
+        assert body_of(answer).contains("'=1+1")
+    }
+}
+
+test "two people who save the same dashboard are told kindly" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        let change: Vec<(str, str)> = [("based_on", "1"), ("tab", "general"), ("title", "First"), ("step", "save")]
+        assert send(boss, "/d/one/settings", change).status == 303
+        let late = send(boss, "/d/one/settings", [("based_on", "1"), ("tab", "general"), ("title", "Second"), ("step", "save")])
+        assert late.status == 409
+        assert dashboard.Store.dashboard("one")?.title == "First"
+    }
+}
+
+test "the panel editor previews, then saves" {
+    provide { House } {
+        let board = sample_board("one")
+        board.panels[0].options.insert("unknown_thing", "kept")
+        let _ = dashboard.Store.save(board, 0)?
+        let boss = admin()?
+        let fields: Vec<(str, str)> = [
+            ("based_on", "1"), ("title", "Pace"), ("visual", "stat"), ("q", "1"), ("q0.ref", "A"), ("q0.kind", "query"), ("q0.source", "main"), ("q0.text", "speed")
+            ("t", "1"), ("t0.kind", "reduce"), ("t0.calculations", "max"), ("unit", "percent")
+        ]
+        let preview = fields.clone()
+        preview.push(("step", "preview"))
+        let shown = send(boss, "/d/one/panels/1/edit", preview)
+        assert shown.status == 200
+        assert body_of(shown).contains("Pace")
+        assert dashboard.Store.dashboard("one")?.panels[0].title == "Speed"
+        fields.push(("step", "save"))
+        assert goes_to(send(boss, "/d/one/panels/1/edit", fields)).starts_with("/d/one")
+        let panel = dashboard.Store.dashboard("one")?.panels[0]
+        assert panel.title == "Pace"
+        assert panel.visual == .Stat
+        assert panel.transforms.len() == 1
+        assert panel.option("unknown_thing", "") == "kept"
+    }
+}
+
+test "every transformation shows a form that reads back the same" {
+    for known in transform.Description.all() {
+        let made = read_transform([], "t0", known.id)?
+        assert made.id() == known.id
+        assert !transform_fields(made, "t0").is_empty()
+    }
+    assert (try read_transform([], "t0", "unknown")).is_err()
+}
+
+test "annotations are added and removed" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        assert send(boss, "/d/one/annotations", [("text", "Release 4"), ("tags", "deploy"), ("at", "now"), ("from", "now-5m")]).status == 303
+        assert body_of(see(boss, "/d/one")).contains("Release 4")
+        assert send(boss, "/d/one/annotations/1/remove", []).status == 303
+        assert !body_of(see(boss, "/d/one")).contains("Release 4")
+    }
+}
+
+test "a snapshot and a public link show the board without its queries" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        let place = goes_to(send(boss, "/d/one/snapshots", [("keep", "1d")]))
+        assert place.starts_with("/snapshots/")
+        let copy = body_of(see(boss, place))
+        assert copy.contains("Board one")
+        assert send(boss, "/d/one/public", [("step", "start")]).status == 303
+        let token = access.Store.directory()?.links[0].token
+        let open = see(stranger(), "/public/$token")
+        assert open.status == 200
+        assert body_of(open).contains("Board one")
+        assert !body_of(open).contains("/d/one/panels")
+        assert see(stranger(), "/public/wrong").status == 404
+    }
+}
+
+test "the time range survives hostile values" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        for query in ["from=zzz", "from=99999999999999999999&to=-1", "from=now-999999999y", "from=now&to=now-1h", "refresh=1ms", "rows=%00", "var-a=1&var-a=2"] {
+            assert "$query ${see(boss, "/d/one?$query").status}" == "$query 200"
+        }
+    }
+}

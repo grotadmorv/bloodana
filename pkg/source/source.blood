@@ -112,7 +112,7 @@ pub struct Answer {
     pub failure: Option<Failure>
 }
 
-pub service Gateway {
+pub shareable service Gateway {
     fn sources() -> Vec<Config>
     fn run(queries: [Query], request: Request) -> Vec<Answer>
     fn run_after(queries: [Query], request: Request, _panels: Map<u64, Vec<frame.Table>>) -> Vec<Answer> {

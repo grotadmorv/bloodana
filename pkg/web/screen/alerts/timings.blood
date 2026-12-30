@@ -1,0 +1,145 @@
+namespace web
+
+priv fn timings_page(visit: Visit) -> http.Response needs { watch.Board } { timing_list(visit, 200, "") }
+
+priv fn timing_list(visit: Visit, status: u16, reason: str) -> http.Response needs { watch.Board } {
+    let timings = watch.Board.read().setup.timings
+    let items = [timing_item(visit, timing) for timing in timings]
+    let list = if items.is_empty() { html"<p class='quiet section'>No timing yet. A timing names some hours, for example nights or weekends. The routing can stop messages during it.</p>" } else { html"<ul class='list section'>$items</ul>" }
+    let was = if visit.has_sent("was") { visit.sent("was") } else { visit.asked("name") }
+    let form = html"""
+        ${hidden("was", was)}${timing_fields(visit, known_timing(timings, was))}
+        <div class="actions"><button class="button main">Save</button></div>
+        """
+    page_with(visit, status, alert_frame("Timings"), html"${alert_tabs(visit, "/alerts/timings")}${error_box(reason)}$list<section class='section narrow'><h2>${if was.is_empty() { "New timing" } else { "Edit $was" }}</h2>${post_form(visit, "/alerts/timings", form)}</section>")
+}
+
+priv fn known_timing(timings: [alerting.Timing], name: str) -> alerting.Timing {
+    for timing in timings { if timing.name == name && !name.is_empty() { return timing.clone() } }
+    alerting.Timing { name: "", intervals: [] }
+}
+
+priv fn typed_or(visit: Visit, name: str, stored: str) -> str { if visit.has_sent(name) { visit.sent(name) } else { stored.clone() } }
+
+priv fn timing_fields(visit: Visit, chosen: alerting.Timing) -> html.Html {
+    let interval = if chosen.intervals.is_empty() { alerting.Interval.always() } else { chosen.intervals[0].clone() }
+    html"""
+        ${input("Name", "name", typed_or(visit, "name", chosen.name), required: true)}
+        ${input("Hours", "minutes", typed_or(visit, "minutes", hours_text(interval.minutes)), help: "For example 18:00-24:00, 00:00-08:00. Empty: all day")}
+        <div class="row">${input("Days of the week", "weekdays", typed_or(visit, "weekdays", spans_text(interval.weekdays)), help: "1 is Monday, for example 6-7")}
+        ${input("Days of the month", "days", typed_or(visit, "days", spans_text(interval.days)), help: "1-31. -1 is the last day")}</div>
+        <div class="row">${input("Months", "months", typed_or(visit, "months", spans_text(interval.months)), help: "1-12")}
+        ${input("Years", "years", typed_or(visit, "years", spans_text(interval.years)))}
+        ${input("Time zone", "zone", typed_or(visit, "zone", zone_text(interval, visit)), help: "For example Europe/Paris or UTC")}</div>
+        """
+}
+
+priv fn timing_item(visit: Visit, timing: alerting.Timing) -> html.Html {
+    let state = if timing.covers(visit.now_ms) { badge("Now", "warn") } else { html.Html.empty() }
+    let text = std.text.join([interval_text(interval) for interval in timing.intervals], "; ")
+    html"<li><span><a class='name' href='${address("/alerts/timings", [("name", timing.name.clone())])}'>${timing.name}</a> <span class='meta'>$text</span> $state</span>${post_button(visit, "/alerts/timings/delete", "Delete", "tiny risk", [("name", timing.name.clone())])}</li>"
+}
+
+priv fn interval_text(interval: alerting.Interval) -> str {
+    let parts: Vec<str> = []
+    if !interval.minutes.is_empty() { parts.push(hours_text(interval.minutes)) }
+    if !interval.weekdays.is_empty() { parts.push("days ${spans_text(interval.weekdays)} of the week") }
+    if !interval.days.is_empty() { parts.push("days ${spans_text(interval.days)} of the month") }
+    if !interval.months.is_empty() { parts.push("months ${spans_text(interval.months)}") }
+    if !interval.years.is_empty() { parts.push("years ${spans_text(interval.years)}") }
+    if parts.is_empty() { "always" } else { std.text.join(parts, ", ") }
+}
+
+priv fn hours_text(spans: [alerting.Span]) -> str { commas(["${clock_text(span.from)}-${clock_text(span.to)}" for span in spans]) }
+
+priv fn clock_text(minute: i64) -> str { "${two_digits(minute / 60)}:${two_digits(minute % 60)}" }
+
+priv fn two_digits(value: i64) -> str { if value < 10 { "0$value" } else { "$value" } }
+
+priv fn spans_text(spans: [alerting.Span]) -> str {
+    commas([if span.from == span.to { "${span.from}" } else { "${span.from}..${span.to}" } for span in spans])
+}
+
+priv fn read_spans(text: str, label: str) -> Vec<alerting.Span> fails { Problem } {
+    let spans: Vec<alerting.Span> = []
+    for part in words(text) {
+        let from = part.clone()
+        let to = part.clone()
+        let dots = part.find("..") ?? part.len()
+        let dash = if part.len() > 1 { part.find_from("-", 1) ?? part.len() } else { part.len() }
+        if dots < part.len() {
+            from = part[0..dots].clone()
+            to = part[dots + 2..part.len()].clone()
+        } else if dash < part.len() {
+            from = part[0..dash].clone()
+            to = part[dash + 1..part.len()].clone()
+        }
+        let start = std.num.parse_i64(from.trim()) catch { _ => fail .Invalid { reason: "$part is not one of the $label" } }
+        let end = std.num.parse_i64(to.trim()) catch { _ => fail .Invalid { reason: "$part is not one of the $label" } }
+        spans.push(alerting.Span { from: start, to: end })
+    }
+    spans
+}
+
+priv fn read_hours(text: str) -> Vec<alerting.Span> fails { Problem } {
+    let spans: Vec<alerting.Span> = []
+    for part in words(text) {
+        let sides = part.split("-")
+        if sides.len() != 2 { fail .Invalid { reason: "$part is not a range of hours such as 18:00-24:00" } }
+        spans.push(alerting.Span { from: read_clock(sides[0])?, to: read_clock(sides[1])? })
+    }
+    spans
+}
+
+priv fn read_clock(text: str) -> i64 fails { Problem } {
+    let parts = text.trim().split(":")
+    if parts.len() != 2 { fail .Invalid { reason: "$text is not an hour such as 18:00" } }
+    let hours = std.num.parse_u64(parts[0]) ?? 99
+    let minutes = std.num.parse_u64(parts[1]) ?? 99
+    if hours > 24 || minutes > 59 { fail .Invalid { reason: "$text is not an hour such as 18:00" } }
+    (hours * 60 + minutes).to_i64()
+}
+
+priv fn zone_text(interval: alerting.Interval, visit: Visit) -> str {
+    if interval.zone is .Some(zone) { return zone.name.clone() }
+    if interval == alerting.Interval.always() { visit.zone.clone() } else { zone_label(visit, "", interval.offset_minutes) }
+}
+
+priv fn named_zone(name: str) -> Option<window.Zone> needs { window.Zones } fails { Problem } {
+    if name.is_empty() || name == "UTC" { return .None }
+    let .Some(zone) = window.Zones.find(name) else { fail .Invalid { reason: "the time zone $name is not known" } }
+    .Some(zone)
+}
+
+priv fn read_timing(visit: Visit) -> alerting.Timing needs { window.Zones } fails { Problem } {
+    let name = visit.sent("name").trim()
+    if name.is_empty() || name.contains(",") { fail .Invalid { reason: "a timing needs a name without comma" } }
+    let interval = alerting.Interval {
+        minutes: read_hours(visit.sent("minutes"))?, weekdays: read_spans(visit.sent("weekdays"), "days of the week")?
+        days: read_spans(visit.sent("days"), "days of the month")?, months: read_spans(visit.sent("months"), "months")?
+        years: read_spans(visit.sent("years"), "years")?, offset_minutes: 0, zone: named_zone(visit.sent("zone").trim())?
+    }
+    interval.check() catch { alerting.Invalid { reason } => fail .Invalid { reason } }
+    alerting.Timing { name, intervals: [interval] }
+}
+
+priv fn save_timing(sent: Visit) -> http.Response needs { watch.Board, window.Zones } fails { Problem } {
+    let kept = known_timing(watch.Board.read().setup.timings, sent.sent("was"))
+    let visit = sent.over(timing_fields(sent, kept))
+    let timing = try { read_timing(visit)? } catch {
+        Problem.Invalid { reason } => return timing_list(visit, 400, reason)
+        other => fail other
+    }
+    if !kept.intervals.is_empty() && fields_in(timing_fields(visit, kept).as_str()) == fields_in(timing_fields(Visit { form: [], ..visit.clone() }, kept).as_str()) {
+        timing.intervals[0] = kept.intervals[0].clone()
+    }
+    for at in 1..std.num.max(kept.intervals.len(), 1) { timing.intervals.push(kept.intervals[at].clone()) }
+    let was: Option<str> = if visit.sent("was").is_empty() { .None } else { .Some(visit.sent("was")) }
+    change_alerts(visit, .SaveTiming { timing: timing.clone(), was }) catch { problem => return timing_list(visit, 400, problem.explain().advice) }
+    done("/alerts/timings", .Saved)
+}
+
+priv fn delete_timing(visit: Visit) -> http.Response needs { watch.Board } fails { Problem } {
+    change_alerts(visit, .DeleteTiming { name: visit.sent("name") })?
+    done("/alerts/timings", .Deleted)
+}

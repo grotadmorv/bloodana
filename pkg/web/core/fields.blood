@@ -1,0 +1,125 @@
+namespace web
+
+priv const KEYED: [str; 2] = ["ref", "uid"]
+
+priv fn completed(form: [(str, str)], known: [(str, str)]) -> Vec<(str, str)> {
+    let next = form.to_vec()
+    for pair in known {
+        let name = same_row(form, known, pair.0)
+        if name.is_empty() || has_field(form, name) { continue }
+        next.push((name, pair.1.clone()))
+    }
+    next
+}
+
+pub fn Visit.over(visit: Visit, stored: html.Html) -> Visit {
+    Visit { form: completed(visit.form, fields_in(stored.as_str())), ..visit.clone() }
+}
+
+priv fn reused<T: std.Clone>(form: [(str, str)], known: [(str, str)], list: str, kept: [T], read: [T]) -> Vec<T> {
+    let next = read.to_vec()
+    for at in 0..next.len() {
+        for old in 0..kept.len() {
+            if row_fields(form, "$list$at.") != row_fields(known, "$list$old.") { continue }
+            next[at] = kept[old].clone()
+            break
+        }
+    }
+    next
+}
+
+priv fn row_fields(form: [(str, str)], start: str) -> Vec<(str, str)> {
+    let fields: Vec<(str, str)> = []
+    for pair in form {
+        if !pair.0.starts_with(start) || (pair.1.is_empty() && has_field(fields, pair.0[start.len()..pair.0.len()])) { continue }
+        fields.push((pair.0[start.len()..pair.0.len()].clone(), pair.1.clone()))
+    }
+    fields.sort()
+    fields
+}
+
+priv fn has_field(form: [(str, str)], name: str) -> bool {
+    for pair in form { if pair.0 == name { return true } }
+    false
+}
+
+priv fn same_row(form: [(str, str)], known: [(str, str)], name: str) -> str {
+    let dot = name.find(".") ?? name.len()
+    let row = name[0..dot].clone()
+    let digits = row.len()
+    while digits > 0 && std.text.is_ascii_digit(row.byte(digits - 1)) { digits -= 1 }
+    if dot < name.len() && digits < row.len() && digits > 0 {
+        let list = row[0..digits].clone()
+        for key in KEYED {
+            let wanted = value_of(known, "$row.$key")
+            if wanted.is_empty() || !has_field(form, list) { continue }
+            for at in 0..count_of(form, list) {
+                if value_of(form, "$list$at.$key") == wanted { return "$list$at${name[dot..name.len()]}" }
+            }
+            if has_field(form, "$row.$key") { return "" }
+        }
+        if has_field(form, list) && value_of(form, list) != value_of(known, list) { return "" }
+    }
+    for pair in known {
+        if !pair.0.ends_with(".count") || value_of(form, pair.0) == pair.1 || !has_field(form, pair.0) { continue }
+        if name.starts_with(pair.0[0..pair.0.len() - 5]) { return "" }
+    }
+    name.clone()
+}
+
+priv fn fields_in(text: str) -> Vec<(str, str)> {
+    let fields: Vec<(str, str)> = []
+    let at = text.find("<") ?? text.len()
+    while at < text.len() {
+        let end = text.find_from(">", at) ?? text.len() - 1
+        let tag = text[at..end + 1].clone()
+        let name = html_attribute(tag, "name")
+        let next = end + 1
+        if tag.starts_with("<input ") {
+            let kind = html_attribute(tag, "type")
+            let is_off = (kind == "checkbox" || kind == "radio") && !tag.contains(" checked")
+            if !name.is_empty() && !is_off { fields.push((name, html_attribute(tag, "value"))) }
+        } else if tag.starts_with("<textarea ") {
+            let close = text.find_from("</textarea>", next) ?? text.len()
+            let start = if text[next..close].starts_with("\n") { next + 1 } else { next }
+            fields.push((name, html.decode_entities(text[start..close].clone())))
+            next = close
+        } else if tag.starts_with("<select ") {
+            let close = text.find_from("</select>", next) ?? text.len()
+            add_chosen(mut fields, name, text[next..close].clone(), tag.contains(" multiple"))
+            next = close
+        }
+        at = text.find_from("<", next) ?? text.len()
+    }
+    fields
+}
+
+priv fn add_chosen(mut fields: Vec<(str, str)>, name: str, options: str, many: bool) {
+    let first: Option<str> = .None
+    let found = false
+    let at = options.find("<option ") ?? options.len()
+    while at < options.len() {
+        let end = options.find_from(">", at) ?? options.len()
+        let tag = options[at..end].clone()
+        let value = html_attribute(tag, "value")
+        if first.is_none() { first = .Some(value.clone()) }
+        if tag.ends_with(" selected") && (many || !found) {
+            fields.push((name.clone(), value))
+            found = true
+        }
+        at = options.find_from("<option ", end) ?? options.len()
+    }
+    if first is .Some(value) { if !found && !many { fields.push((name.clone(), value)) } }
+}
+
+priv fn html_attribute(tag: str, name: str) -> str {
+    for quote in ["\"", "'"] {
+        let opening = " $name=$quote"
+        let start = tag.find(opening) ?? tag.len()
+        if start == tag.len() { continue }
+        let from = start + opening.len()
+        let end = tag.find_from(quote, from) ?? tag.len()
+        return html.decode_entities(tag[from..end].clone())
+    }
+    ""
+}

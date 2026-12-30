@@ -1,0 +1,123 @@
+namespace web
+
+priv const FORMATS: [(str, str); 3] = [("series", "Time series"), ("table", "Table"), ("logs", "Logs")]
+
+priv fn format_name(format: source.Format) -> str {
+    match format {
+        .Series => "series"
+        .Table => "table"
+        .Logs => "logs"
+    }
+}
+
+priv fn format_named(name: str) -> source.Format {
+    match name {
+        "table" => .Table
+        "logs" => .Logs
+        _ => .Series
+    }
+}
+
+priv fn pairs_to_choices(pairs: [(str, str)]) -> Vec<Choice> { [choice(pair.0, pair.1) for pair in pairs] }
+
+priv fn source_choices(configs: [source.Config], kept: str) -> Vec<Choice> {
+    let choices: Vec<Choice> = []
+    for config in configs {
+        if config.kind == .Expression || config.kind == .Mixed { continue }
+        choices.push(choice(config.uid, if config.is_default { "${config.name} (default)" } else { config.name }))
+    }
+    if !kept.is_empty() && !has_choice(choices, kept) { choices.push(choice(kept, "$kept (missing)")) }
+    choices
+}
+
+priv fn default_source(configs: [source.Config]) -> str {
+    for config in configs { if config.is_default { return config.uid.clone() } }
+    for config in configs { if config.kind != .Expression && config.kind != .Mixed { return config.uid.clone() } }
+    ""
+}
+
+priv fn query_help(configs: [source.Config], uid: str) -> str {
+    for config in configs {
+        if config.uid != uid { continue }
+        return match config.kind {
+            .Prometheus => "PromQL, for example rate(http_requests_total[$$__rate_interval])"
+            .Loki => "LogQL, for example {job=\"api\"} |= \"error\""
+            .TestData => "The name of a sample, for example random_walk"
+            .Host => "What to measure on this machine, for example cpu"
+            .Csv => "Columns to keep, or empty for all"
+            .Json => "Path to the rows, or empty for the root"
+            .Dashboard => "The number of a panel on this dashboard"
+            .Mixed | .Expression => ""
+        }
+    }
+    ""
+}
+
+priv fn query_rows(queries: [source.Query], configs: [source.Config]) -> html.Html {
+    let rows: Vec<html.Html> = []
+    for at in 0..queries.len() { rows.push(query_row(queries[at], at, queries.len(), configs)) }
+    html"${hidden("q", "${queries.len()}")}$rows"
+}
+
+priv fn query_row(query: source.Query, at: u64, count: u64, configs: [source.Config]) -> html.Html {
+    let name = "q$at"
+    let head = html"<div class='block-head'><h3>${query.ref_id}</h3>${row_buttons("q", at, count, "query ${query.ref_id}")}</div>${hidden("$name.ref", query.ref_id)}"
+    let kept_hidden = check("Hide the result, keep it for calculations", "$name.hidden", query.hidden)
+    if query.operation is .Some(operation) {
+        return html"<div class='block'>$head${operation_fields(operation, name)}$kept_hidden</div>"
+    }
+    html"""
+        <div class="block">$head
+        <div class="row">
+        ${select("Source", "$name.source", source_choices(configs, query.source_uid), query.source_uid)}
+        ${select("Read as", "$name.format", pairs_to_choices(FORMATS), format_name(query.format))}
+        ${input("Legend", "$name.legend", query.legend, help: "{{label}} takes the value of a label")}
+        </div>
+        ${area("Query", "$name.text", query.text, 3, help: query_help(configs, query.source_uid))}
+        <details class="fold"><summary>More settings</summary>${area("Settings", "$name.options", setting_lines(query.options), 3, help: "One per line, name = value")}</details>
+        ${check("Only the latest value", "$name.instant", query.instant)}
+        $kept_hidden
+        ${hidden("$name.kind", "query")}
+        </div>
+        """
+}
+
+priv fn read_queries(form: [(str, str)], kept: [source.Query]) -> Vec<source.Query> fails { Problem } {
+    let queries: Vec<source.Query> = []
+    for at in 0..count_of(form, "q") { queries.push(read_query(form, "q$at", kept)?) }
+    queries
+}
+
+priv fn read_query(form: [(str, str)], name: str, kept: [source.Query]) -> source.Query fails { Problem } {
+    let ref_id = value_of(form, "$name.ref").trim()
+    let query = source.Query.new(ref_id, "", "")
+    for old in kept { if old.ref_id == ref_id { query = old.clone() } }
+    query.hidden = is_on(form, "$name.hidden")
+    if value_of(form, "$name.kind") != "query" {
+        query.operation = .Some(read_operation(form, name)?)
+        return query
+    }
+    query.operation = .None
+    query.source_uid = value_of(form, "$name.source")
+    query.text = value_of(form, "$name.text")
+    query.format = format_named(value_of(form, "$name.format"))
+    query.options = read_settings(value_of(form, "$name.options"), query.options)
+    query.legend = value_of(form, "$name.legend").trim()
+    query.instant = is_on(form, "$name.instant")
+    query
+}
+
+priv fn setting_lines(options: Map<str, str>) -> str {
+    let lines = ["${pair.0} = ${pair.1.replace("\n", " ")}" for pair in options.entries()]
+    lines.sort()
+    std.text.join(lines, "\n")
+}
+
+priv fn read_settings(text: str, kept: Map<str, str>) -> Map<str, str> {
+    let options: Map<str, str> = Map.new()
+    for pair in read_lines(text, "=") {
+        let old = kept.lookup(pair.0) ?? pair.1.clone()
+        options.insert(pair.0.clone(), if old.replace("\n", " ").trim() == pair.1 { old } else { pair.1.clone() })
+    }
+    options
+}

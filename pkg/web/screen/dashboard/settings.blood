@@ -1,0 +1,121 @@
+namespace web
+
+priv fn dashboard_settings(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    settings_page(visit, 200, board, visit.asked("tab"), "", board.version)
+}
+
+priv fn save_settings(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway, window.Zones } fails { Problem } {
+    let board = open_board(visit, .Edit)?
+    let tab = visit.sent("tab")
+    let based_on = std.num.parse_u64(visit.sent("based_on")) ?? 0
+    let step = read_step(visit.sent("step"))
+    let next = board.clone()
+    let trouble = ""
+    let known = fields_in(settings_fields(visit, board, tab).as_str())
+    let form = completed(visit.form, known)
+    match tab {
+        "variables" => {
+            next.variables = rearranged(reused(form, known, "v", board.variables, read_variables(form)), step, "v")
+            if step.verb == "add" { next.variables.push(blank_variable(next.variables.len())) }
+            trouble = variables_trouble(next.variables)
+        }
+        "annotations" => {
+            next.annotations = rearranged(reused(form, known, "a", board.annotations, read_annotation_queries(form, board.annotations)), step, "a")
+            if step.verb == "add" { next.annotations.push(blank_annotation_query(source.Gateway.sources())) }
+        }
+        "links" => {
+            next.links = rearranged(reused(form, known, "l", board.links, read_links(form)?), step, "l")
+            if step.verb == "add" { next.links.push(blank_link()) }
+        }
+        _ => {
+            read_general(form, mut next)
+            trouble = general_trouble(next, visit.now_ms)
+        }
+    }
+    if step.verb != "save" { return settings_page(visit, 200, next, tab, "", based_on) }
+    if !trouble.is_empty() { return settings_page(visit, 400, next, tab, trouble, based_on) }
+    allow_move(visit, board, next)?
+    try { let _ = save_board(visit, next, based_on, "Change settings")? } catch {
+        dashboard.StoreFailure.Conflict { version } => return settings_page(visit, 409, next, tab, conflict_text(version), version)
+        dashboard.StoreFailure.Refused { reason } => return settings_page(visit, 400, next, tab, reason, based_on)
+        failure => fail from_store(failure)
+    }
+    done("/d/${board.uid}", .Saved)
+}
+
+priv fn allow_move(visit: Visit, old: dashboard.Dashboard, next: dashboard.Dashboard) fails { Problem } {
+    if next.folder_uid == old.folder_uid { return }
+    must(visit.who.directory.can_move(visit.who.actor, visit.board_target(old), visit.folder_target(next.folder_uid)))?
+}
+
+priv fn read_general(form: [(str, str)], mut board: dashboard.Dashboard) {
+    board.title = value_of(form, "title").trim()
+    board.description = value_of(form, "description").trim()
+    board.folder_uid = value_of(form, "folder")
+    board.tags = words(value_of(form, "tags"))
+    board.from = given(value_of(form, "from"), "", "now-6h")
+    board.to = given(value_of(form, "to"), "", "now")
+    board.refresh_ms = std.num.clamp(window.parse_duration(value_of(form, "refresh")) ?? 0, 0, LONGEST_REFRESH_MS)
+    board.zone = value_of(form, "zone").trim()
+    if !board.zone.is_empty() { board.offset_minutes = 0 }
+    board.editable = is_on(form, "editable")
+}
+
+priv fn general_trouble(board: dashboard.Dashboard, now_ms: i64) -> str needs { window.Zones } {
+    if board.title.is_empty() { return "a dashboard needs a title" }
+    if !board.zone.is_empty() && window.Zones.find(board.zone).is_none() { return "this time zone is not known" }
+    if (try dashboard.read_range(board.from, board.to, now_ms, board.offset_minutes)).is_err() { return "the time range cannot be read" }
+    ""
+}
+
+priv fn settings_page(visit: Visit, status: u16, board: dashboard.Dashboard, tab: str, reason: str, based_on: u64) -> http.Response
+    needs { dashboard.Store, source.Gateway } {
+    let path = "/d/${board.uid}/settings"
+    let items: Vec<(str, str)> = [("General", path.clone()), ("Variables", "$path?tab=variables"), ("Annotations", "$path?tab=annotations"), ("Links", "$path?tab=links")]
+    let current = if tab.is_empty() || tab == "general" { path.clone() } else { "$path?tab=$tab" }
+    let fields = settings_fields(visit, board, tab)
+    let form = html"""
+        ${hidden("tab", tab)}${hidden("based_on", "$based_on")}$fields
+        <div class="actions">${submit("Save", "save", "main")}${link_button("Cancel", "/d/${board.uid}")}</div>
+        """
+    page_with(visit, status, board_frame(board, "Settings"), html"${tabs("Settings", items, current)}${error_box(reason)}${post_form(visit, path, form)}")
+}
+
+priv fn settings_fields(visit: Visit, board: dashboard.Dashboard, tab: str) -> html.Html needs { dashboard.Store, source.Gateway } {
+    match tab {
+        "variables" => html"<p class='quiet'>A variable is a menu at the top of the dashboard. Queries and titles use its value.</p>${variable_rows(board.variables, source.Gateway.sources())}"
+        "annotations" => html"<p class='quiet'>Each query adds its answers to the annotations of this dashboard.</p>${annotation_rows(board.annotations, source.Gateway.sources())}"
+        "links" => html"<p class='quiet'>Links appear next to the time range.</p>${link_rows(board.links, true)}"
+        _ => general_fields(visit, board)
+    }
+}
+
+priv fn folder_choices(visit: Visit) -> Vec<Choice> needs { dashboard.Store } {
+    let choices: Vec<Choice> = [choice("", "No folder")]
+    let folders = dashboard.Store.folders() ?? []
+    for folder in folders { if visit.in_folder(.View, folder.uid) { choices.push(choice(folder.uid, dashboard.folder_path(folders, folder.uid))) } }
+    choices
+}
+
+priv fn writable_folders(visit: Visit) -> Vec<Choice> needs { dashboard.Store } {
+    [item.clone() for item in folder_choices(visit) if visit.in_folder(.Create, item.value)]
+}
+
+priv fn may_make_boards(visit: Visit) -> bool needs { dashboard.Store } { !writable_folders(visit).is_empty() }
+
+priv fn general_fields(visit: Visit, board: dashboard.Dashboard) -> html.Html needs { dashboard.Store } {
+    let refresh = if board.refresh_ms > 0 { window.show_duration(board.refresh_ms) } else { "" }
+    html"""
+        <div class="stack narrow">
+        ${input("Title", "title", board.title, required: true)}
+        ${area("Description", "description", board.description, 3)}
+        ${select("Folder", "folder", folder_choices(visit), board.folder_uid)}
+        ${input("Tags", "tags", commas(board.tags), help: "Separated by commas")}
+        <div class="row">${input("From", "from", board.from, help: "For example now-6h")}${input("To", "to", board.to)}</div>
+        <div class="row">${input("Refresh every", "refresh", refresh, help: "For example 30s. Empty: never")}
+        ${input("Time zone", "zone", board.zone, help: "For example Europe/Paris or UTC. Empty: the server's")}</div>
+        ${check("Allow editing", "editable", board.editable)}
+        </div>
+        """
+}

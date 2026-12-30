@@ -1,0 +1,45 @@
+namespace web
+
+priv fn public_board(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
+    let directory = access.Store.directory() catch { refusal => fail from_access(refusal) }
+    let .Some(link) = directory.link(visit.slot(0)) else { fail .Missing { what: "This page" } }
+    let board = dashboard.Store.dashboard(link.dashboard_uid) catch { failure => fail from_store(failure) }
+    let outside = as_link(visit, directory, link)
+    must(outside.on_board(.View, board))?
+    let scene = open_scene(outside, board)
+    let lens = Lens { kiosk: false, ..Lens.read(outside, scene) }
+    let path = "/public/${link.token}"
+    let site = Spot { path: path.clone(), lens: lens.clone(), can_edit: false, live: false }
+    let notes: Vec<dashboard.Annotation> = if link.shows_annotations { notes_of(outside, board, scene) } else { [] }
+    let bar = if link.picks_time { control_bar(lens, path, [], []) } else { html.Html.empty() }
+    let frame = Frame { head: refresh_head(lens, path), bare: true, ..Frame.of(.Nowhere, board.title) }
+    page(outside, frame, html"<div class='bar'><h1>${board.title}</h1></div>$bar${grid(outside, scene, site, notes)}")
+}
+
+priv fn as_link(visit: Visit, directory: access.Directory, link: access.PublicLink) -> Visit {
+    let allowed: Vec<str> = if link.picks_time { ["from", "to", "refresh", "rows"] } else { ["rows"] }
+    Visit {
+        page: visit.page, path: visit.path.clone(), slots: visit.slots.clone(), form: []
+        query: [pair.clone() for pair in visit.query if allowed.contains(pair.0)]
+        who: access.Visit { actor: .Link { token: link.token.clone() }, directory: directory.clone(), proof: .Nothing, csrf: "" }
+        person: Person { id: 0, login: "", name: "" }, parents: Map.new(), token: "", nonce: visit.nonce.clone(), session: ""
+        address: visit.address.clone(), agent: "", now_ms: visit.now_ms, screen: visit.screen, stars: []
+        offset_minutes: visit.offset_minutes, zone: visit.zone.clone(), site_url: ""
+    }
+}
+
+priv fn change_public_link(visit: Visit) -> http.Response needs { access.Store, dashboard.Store, std.sys.Clock, std.sys.Random } fails { Problem } {
+    let board = open_board(visit, .Share)?
+    let target = visit.board_target(board)
+    if visit.sent("step") == "stop" && needs_second_look(visit) { return ask_again(visit) }
+    match visit.sent("step") {
+        "start" => { let _ = access.share_dashboard(visit.who.actor, target) catch { refusal => fail from_access(refusal) } }
+        "stop" => { let _ = administer(visit, .Unshare { target })? }
+        _ => {
+            let .Some(link) = visit.who.directory.link_for(board.uid) else { fail .Missing { what: "This link" } }
+            let form = visit.over(link_fields(link)).form
+            let _ = administer(visit, .EditLink { target, paused: is_on(form, "paused"), picks_time: is_on(form, "picks_time"), shows_annotations: is_on(form, "annotations") })?
+        }
+    }
+    done("/d/${board.uid}/share", .Saved)
+}

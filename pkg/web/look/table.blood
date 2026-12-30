@@ -1,0 +1,51 @@
+namespace web
+
+priv const LATEST_MS: i64 = 9_000_000_000_000
+
+priv fn moment(ms: i64, offset_minutes: i64) -> str {
+    let kept = std.num.clamp(ms, 0, LATEST_MS)
+    let shift = std.num.clamp(offset_minutes, -1_440, 1_440)
+    std.time.format_civil(std.time.at_offset(std.time.Timestamp { ns: kept * 1_000_000 }, shift * 60), "%Y-%m-%d %H:%M:%S")
+}
+
+priv fn ago(ms: i64, now_ms: i64) -> str {
+    if ms <= 0 { return "never" }
+    let past = std.num.max(now_ms - std.num.min(ms, now_ms), 0)
+    let units: Vec<(i64, str)> = [(window.DAY, "day"), (window.HOUR, "hour"), (window.MINUTE, "minute")]
+    for unit in units {
+        let count = past / unit.0
+        if count == 1 { return "1 ${unit.1} ago" }
+        if count > 1 { return "$count ${unit.1}s ago" }
+    }
+    "just now"
+}
+
+priv fn cell_text(cell: frame.Cell, style: display.Style, offset_minutes: i64) -> display.Shown {
+    if cell is .Time { ms } { return display.Shown { text: moment(ms, offset_minutes), color: .White } }
+    style.show(cell, 0.0, 100.0)
+}
+
+priv fn table_of(table: frame.Table, style: display.Style, most: u64, offset_minutes: i64 = 0) -> html.Html {
+    table_with(table, [style.clone() for _ in table.fields], most, offset_minutes)
+}
+
+priv fn table_with(table: frame.Table, styles: [display.Style], most: u64, offset_minutes: i64) -> html.Html {
+    let head = [html"<th scope='col' ${html.attr_if("class", "num", field.kind == .Number)}>${field.title()}</th>" for field in table.fields]
+    let rows: Vec<html.Html> = []
+    for row in 0..std.num.min(table.rows(), most) {
+        let cells = [table_cell(table.fields[at], row, styles[at], offset_minutes) for at in 0..table.fields.len()]
+        rows.push(html"<tr>$cells</tr>")
+    }
+    let more = if table.rows() > most { html"<p class='quiet'>Showing $most of ${table.rows()} rows.</p>" } else { html.Html.empty() }
+    html"<div class='table' tabindex='0' role='region' aria-label='${table_name(table)}'><table><thead><tr>$head</tr></thead><tbody>$rows</tbody></table></div>$more"
+}
+
+priv fn table_cell(field: frame.Field, row: u64, style: display.Style, offset_minutes: i64) -> html.Html {
+    let shown = cell_text(field.cell(row), style, offset_minutes)
+    let look = if field.kind == .Number { "num" } else { "" }
+    let colored = field.kind == .Number && !style.thresholds.steps.is_empty()
+    let color = if colored { "c-${shown.color.name()}" } else { "" }
+    html"<td class='$look $color'>${shown.text}</td>"
+}
+
+priv fn table_name(table: frame.Table) -> str { if table.name.is_empty() { "Data" } else { table.name.clone() } }

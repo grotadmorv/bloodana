@@ -1,0 +1,34 @@
+namespace web
+
+priv fn add_found(mut notes: Vec<dashboard.Annotation>, asked: dashboard.AnnotationQuery, table: frame.Table, range: window.TimeRange) {
+    let .Some(times) = table.first_of(.Time) else { return }
+    let texts = table.first_of(.Text)
+    let numbers = table.first_of(.Number)
+    let labels = if numbers is .Some(field) { field.labels.clone() } else { frame.Labels.empty() }
+    let from_value = asked.query.option("value_is_time", "") == "true"
+    let tag_names = words(asked.query.option("tag_labels", ""))
+    let told: Vec<i64> = []
+    for row in 0..times.cells.len() {
+        if notes.len() >= MOST_NOTES { return }
+        let .Time { ms } = times.cell(row) else { continue }
+        let at_ms = ms
+        if numbers is .Some(field) {
+            let .Number { value } = field.cell(row) else { continue }
+            if std.f64.is_nan(value) || value == 0.0 { continue }
+            if from_value { at_ms = std.num.clamp(value, 0.0, LATEST_MS.to_f64()).to_i64() }
+        }
+        if from_value && (told.contains(at_ms) || at_ms < range.from_ms || at_ms > range.to_ms) { continue }
+        told.push(at_ms)
+        let written = if texts is .Some(field) { cell_text(field.cell(row), display.Style.plain(), 0).text } else { "" }
+        let pattern = given(asked.query.option("text", ""), asked.query.option("title", ""), "")
+        let text = given(filled_labels(pattern, labels), written, asked.name)
+        let tags = after(asked.name, [labels.get(name) ?? "" for name in tag_names if labels.get(name).is_some()])
+        notes.push(dashboard.Annotation { id: 0, dashboard_uid: "", panel_id: .None, from_ms: at_ms, to_ms: at_ms, text, tags, author: "" })
+    }
+}
+
+priv fn filled_labels(pattern: str, labels: frame.Labels) -> str {
+    let text = pattern.clone()
+    for label in labels.all() { text = text.replace("{{${label.name}}}", label.value).replace("{{ ${label.name} }}", label.value) }
+    text
+}

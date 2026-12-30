@@ -1,0 +1,14 @@
+namespace bloodana
+
+pub layer TargetsOfConnections: watch.Targets needs { web.Connections } {
+    fn configs() -> Vec<source.Config> { web.Connections.all() }
+}
+
+priv fn keep_watching(url: str) needs {
+    watch.Board, watch.Recorder, contact.Sender, source.Gateway, std.sys.Clock, std.tasks.Tasks
+} {
+    while !std.tasks.scope_cancelled() {
+        watch.tick(url)
+        std.tasks.sleep(std.time.millis(1_000)) catch { std.tasks.Cancelled { .. } => return }
+    }
+}

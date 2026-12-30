@@ -1,0 +1,123 @@
+namespace web
+
+test "a stranger is sent to the login page and comes back after it" {
+    provide { House } {
+        assert goes_to(see(stranger(), "/dashboards?q=a")) == "/login?next=%2Fdashboards"
+        assert see(stranger(), "/login").status == 200
+        let password = access.first_start()? ?? ""
+        let answer = send(stranger(), "/login", [("login", "admin"), ("password", password), ("next", "/explore")])
+        assert goes_to(answer) == "/explore"
+        assert answer.headers.contains("HttpOnly")
+        assert answer.headers.contains("SameSite=Lax")
+    }
+}
+
+test "a wrong password says nothing about the account" {
+    provide { House } {
+        let _ = access.first_start()?
+        let wrong = send(stranger(), "/login", [("login", "admin"), ("password", "nope")])
+        let unknown = send(stranger(), "/login", [("login", "ghost"), ("password", "nope")])
+        assert wrong.status == 401
+        assert body_of(wrong).contains("Invalid username or password")
+        assert unknown.status == 401
+        assert body_of(unknown).contains("Invalid username or password")
+        assert !body_of(wrong).contains("nope")
+    }
+}
+
+test "login never sends to another site" {
+    provide { House } {
+        let password = access.first_start()? ?? ""
+        for next in ["https://evil.test", "//evil.test", "/\\evil.test", "javascript:alert(1)"] {
+            assert goes_to(send(stranger(), "/login", [("login", "admin"), ("password", password.clone()), ("next", next.clone())])) == "/"
+        }
+    }
+}
+
+test "a form without its token is refused" {
+    provide { House } {
+        let boss = admin()?
+        for token in ["", "0", stranger().token] {
+            let answer = send_plain(boss, "/folders", [("title", "Ops"), ("token", token.clone())])
+            assert answer.status == 403
+        }
+        assert dashboard.Store.folders()?.is_empty()
+        assert send_plain(stranger(), "/login", [("login", "admin")]).status == 403
+    }
+}
+
+test "signing out ends the session" {
+    provide { House } {
+        let boss = admin()?
+        assert see(boss, "/").status == 200
+        assert goes_to(send(boss, "/logout", [])) == "/login"
+        assert see(boss, "/").status == 303
+    }
+}
+
+test "people change their own password" {
+    provide { House } {
+        let _ = admin()?
+        let eve = member("eve", .Viewer)?
+        let given: Vec<(str, str)> = [("old", "wrong one"), ("new", "brand new one"), ("again", "brand new one")]
+        assert send(eve, "/profile/password", given).status == 400
+        assert send(eve, "/profile/password", [("old", "long enough"), ("new", "brand new one"), ("again", "other")]).status == 400
+        assert goes_to(send(eve, "/profile/password", [("old", "long enough"), ("new", "brand new one"), ("again", "brand new one")])).starts_with("/profile")
+        assert see(enter("eve", "brand new one"), "/profile").status == 200
+    }
+}
+
+test "every answer carries the security headers" {
+    provide { House } {
+        for path in ["/login", "/", "/nowhere", "/app.css"] {
+            let answer = see(stranger(), path)
+            let policy = answer.header("content-security-policy") ?? ""
+            assert policy.contains("default-src 'none'")
+            assert policy.contains("frame-ancestors 'none'")
+            assert !policy.contains("script-src")
+            assert !policy.contains("unsafe-inline")
+            assert (answer.header("x-content-type-options") ?? "") == "nosniff"
+        }
+    }
+}
+
+test "unknown hosts, pages and methods are refused" {
+    provide { House } {
+        assert http.call(.Get, "/", "Host: evil.test\r\n").status == 421
+        let boss = admin()?
+        assert see(boss, "/nowhere").status == 404
+        assert send(boss, "/dashboards/new", []).status == 405
+        assert see(boss, "/d/unknown").status == 404
+        assert see(boss, "/d/..%2F..%2Fetc").status == 404
+    }
+}
+
+test "a form with too many fields is refused" {
+    provide { House } {
+        let boss = admin()?
+        let fields = "a=1${std.text.repeat("&a=1", MOST_FIELDS)}"
+        assert http.call(.Post, "/folders", "Cookie: ${boss.cookies}\r\n", fields).status == 400
+    }
+}
+
+test "the stylesheet holds the tokens and no broken start" {
+    let text = stylesheet()
+    assert text.trim().starts_with(":root{")
+    assert text.contains("--accent:#ff2a1a")
+    assert text.contains("prefers-reduced-motion")
+    assert !text.contains("\"\"\"")
+}
+
+test "no page holds a script" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        for path in OPEN_PAGES {
+            let text = std.text.lower(body_of(see(boss, path)))
+            assert !text.contains("<script")
+            assert !text.contains("javascript:")
+            assert !text.contains(" onclick")
+            assert !text.contains(" style=")
+        }
+    }
+}

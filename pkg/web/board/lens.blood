@@ -1,0 +1,95 @@
+namespace web
+
+pub struct Lens {
+    from: str
+    to: str
+    refresh_ms: i64
+    usual_refresh_ms: i64
+    kiosk: bool
+    picks: Vec<(str, str)>
+    range: window.TimeRange
+    offset_minutes: i64
+    zone: str
+}
+
+priv const LONGEST_REFRESH_MS: i64 = 86_400_000
+priv const SHORTEST_REFRESH_MS: i64 = 5_000
+
+pub fn Lens.read(visit: Visit, scene: dashboard.Scene) -> Lens {
+    let usual = scene.board.refresh_ms
+    let asked = visit.asked("refresh")
+    let refresh_ms = if asked.is_empty() { usual } else { window.parse_duration(asked) ?? 0 }
+    let picks: Vec<(str, str)> = []
+    for entry in scene.address.picks.entries() { for value in entry.1 { picks.push(("var-${entry.0}", value.clone())) } }
+    if !visit.asked("rows").is_empty() { picks.push(("rows", visit.asked("rows"))) }
+    Lens {
+        from: scene.address.from.clone(), to: scene.address.to.clone(), usual_refresh_ms: usual, kiosk: visit.asked("kiosk") == "1"
+        refresh_ms: if refresh_ms <= 0 { 0 } else { std.num.clamp(refresh_ms, SHORTEST_REFRESH_MS, LONGEST_REFRESH_MS) }
+        picks, range: scene.range, offset_minutes: scene.offset_minutes, zone: zone_label(visit, scene.board.zone, scene.offset_minutes)
+    }
+}
+
+priv fn given(asked: str, kept: str, otherwise: str) -> str {
+    if !asked.trim().is_empty() { return asked.trim() }
+    if kept.is_empty() { otherwise.clone() } else { kept.clone() }
+}
+
+priv fn to_instant(text: str, offset_minutes: i64) -> str {
+    let trimmed = text.trim()
+    if trimmed.len() < 10 || trimmed.starts_with("now") || !trimmed.contains("-") || trimmed.ends_with("Z") { return trimmed }
+    let joined = trimmed.replace(" ", "T")
+    let whole = match joined.len() {
+        10 => "${joined}T00:00:00Z"
+        16 => "$joined:00Z"
+        19 => "${joined}Z"
+        _ => return joined
+    }
+    let read: Option<std.time.Timestamp> = try std.time.parse_rfc3339(whole)
+    let .Some(ms) = read else { return joined }
+    "${std.num.max(ms.ns / 1_000_000 - std.num.clamp(offset_minutes, -1_440, 1_440) * window.MINUTE, 0)}"
+}
+
+pub fn Lens.pairs(lens: Lens) -> Vec<(str, str)> {
+    let pairs: Vec<(str, str)> = [("from", lens.from.clone()), ("to", lens.to.clone())]
+    if lens.refresh_ms != lens.usual_refresh_ms { pairs.push(("refresh", lens.refresh_name())) }
+    if lens.kiosk { pairs.push(("kiosk", "1")) }
+    for pick in lens.picks { pairs.push(pick.clone()) }
+    pairs
+}
+
+pub fn Lens.refresh_name(lens: Lens) -> str {
+    if lens.refresh_ms > 0 { window.show_duration(lens.refresh_ms) } else { "off" }
+}
+
+pub fn Lens.shown_edge(lens: Lens, edge: str) -> str {
+    let read: Option<i64> = try std.num.parse_i64(edge)
+    let .Some(ms) = read else { return edge.clone() }
+    moment(ms, lens.offset_minutes)
+}
+
+pub fn Lens.address(lens: Lens, path: str, changes: [(str, str)]) -> str {
+    let pairs = [pair.clone() for pair in lens.pairs() if !names(changes).contains(pair.0)]
+    for change in changes { pairs.push(change.clone()) }
+    address(path, pairs)
+}
+
+priv fn names(pairs: [(str, str)]) -> Vec<str> { [pair.0.clone() for pair in pairs] }
+
+pub fn Lens.moved(lens: Lens, path: str, from_ms: i64, to_ms: i64) -> str {
+    let from = std.num.clamp(from_ms, 0, LATEST_MS - 1)
+    lens.address(path, [("from", "$from"), ("to", "${std.num.clamp(to_ms, from + 1, LATEST_MS)}")])
+}
+
+pub fn Lens.label(lens: Lens) -> str {
+    for quick in QUICK_RANGES { if quick.0 == lens.from && quick.1 == lens.to { return quick.2.clone() } }
+    if lens.from.starts_with("now") || lens.to.starts_with("now") { return "${lens.from} to ${lens.to}" }
+    "${moment(lens.range.from_ms, lens.offset_minutes)} to ${moment(lens.range.to_ms, lens.offset_minutes)}"
+}
+
+priv const QUICK_RANGES: [(str, str, str); 14] = [
+    ("now-5m", "now", "Last 5 minutes"), ("now-15m", "now", "Last 15 minutes"), ("now-30m", "now", "Last 30 minutes")
+    ("now-1h", "now", "Last hour"), ("now-3h", "now", "Last 3 hours"), ("now-6h", "now", "Last 6 hours")
+    ("now-12h", "now", "Last 12 hours"), ("now-24h", "now", "Last 24 hours"), ("now-2d", "now", "Last 2 days")
+    ("now-7d", "now", "Last 7 days"), ("now-30d", "now", "Last 30 days"), ("now-90d", "now", "Last 90 days")
+    ("now/d", "now/d", "Today"), ("now-1d/d", "now-1d/d", "Yesterday")
+]

@@ -1,0 +1,70 @@
+namespace web
+
+@derive(Copy, Eq, Show)
+pub enum Gate {
+    Open, Known, SeesAlerts, ChangesAlerts, SeesPlaylists, ChangesPlaylists, SeesLibrary, SeesSnapshots, Explores
+    Connects, ManagesUsers, ManagesTeams, ManagesAccounts, ManagesOrganization, SeesTrail
+}
+
+pub fn Gate.admits(gate: Gate, visit: Visit) -> bool {
+    match gate {
+        .Open => true
+        .Known => visit.is_known()
+        .SeesAlerts => visit.can(.View, .Alerting)
+        .ChangesAlerts => visit.can(.Edit, .Alerting)
+        .SeesPlaylists => visit.can(.View, .Playlists)
+        .ChangesPlaylists => visit.can(.Create, .Playlists)
+        .SeesLibrary => visit.can(.View, .LibraryPanels)
+        .SeesSnapshots => visit.can(.View, .Snapshots)
+        .Explores => visit.can(.View, .Explore)
+        .Connects => visit.can(.Create, .Source { uid: "" })
+        .ManagesUsers => visit.can(.Edit, .Users)
+        .ManagesTeams => visit.can(.Edit, .Teams)
+        .ManagesAccounts => visit.can(.Edit, .Accounts)
+        .ManagesOrganization => visit.can(.Edit, .Organization)
+        .SeesTrail => visit.can(.View, .Audit)
+    }
+}
+
+pub fn Visit.is_known(visit: Visit) -> bool { visit.who.actor != .Nobody }
+
+pub fn Visit.can(visit: Visit, action: access.Action, target: access.Target) -> bool { visit.who.can(action, target) }
+
+pub fn Visit.in_folder(visit: Visit, action: access.Action, folder_uid: str) -> bool { visit.can(action, visit.folder_target(folder_uid)) }
+
+pub fn Visit.on_board(visit: Visit, action: access.Action, board: dashboard.Dashboard) -> bool { visit.can(action, visit.board_target(board)) }
+
+pub fn Visit.on_rules_of(visit: Visit, action: access.Action, folder_uid: str) -> bool {
+    visit.can(action, .AlertRule { within: visit.path_to(folder_uid) })
+}
+
+pub fn Visit.may_query(visit: Visit, source_uid: str) -> bool {
+    visit.who.actor is .Link { .. } || visit.can(.Query, .Source { uid: source_uid.clone() })
+}
+
+pub fn Visit.folder_target(visit: Visit, uid: str) -> access.Target { .Folder { uid: uid.clone(), within: visit.path_to(uid) } }
+
+pub fn Visit.board_target(visit: Visit, board: dashboard.Dashboard) -> access.Target {
+    .Dashboard { uid: board.uid.clone(), within: visit.path_to(board.folder_uid) }
+}
+
+pub fn Visit.path_to(visit: Visit, folder_uid: str) -> Vec<str> {
+    access.folder_path(visit.parents, folder_uid) ?? [folder_uid.clone() for _ in 0..access.MOST_NESTED_FOLDERS + 1]
+}
+
+priv fn must(allowed: bool) fails { Problem } { if !allowed { fail .Forbidden } }
+
+priv fn from_access(refusal: access.Refusal) -> Problem {
+    match refusal {
+        .Denied => .Forbidden
+        .Missing => .Missing { what: "This account" }
+        .LastAdmin => .Invalid { reason: "at least one administrator must remain" }
+        .Conflict => .Invalid { reason: "someone else changed the accounts at the same time: try again" }
+        .Invalid { reason } => .Invalid { reason: reason.clone() }
+        .Broken { reason } => .Broken { reason: reason.clone() }
+    }
+}
+
+priv fn administer(visit: Visit, change: access.Change) -> u64 needs { access.Store, std.sys.Clock } fails { Problem } {
+    access.administer(visit.who.actor, change) catch { refusal => fail from_access(refusal) }
+}

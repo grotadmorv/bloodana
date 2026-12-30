@@ -1,0 +1,107 @@
+namespace web
+
+priv const MOST_NOTICES: u64 = 200
+
+priv fn import_form(visit: Visit) -> http.Response needs { dashboard.Store } fails { Problem } {
+    must(may_make_boards(visit))?
+    import_page(visit, 200, "", "")
+}
+
+priv fn import_page(visit: Visit, status: u16, text: str, reason: str) -> http.Response needs { dashboard.Store } {
+    let form = html"""
+        ${area("Dashboard JSON", "json", text, 20, help: "Paste a dashboard exported from Grafana or from Bloodana")}
+        <div class="actions"><button class="button main">Review</button></div>
+        """
+    let intro = html"<p class='quiet section'>In Grafana, open the dashboard, choose Export, then copy the JSON here. You will see what changes before anything is saved.</p>"
+    page_with(visit, status, Frame.of(.Dashboards, "Import"), html"${dashboard_tabs(visit, "/import")}${error_box(reason)}$intro${post_form(visit, "/import/review", form)}")
+}
+
+priv fn review_import(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway } fails { Problem } {
+    must(may_make_boards(visit))?
+    let text = visit.sent("json")
+    let read = read_import(text) catch { grafana.Invalid { reason } => return import_page(visit, 400, text, reason) }
+    review_page(visit, 200, text, read, "")
+}
+
+priv fn review_page(visit: Visit, status: u16, text: str, read: grafana.Imported, reason: str) -> http.Response needs { dashboard.Store, source.Gateway } {
+    let board = read.dashboard
+    let configs = source.Gateway.sources()
+    let maps: Vec<html.Html> = []
+    for at in 0..std.num.min(read.sources.len(), MOST_ROWS) {
+        let need = read.sources[at].clone()
+        maps.push(html"${hidden("from$at", need.uid)}${select(need_label(need), "to$at", source_choices(configs, ""), given(visit.sent("to$at"), best_source(configs, need), ""))}")
+    }
+    let constants: Vec<html.Html> = []
+    for at in 0..std.num.min(read.constants.len(), MOST_ROWS) {
+        let need = read.constants[at].clone()
+        constants.push(html"${hidden("name$at", need.name)}${input(if need.label.is_empty() { need.name } else { need.label }, "value$at", if visit.has_sent("value$at") { visit.sent("value$at") } else { need.value })}")
+    }
+    let sources = if maps.is_empty() { html.Html.empty() } else { html"<h2>Data sources</h2>$maps" }
+    let values = if constants.is_empty() { html.Html.empty() } else { html"<h2>Values</h2>$constants" }
+    let shared = if read.library_panels.is_empty() { html.Html.empty() } else { html"<p class='quiet'>${counted(read.library_panels.len(), "library panel")} will be saved too, unless the library already has them.</p>" }
+    let form = html"""
+        ${area_hidden("json", text)}${hidden("maps", "${maps.len()}")}${hidden("values", "${constants.len()}")}
+        ${input("Title", "title", given(visit.sent("title"), board.title, ""), required: true)}${select("Folder", "folder", writable_folders(visit), visit.sent("folder"))}
+        $sources$values$shared
+        <div class="actions"><button class="button main">Import ${counted(board.panels.len(), "panel")}</button>${link_button("Start again", "/import")}</div>
+        """
+    let frame = Frame { trail: [("Dashboards", "/dashboards"), ("Import", "/import")], ..Frame.of(.Dashboards, "Review ${board.title}") }
+    page_with(visit, status, frame, html"${error_box(reason)}${differences(read.notices)}<div class='narrow'>${post_form(visit, "/import", form)}</div>")
+}
+
+priv fn area_hidden(name: str, value: str) -> html.Html { html"<textarea name='$name' hidden>\n$value</textarea>" }
+
+priv fn differences(notices: [grafana.Notice]) -> html.Html {
+    if notices.is_empty() { return html"<p class='notice good'>Everything in this file is understood.</p>" }
+    let lines = [html"<li>${notices[at].text()}</li>" for at in 0..std.num.min(notices.len(), MOST_NOTICES)]
+    let more = if notices.len() > MOST_NOTICES { html"<p class='quiet'>And ${notices.len() - MOST_NOTICES} more.</p>" } else { html.Html.empty() }
+    html"<details class='fold section' open><summary>What will differ (${notices.len()})</summary><ul class='list'>$lines</ul>$more</details>"
+}
+
+priv fn need_label(need: grafana.SourceNeed) -> str {
+    if !need.label.is_empty() && need.label != need.uid { return need.label.clone() }
+    if need.uid.is_empty() { return "The default data source" }
+    if need.plugin.is_empty() { "Data source ${need.uid}" } else { "Data source ${need.uid} (${need.plugin})" }
+}
+
+priv fn best_source(configs: [source.Config], need: grafana.SourceNeed) -> str {
+    for config in configs { if config.uid == need.uid { return config.uid.clone() } }
+    for config in configs { if need.kind == .Some(config.kind) { return config.uid.clone() } }
+    default_source(configs)
+}
+
+priv fn save_import(visit: Visit) -> http.Response needs { access.Store, dashboard.Store, source.Gateway, std.sys.Clock } fails { Problem } {
+    must(may_make_boards(visit))?
+    let text = visit.sent("json")
+    let read = read_import(text) catch { grafana.Invalid { reason } => return import_page(visit, 400, text, reason) }
+    let sources: Map<str, str> = Map.new()
+    for at in 0..count_of(visit.form, "maps") { if !visit.sent("to$at").is_empty() { sources.insert(visit.sent("from$at"), visit.sent("to$at")) } }
+    let values: Map<str, str> = Map.new()
+    for at in 0..count_of(visit.form, "values") { values.insert(visit.sent("name$at"), visit.sent("value$at")) }
+    let connected = read.connect(sources, values)
+    let board = dashboard.Dashboard {
+        uid: free_board_uid(connected.uid), title: given(visit.sent("title"), connected.title, "Imported"), folder_uid: visit.sent("folder"), version: 0, editable: true, ..connected
+    }
+    must(visit.on_board(.Create, board))?
+    if !visit.can(.Edit, .LibraryPanels) { for panel in mut board.panels { panel.library_uid = "" } }
+    let saved = try { create_board(visit, board, "Import")? } catch {
+        Problem.Invalid { reason } => return review_page(visit, 400, text, read, reason)
+        other => fail other
+    }
+    keep_library(visit, grafana.Imported { dashboard: dashboard.Dashboard { panels: read.library_panels.clone(), ..read.dashboard }, ..read }.connect(sources, values).panels)?
+    done("/d/${saved.uid}", .Imported)
+}
+
+priv fn free_board_uid(wanted: str) -> str needs { dashboard.Store, std.sys.Clock } {
+    if !wanted.is_empty() && (try dashboard.Store.dashboard(wanted)) is .Err(.Missing { .. }) { return wanted.clone() }
+    random_uid("d")
+}
+
+priv fn keep_library(visit: Visit, panels: Vec<dashboard.Panel>) needs { dashboard.Store } fails { Problem } {
+    if !visit.can(.Edit, .LibraryPanels) { return }
+    let known = [panel.library_uid.clone() for panel in dashboard.Store.library_panels() ?? []]
+    for panel in panels {
+        if panel.library_uid.is_empty() || known.contains(panel.library_uid) { continue }
+        dashboard.Store.save_library_panel(panel) catch { failure => fail from_store(failure) }
+    }
+}

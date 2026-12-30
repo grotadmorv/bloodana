@@ -1,0 +1,179 @@
+namespace web
+
+priv fn form_in(page: str, action: str) -> Vec<(str, str)> {
+    let start = page.find("action='$action'") ?? page.len()
+    let end = page.find_from("</form>", start) ?? page.len()
+    [pair.clone() for pair in fields_in(page[start..end]) if pair.0 != "token"]
+}
+
+priv fn send_unchanged(caller: Caller, page: str, action: str) -> str needs { http.App } {
+    let form = form_in(body_of(see(caller, page)), action)
+    if form.is_empty() { return "no form at $page" }
+    form.push(("step", "save"))
+    let answer = send(caller, action, form)
+    if answer.status == 303 { "saved" } else { "$page ${answer.status}" }
+}
+
+priv fn rich_panel() -> dashboard.Panel fails { Problem } {
+    let panel = sample_board("one").panels[0].clone()
+    panel.queries[0].options.insert("note", "two\nlines")
+    panel.queries[0].legend = "{{job}}"
+    panel.queries.push(source.Query { operation: .Some(.Threshold { input: "A", condition: .Within { low: 0.123456789, high: 12_345.678 } }), ..source.Query.new("B", grafana.EXPRESSION_SOURCE, "") })
+    panel.queries.push(source.Query { operation: .Some(blank_operation("resample", "A")), hidden: true, ..source.Query.new("C", "", "") })
+    panel.transforms = [read_transform([], "t0", known.id)? for known in transform.Description.all()]
+    panel.style.unit = "suffix: beats"
+    panel.style.low = .Some(0.000_012_5)
+    panel.style.high = .Some(1_234.5)
+    panel.style.thresholds.steps = [display.Step { start: 1_500.25, color: .Red }]
+    panel.style.mappings = [display.Mapping { when: .Range { low: .None, high: .Some(0.05) }, text: .Some("Low, very"), color: .Some(.Blue) }, display.Mapping { when: .Special { kind: .NullOrNaN }, text: .None, color: .None }]
+    panel.overrides = [dashboard.Override { when: .Like { pattern: "a.*b" }, settings: pairs_map([("unit", "percent"), ("text", "one\ntwo")]) }]
+    panel.options.insert("unknown_thing", " kept as is ")
+    panel.links = [dashboard.Link { title: "Docs", url: "/docs", tags: [], keeps_time: true, keeps_variables: false, new_tab: true }]
+    panel.repeat = .Some(dashboard.Repeat { variable: "variable1", direction: .Vertical, most_per_row: 3 })
+    panel.time_from = "3h"
+    panel
+}
+
+priv fn rich_board() -> dashboard.Dashboard fails { Problem } {
+    let board = sample_board("one")
+    board.panels[0] = rich_panel()?
+    board.description = "Two\nlines"
+    board.tags = ["a", "b"]
+    board.refresh_ms = 90_000
+    let item = blank_variable(0)
+    item.current = ["one, two", "three"]
+    item.text = "one\\, two, three"
+    item.multi = true
+    board.variables = [item]
+    let query = source.Query { format: .Series, ..source.Query.new("X", "main", "speed") }
+    query.options.insert("tag_labels", "team")
+    board.annotations = [dashboard.AnnotationQuery { name: "Deploys", enabled: false, color: .Purple, query }]
+    board.links = [dashboard.Link { title: "Others", url: "", tags: ["a"], keeps_time: false, keeps_variables: true, new_tab: false }]
+    board
+}
+
+priv fn bare(board: dashboard.Dashboard) -> str {
+    dashboard.encode(dashboard.Dashboard { version: 0, updated_ms: 0, updated_by: "", message: "", panels: dashboard.settle(board.panels), ..board.clone() })
+}
+
+priv fn alone(panel: dashboard.Panel) -> str { dashboard.encode(dashboard.Dashboard { panels: [panel.clone()], ..dashboard.Dashboard.new("x", "x") }) }
+
+test "reading back an untouched panel form gives the same panel" {
+    let configs = [sample_config()]
+    for item in VISUALS {
+        let panel = dashboard.Panel { visual: item.0, ..rich_panel()? }
+        let known = fields_in(panel_fields(panel, configs, [blank_variable(0)]).as_str())
+        assert alone(read_panel(known, known, panel)?) == alone(panel)
+        assert alone(read_panel(completed([], known), known, panel)?) == alone(panel)
+    }
+}
+
+test "a missing field keeps its value, an empty one clears it, a moved row keeps its own" {
+    let panel = rich_panel()?
+    let known = fields_in(panel_fields(panel, [sample_config()], []).as_str())
+    let short = [pair.clone() for pair in known if pair.0 != "q0.source" && pair.0 != "unit" && pair.0 != "visual"]
+    let read = read_panel(completed(short, known), known, panel)?
+    assert read.queries[0].source_uid == "main"
+    assert read.style.unit == panel.style.unit
+    let cleared = [if pair.0 == "title" || pair.0 == "q0.source" { (pair.0.clone(), "") } else { pair.clone() } for pair in known]
+    let gone = read_panel(completed(cleared, known), known, panel)?
+    assert gone.title.is_empty()
+    assert gone.queries[0].source_uid.is_empty()
+    let one: Vec<(str, str)> = [("q", "1"), ("q0.ref", "C")]
+    let last = read_panel(completed(one, known), known, panel)?
+    assert last.queries.len() == 1
+    assert last.queries[0] == panel.queries[2]
+}
+
+test "opening a dashboard screen and saving it unchanged changes nothing" {
+    provide { House } {
+        let _ = dashboard.Store.save(rich_board()?, 0)?
+        let boss = admin()?
+        let before = bare(dashboard.Store.dashboard("one")?)
+        for tab in ["", "?tab=variables", "?tab=annotations", "?tab=links"] {
+            assert send_unchanged(boss, "/d/one/settings$tab", "/d/one/settings") == "saved"
+            assert bare(dashboard.Store.dashboard("one")?) == before
+        }
+        for path in ["/d/one/panels/1/edit", "/d/one/panels/2/edit", "/d/one/arrange"] {
+            assert send_unchanged(boss, path, path) == "saved"
+            assert bare(dashboard.Store.dashboard("one")?) == before
+        }
+        for path in ["/d/one/settings", "/d/one/panels/1/edit", "/d/one/arrange"] {
+            assert send(boss, path, [("step", "save"), ("based_on", "${dashboard.Store.dashboard("one")?.version}")]).status == 303
+            assert bare(dashboard.Store.dashboard("one")?) == before
+        }
+    }
+}
+
+test "saving a person, a team or the organization unchanged changes nothing" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        let _ = member("ed", .Editor)?
+        let ed = access.Store.directory()?.users[1].id
+        assert send(boss, "/admin/teams", [("id", "0"), ("name", "Night"), ("member", "$ed"), ("leader", "$ed")]).status == 303
+        assert send(boss, "/admin/accounts", [("id", "0"), ("name", "robot"), ("role", "Editor")]).status == 303
+        assert send(boss, "/admin/organization", [("organization", "Home"), ("strong", "on")]).status == 303
+        assert send(boss, "/d/one/public", [("step", "start")]).status == 303
+        assert send(boss, "/d/one/permissions", [("r", "1"), ("r0.who", "user $ed"), ("r0.level", "Edit"), ("step", "save")]).status == 303
+        let before = access.Store.directory()?
+        let team = before.teams[0].id
+        for pair in [("/admin?edit=$ed", "/admin/people"), ("/admin/teams?edit=$team", "/admin/teams"), ("/admin/organization", "/admin/organization"), ("/d/one/share", "/d/one/public"), ("/d/one/permissions", "/d/one/permissions")] {
+            assert send_unchanged(boss, pair.0, pair.1) == "saved"
+        }
+        for pair in [("/admin/people", "$ed"), ("/admin/teams", "$team"), ("/admin/organization", ""), ("/admin/accounts", "${before.accounts[0].id}"), ("/d/one/public", ""), ("/d/one/permissions", "")] {
+            assert "${pair.0} ${send(boss, pair.0, [("id", pair.1.clone()), ("step", "save")]).status}" == "${pair.0} 303"
+        }
+        let now = access.Store.directory()?
+        assert now.users == before.users
+        assert now.teams == before.teams
+        assert now.accounts == before.accounts
+        assert now.settings == before.settings
+        assert now.links == before.links
+        assert now.rules(.Dashboard { uid: "one" }) == before.rules(.Dashboard { uid: "one" })
+    }
+}
+
+test "saving a source or an alert screen unchanged changes nothing" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        Connections.save(source.Config { user: "u", options: pairs_map([("headers", "a\nb")]), ..sample_config() })?
+        let config = Connections.all()[0].clone()
+        assert send(boss, "/alerts/contacts", slack("Team", HOOK)).status == 303
+        assert send(boss, "/alerts/timings", [("name", "Nights"), ("minutes", "22:00-24:00, 00:00-06:00"), ("weekdays", "1..5"), ("zone", "UTC")]).status == 303
+        let policy = alerting.Policy.root("Team")
+        policy.children = [alerting.Policy { continues: true, mute: ["Nights"], wait_ms: .Some(45_000), ..alerting.Policy.new([alerting.Matcher.parse("team=~web|api")?]) }]
+        watch.Board.change(.SetPolicy { policy }, 0)?
+        assert send(boss, "/alerts/rules", rule_form("save")).status == 303
+        let before = watch.Board.read()
+        let uid = before.rule_views()[0].rule.uid.clone()
+        for pair in [("/alerts/contacts/Team", "/alerts/contacts"), ("/alerts/timings?name=Nights", "/alerts/timings"), ("/alerts/policies", "/alerts/policies"), ("/alerts/rules/$uid", "/alerts/rules")] {
+            assert send_unchanged(boss, pair.0, pair.1) == "saved"
+        }
+        assert send_unchanged(boss, "/connections/main", "/connections") == "/connections/main 200"
+        for pair in [("/alerts/contacts", "was", "Team"), ("/alerts/timings", "was", "Nights"), ("/alerts/policies", "x", ""), ("/alerts/rules", "uid", uid), ("/connections", "uid", "main")] {
+            let status = send(boss, pair.0, [(pair.1.clone(), pair.2.clone()), ("step", "save")]).status
+            assert "${pair.0} ${status < 400}" == "${pair.0} true"
+        }
+        assert Connections.all()[0] == config
+        let now = watch.Board.read()
+        assert now.setup.contacts == before.setup.contacts
+        assert now.setup.timings == before.setup.timings
+        assert now.setup.policy == before.setup.policy
+        assert now.rule_views()[0].rule == before.rule_views()[0].rule
+    }
+}
+
+priv fn pairs_map(pairs: [(str, str)]) -> Map<str, str> {
+    let map: Map<str, str> = Map.new()
+    for pair in pairs { map.insert(pair.0.clone(), pair.1.clone()) }
+    map
+}
+
+test "a choice reads as plain words" {
+    assert plain_words("LastNotNull") == "Last not null"
+    assert plain_words("table_right") == "Table right"
+    assert plain_words("arc") == "Arc"
+    assert plain_words("") == ""
+}

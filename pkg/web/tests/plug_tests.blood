@@ -1,0 +1,125 @@
+namespace web
+
+priv const FOREIGN: str = r#"{"title":"Shop from elsewhere","uid":"shop","schemaVersion":39,"unknownThing":true,
+"__inputs":[{"name":"DS_MAIN","label":"Metrics of the shop","type":"datasource","pluginId":"prometheus"},{"name":"VAR_JOB","label":"Job","type":"constant","value":"api"}],
+"annotations":{"list":[{"name":"Deploys","enable":true,"datasource":{"type":"grafana","uid":"-- Grafana --"},"target":{"tags":["deploy"],"matchAny":true,"type":"tags"}}]},
+"panels":[{"id":7,"type":"timeseries","title":"Orders","maxDataPoints":50,"interval":"5m","datasource":{"type":"prometheus","uid":"${DS_MAIN}"},"gridPos":{"x":0,"y":0,"w":12,"h":8},"targets":[{"refId":"A","expr":"orders{job=\"${VAR_JOB}\"}"}]}]}"#
+
+test "a dashboard from Grafana is reviewed, connected and saved" {
+    provide { House } {
+        let boss = admin()?
+        let review = body_of(send(boss, "/import/review", [("json", FOREIGN.clone())]))
+        for word in ["Metrics of the shop", "What will differ", "unknownThing", "Job", "Import 1 panel<"] { assert "$word ${review.contains(word)}" == "$word true" }
+        let answers: Vec<(str, str)> = [
+            ("json", FOREIGN.clone()), ("title", "Shop"), ("folder", ""), ("maps", "1"), ("from0", "$${DS_MAIN}"), ("to0", "main"), ("values", "1"), ("name0", "VAR_JOB"), ("value0", "web")
+        ]
+        assert goes_to(send(boss, "/import", answers)).starts_with("/d/shop")
+        let board = dashboard.Store.dashboard("shop")?
+        assert board.title == "Shop"
+        assert board.panels[0].queries[0].source_uid == "main"
+        assert board.panels[0].queries[0].text == "orders{job=\"web\"}"
+        assert see(boss, "/d/shop").status == 200
+        assert goes_to(send(boss, "/import", answers)).starts_with("/d/d")
+        let export = body_of(see(boss, "/d/shop/json?as=grafana"))
+        assert export.contains("schemaVersion")
+        let eve = member("eve", .Viewer)?
+        assert send(eve, "/import/review", [("json", FOREIGN.clone())]).status == 403
+        assert send(eve, "/import", answers).status == 403
+        assert !body_of(see(eve, "/dashboards")).contains("href='/import'")
+    }
+}
+
+test "the options kept by the importer drive the queries" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        let visit = blank_visit()
+        let panel = dashboard.Panel.new(1, "", .TimeSeries, dashboard.Place { x: 0, y: 0, w: 12, h: 8 })
+        let range = window.TimeRange { from_ms: 0, to_ms: window.HOUR }
+        panel.options.insert("max_points", "50")
+        panel.options.insert("min_interval", "5m")
+        let request = request_of(visit, panel, range)
+        assert request.max_points == 50
+        assert request.interval_ms == 5 * window.MINUTE
+        panel.options.insert("max_points", "99999999")
+        assert request_of(visit, panel, range).max_points == MOST_POINTS
+        assert send(boss, "/d/one/annotations", [("text", "Release 5"), ("tags", "deploy"), ("at", "now")]).status == 303
+        let other = sample_board("two")
+        let query = source.Query.new("Anno", grafana.OWN_SOURCE, "")
+        query.options.insert("tags", "deploy, other")
+        other.annotations = [dashboard.AnnotationQuery { name: "Deploys", enabled: true, color: .Blue, query }]
+        let first = dashboard.Store.save(other, 0)?
+        assert !body_of(see(boss, "/d/two")).contains("Release 5")
+        other.annotations[0].query.options.insert("match_any", "true")
+        let _ = dashboard.Store.save(other, first.version)?
+        assert body_of(see(boss, "/d/two")).contains("Release 5")
+    }
+}
+
+test "an event may take its time from the value and its tags from the labels" {
+    let asked = blank_annotation_query([])
+    asked.query.options.insert("value_is_time", "true")
+    asked.query.options.insert("tag_labels", "team")
+    asked.query.options.insert("title", "Out by {{team}}")
+    let value = frame.Field.new(frame.VALUE, .Number, [.Number { value: 500.0 }, .Number { value: 500.0 }, .Number { value: 0.0 }])
+    value.labels = frame.Labels.from_pairs([("team", "web")])
+    let table = frame.Table.new("A", [frame.Field.new(frame.TIME, .Time, [.Time { ms: 1 }, .Time { ms: 2 }, .Time { ms: 3 }]), value])
+    let notes: Vec<dashboard.Annotation> = []
+    add_found(mut notes, asked, table, window.TimeRange { from_ms: 0, to_ms: 1_000 })
+    assert notes.len() == 1
+    assert notes[0].from_ms == 500
+    assert notes[0].text == "Out by web"
+    assert notes[0].tags.contains("web")
+}
+
+test "lists show dashboards, alerts, annotations and news a person may see" {
+    provide { House } {
+        let boss = admin()?
+        let board = sample_board("one")
+        let kinds: Vec<dashboard.Visual> = [.DashboardList, .AlertList, .AnnotationList, .News, .Text, .Table, .Logs, .Geomap, .Traces, .NodeGraph, .FlameGraph, .Canvas]
+        board.panels = [dashboard.Panel.new(at + 1, "P$at", kinds[at], dashboard.Place { x: 0, y: at.to_i64() * 4, w: 12, h: 4 }) for at in 0..kinds.len()]
+        board.panels[3].options.insert("feed_url", "https://news.example.com/feed")
+        board.panels[4].options.insert("content", "Hello **bold** <script>alert(1)</script>")
+        let _ = dashboard.Store.save(board, 0)?
+        let before = body_of(see(boss, "/d/one"))
+        assert before.contains("Star a dashboard to keep it here")
+        assert before.contains("First &amp; best")
+        assert before.contains("<strong>bold</strong>")
+        assert !before.contains("<script")
+        let starred = send(boss, "/d/one/star", [])
+        assert starred.status == 303
+        let fan = Caller { cookies: "${boss.cookies}; ${cookie_from(starred, STARS_COOKIE)}", token: boss.token.clone() }
+        assert !body_of(see(fan, "/d/one")).contains("Star a dashboard to keep it here")
+        assert body_of(see(fan, "/d/one")).contains("Remove the star")
+    }
+}
+
+test "a feed that cannot be read says so" {
+    provide { House } {
+        let boss = admin()?
+        let board = sample_board("one")
+        board.panels = [dashboard.Panel.new(1, "News", .News, dashboard.Place { x: 0, y: 0, w: 12, h: 4 })]
+        board.panels[0].options.insert("feed_url", "http://127.0.0.1/admin")
+        let _ = dashboard.Store.save(board, 0)?
+        assert body_of(see(boss, "/d/one")).contains("private addresses are not allowed here")
+    }
+}
+
+test "inline styles are allowed only on a page that needs them" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        assert !(see(boss, "/").header("content-security-policy") ?? "").contains("unsafe")
+        assert !(protect(http.Response.html(200, html"<p>style=</p>"), "n").header("content-security-policy") ?? "").contains("unsafe")
+        let painted = protect(http.Response.html(200, html.Html.raw_trusted("<td style=\"color:red\">1</td>")), "n").header("content-security-policy") ?? ""
+        assert painted.contains("style-src-attr 'unsafe-inline'")
+        assert !painted.contains("script")
+    }
+}
+
+priv fn blank_visit() -> Visit {
+    Visit {
+        page: .Home, path: "/", slots: [], query: [], form: [], who: nobody(), person: Person { id: 0, login: "", name: "" }, parents: Map.new(), token: "", nonce: ""
+        session: "", address: "", agent: "", now_ms: 0, screen: 0, stars: [], offset_minutes: 0, zone: "UTC", site_url: ""
+    }
+}

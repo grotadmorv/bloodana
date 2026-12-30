@@ -12,22 +12,24 @@ priv fn save_settings(visit: Visit) -> http.Response needs { dashboard.Store, so
     let step = read_step(visit.sent("step"))
     let next = board.clone()
     let trouble = ""
+    let known = fields_in(settings_fields(visit, board, tab).as_str())
+    let form = completed(visit.form, known)
     match tab {
         "variables" => {
-            next.variables = rearranged(read_variables(visit.form), step, "v")
+            next.variables = rearranged(reused(form, known, "v", board.variables, read_variables(form)), step, "v")
             if step.verb == "add" { next.variables.push(blank_variable(next.variables.len())) }
             trouble = variables_trouble(next.variables)
         }
         "annotations" => {
-            next.annotations = rearranged(read_annotation_queries(visit.form), step, "a")
+            next.annotations = rearranged(reused(form, known, "a", board.annotations, read_annotation_queries(form, board.annotations)), step, "a")
             if step.verb == "add" { next.annotations.push(blank_annotation_query(source.Gateway.sources())) }
         }
         "links" => {
-            next.links = rearranged(read_links(visit.form)?, step, "l")
+            next.links = rearranged(reused(form, known, "l", board.links, read_links(form)?), step, "l")
             if step.verb == "add" { next.links.push(blank_link()) }
         }
         _ => {
-            read_general(visit, mut next)
+            read_general(form, mut next)
             trouble = general_trouble(next, visit.now_ms)
         }
     }
@@ -47,8 +49,7 @@ priv fn allow_move(visit: Visit, old: dashboard.Dashboard, next: dashboard.Dashb
     must(visit.who.directory.can_move(visit.who.actor, visit.board_target(old), visit.folder_target(next.folder_uid)))?
 }
 
-priv fn read_general(visit: Visit, mut board: dashboard.Dashboard) {
-    let form = visit.form
+priv fn read_general(form: [(str, str)], mut board: dashboard.Dashboard) {
     board.title = value_of(form, "title").trim()
     board.description = value_of(form, "description").trim()
     board.folder_uid = value_of(form, "folder")
@@ -73,17 +74,21 @@ priv fn settings_page(visit: Visit, status: u16, board: dashboard.Dashboard, tab
     let path = "/d/${board.uid}/settings"
     let items: Vec<(str, str)> = [("General", path.clone()), ("Variables", "$path?tab=variables"), ("Annotations", "$path?tab=annotations"), ("Links", "$path?tab=links")]
     let current = if tab.is_empty() || tab == "general" { path.clone() } else { "$path?tab=$tab" }
-    let fields = match tab {
-        "variables" => html"<p class='quiet'>A variable is a menu at the top of the dashboard. Queries and titles use its value.</p>${variable_rows(board.variables, source.Gateway.sources())}"
-        "annotations" => html"<p class='quiet'>Each query adds its answers to the annotations of this dashboard.</p>${annotation_rows(board.annotations, source.Gateway.sources())}"
-        "links" => html"<p class='quiet'>Links appear next to the time range.</p>${link_rows(board.links, true)}"
-        _ => general_fields(visit, board)
-    }
+    let fields = settings_fields(visit, board, tab)
     let form = html"""
         ${hidden("tab", tab)}${hidden("based_on", "$based_on")}$fields
         <div class="actions">${submit("Save", "save", "main")}${link_button("Cancel", "/d/${board.uid}")}</div>
         """
     page_with(visit, status, board_frame(board, "Settings"), html"${tabs("Settings", items, current)}${error_box(reason)}${post_form(visit, path, form)}")
+}
+
+priv fn settings_fields(visit: Visit, board: dashboard.Dashboard, tab: str) -> html.Html needs { dashboard.Store, source.Gateway } {
+    match tab {
+        "variables" => html"<p class='quiet'>A variable is a menu at the top of the dashboard. Queries and titles use its value.</p>${variable_rows(board.variables, source.Gateway.sources())}"
+        "annotations" => html"<p class='quiet'>Each query adds its answers to the annotations of this dashboard.</p>${annotation_rows(board.annotations, source.Gateway.sources())}"
+        "links" => html"<p class='quiet'>Links appear next to the time range.</p>${link_rows(board.links, true)}"
+        _ => general_fields(visit, board)
+    }
 }
 
 priv fn folder_choices(visit: Visit) -> Vec<Choice> needs { dashboard.Store } {

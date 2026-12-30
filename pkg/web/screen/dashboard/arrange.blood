@@ -17,7 +17,9 @@ priv fn save_arrangement(visit: Visit) -> http.Response needs { dashboard.Store 
     let board = open_board(visit, .Edit)?
     let based_on = std.num.parse_u64(visit.sent("based_on")) ?? 0
     let step = visit.sent("step")
-    let moved = dashboard.settle([placed_as_sent(panel, visit.form, step) for panel in board.panels])
+    let shown = [arrange_row(panel) for panel in dashboard.settle(board.panels)]
+    let form = visit.over(html"$shown").form
+    let moved = dashboard.settle([placed_as_sent(panel, form, step) for panel in board.panels])
     if step != "save" { return arrange_page(visit, 200, board, moved, "", based_on) }
     let next = dashboard.Dashboard { panels: moved.clone(), ..board.clone() }
     try { let _ = save_board(visit, next, based_on, "Arrange panels")? } catch {
@@ -35,7 +37,7 @@ priv fn placed_as_sent(panel: dashboard.Panel, form: [(str, str)], step: str) ->
         w: whole(form, "$name.w", old.w, 1, 24), h: whole(form, "$name.h", old.h, 1, TALLEST)
     }
     if step.ends_with("-${panel.id}") { place = nudged(place, step[0..step.find("-") ?? 0].clone()) }
-    dashboard.Panel { place: place.inside(), title: if form.is_empty() { panel.title.clone() } else { given(value_of(form, "$name.title"), panel.title, "") }, ..panel.clone() }
+    dashboard.Panel { place: place.inside(), title: if value_of(form, "$name.title") == panel.title.trim() { panel.title.clone() } else { value_of(form, "$name.title").trim() }, ..panel.clone() }
 }
 
 priv fn nudged(place: dashboard.Place, way: str) -> dashboard.Place {

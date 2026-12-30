@@ -21,7 +21,7 @@ priv const FEED_COLUMNS: [str; 4] = ["title", "link", "published", "summary"]
 priv fn read_article(text: str) -> Vec<str> {
     let link = first_tag(text, ["link"])
     [
-        first_tag(text, ["title"]), if link.is_empty() { attribute_in(text, "<link", "href") } else { link }
+        first_tag(text, ["title"]), if link.is_empty() { html_attribute(text, "href") } else { link }
         first_tag(text, ["pubDate", "published", "updated", "dc:date"]), first_tag(text, ["description", "summary", "content"])
     ]
 }
@@ -37,19 +37,6 @@ priv fn first_tag(text: str, names: [str]) -> str {
             if held.starts_with("<![CDATA[") && held.ends_with("]]>") { return held[9..held.len() - 3].clone() }
             return html.decode_entities(held)
         }
-    }
-    ""
-}
-
-priv fn attribute_in(text: str, tag: str, name: str) -> str {
-    let start = text.find(tag) ?? text.len()
-    let close = text.find_from(">", start) ?? text.len()
-    for quote in ["\"", "'"] {
-        let opening = " $name=$quote"
-        let from = text.find_from(opening, start) ?? text.len()
-        if from >= close { continue }
-        let end = text.find_from(quote, from + opening.len()) ?? text.len()
-        return html.decode_entities(text[from + opening.len()..end].clone())
     }
     ""
 }

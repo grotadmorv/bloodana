@@ -1,6 +1,6 @@
 namespace web
 
-priv fn read_panel(form: [(str, str)], kept: dashboard.Panel) -> dashboard.Panel fails { Problem } {
+priv fn read_panel(form: [(str, str)], known: [(str, str)], kept: dashboard.Panel) -> dashboard.Panel fails { Problem } {
     let time_from = value_of(form, "time_from").trim()
     let time_shift = value_of(form, "time_shift").trim()
     for pair in [("time_from", time_from.clone()), ("time_shift", time_shift.clone())] {
@@ -13,20 +13,22 @@ priv fn read_panel(form: [(str, str)], kept: dashboard.Panel) -> dashboard.Panel
             most_per_row: whole(form, "repeat_most", 4, 1, 24)
         })
     }
+    let style = read_style(form)?
+    style.mappings = reused(form, known, "m", kept.style.mappings, style.mappings)
     dashboard.Panel {
         title: value_of(form, "title").trim(), description: value_of(form, "description").trim()
-        visual: picked(dashboard.Visual.from_name(value_of(form, "visual")), "the visualization")?
-        queries: read_queries(form, kept.queries)?, transforms: read_transforms(form)?, style: read_style(form)?
-        overrides: read_overrides(form), options: read_options(form, kept.options), links: read_links(form)?
+        visual: if has_field(form, "visual") { picked(dashboard.Visual.from_name(value_of(form, "visual")), "the visualization")? } else { kept.visual }
+        queries: read_queries(form, kept.queries)?, transforms: reused(form, known, "t", kept.transforms, read_transforms(form)?), style
+        overrides: reused(form, known, "o", kept.overrides, read_overrides(form, kept.overrides)), options: read_options(form, kept), links: reused(form, known, "l", kept.links, read_links(form)?)
         repeat, time_from, time_shift, transparent: is_on(form, "transparent"), ..kept.clone()
     }
 }
 
-priv fn read_gently(form: [(str, str)], kept: dashboard.Panel) -> (dashboard.Panel, Vec<str>) fails { Problem } {
+priv fn read_gently(form: [(str, str)], known: [(str, str)], kept: dashboard.Panel) -> (dashboard.Panel, Vec<str>) fails { Problem } {
     let fields = form.to_vec()
     let reasons: Vec<str> = []
     while reasons.len() < 50 {
-        let read = try read_panel(fields, kept)
+        let read = try read_panel(fields, known, kept)
         match read {
             .Ok(panel) => return (panel, reasons)
             .Err(.Wrong { field, reason }) => {

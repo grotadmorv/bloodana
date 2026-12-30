@@ -10,9 +10,11 @@ priv fn change_panel(visit: Visit) -> http.Response needs { Reach } fails { Prob
     let board = open_board(visit, .Edit)?
     let kept = open_panel(visit, board)?
     let based_on = std.num.parse_u64(visit.sent("based_on")) ?? 0
-    let (read, wrong) = read_gently(visit.form, kept)?
+    let known = fields_in(panel_fields(kept, source.Gateway.sources(), board.variables).as_str())
+    let form = completed(visit.form, known)
+    let (read, wrong) = read_gently(form, known, kept)?
     if !wrong.is_empty() { return editor_page(visit, 400, board, read, std.text.join(wrong, ". "), based_on) }
-    let panel = stepped(read, visit.form, source.Gateway.sources())?
+    let panel = stepped(read, form, source.Gateway.sources())?
     if visit.sent("step") == "library" { return keep_in_library(visit, board, panel)? }
     if visit.sent("step") != "save" { return editor_page(visit, 200, board, panel, "", based_on) }
     let next = with_panel(board, panel)

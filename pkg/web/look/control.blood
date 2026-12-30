@@ -37,7 +37,7 @@ priv fn select(label: str, name: str, choices: [Choice], current: str, extra: Ex
 }
 
 priv fn select_many(label: str, name: str, choices: [Choice], current: Vec<str>, extra: Extra = Extra {}) -> html.Html {
-    wrapped(label, name, extra.help, select_box(name, "multiple size='4'", choices, current))
+    wrapped(label, name, extra.help, html"${select_box(name, "multiple size='4'", choices, current)}${hidden(name, "")}")
 }
 
 priv fn select_box(name: str, traits: str, choices: [Choice], current: Vec<str>) -> html.Html {
@@ -51,7 +51,7 @@ priv fn choice_items(choices: [Choice], current: Vec<str>) -> Vec<html.Html> {
 
 priv fn check(label: str, name: str, on: bool, extra: Extra = Extra {}) -> html.Html {
     let hint = if extra.help.is_empty() { html.Html.empty() } else { html"<small>${extra.help}</small>" }
-    html"<div class='check'><label><input type='checkbox' name='$name' value='on' ${html.flag("checked", on)}> $label</label>$hint</div>"
+    html"<div class='check'><label><input type='checkbox' name='$name' value='on' ${html.flag("checked", on)}> $label</label>${hidden(name, "")}$hint</div>"
 }
 
 priv fn hidden(name: str, value: str) -> html.Html { html"<input type='hidden' name='$name' value='$value'>" }

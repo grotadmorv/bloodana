@@ -27,7 +27,7 @@ test "a source is connected, tested, kept secret and removed" {
 test "a source with a wrong address is refused" {
     provide { House } {
         let boss = admin()?
-        for url in ["", "ftp://x", "file:///etc/passwd", "http://me:word@host"] {
+        for url in ["", "ftp://x", "file:/etc/passwd", "http://me:word@host"] {
             assert send(boss, "/connections", [("kind", "prometheus"), ("name", "P"), ("url", url.clone())]).status == 400
         }
         assert send(boss, "/connections", [("kind", "unknown"), ("name", "P")]).status == 400

@@ -12,7 +12,7 @@ priv fn save_policies(visit: Visit) -> http.Response needs { watch.Board } fails
         change_alerts(visit, .ResetPolicy)?
         return done("/alerts/policies", .Saved)
     }
-    let form = visit.form
+    let form = visit.over(policy_tree(watch.Board.read().setup.policy)).form
     let read = try { read_policy(form, "r", 0)? } catch {
         Problem.Invalid { reason } | Problem.Wrong { reason, .. } => return policy_page(visit, 400, watch.Board.read().setup.policy, reason)
         other => fail other
@@ -60,17 +60,21 @@ priv fn some_duration(form: [(str, str)], name: str, label: str) -> Option<i64> 
 }
 
 priv fn policy_page(visit: Visit, status: u16, root: alerting.Policy, reason: str) -> http.Response needs { watch.Board } {
-    let setup = watch.Board.read().setup
-    let contacts: Vec<Choice> = [choice("", "Same as above")]
-    for point in setup.contacts { contacts.push(choice(point.name, point.name)) }
-    let timings = commas([timing.name.clone() for timing in setup.timings])
     let form = html"""
         <button class="skip" name="step" value="preview" tabindex="-1" aria-hidden="true">Preview</button>
-        <ul class="tree">${policy_node(root, "r", contacts, timings, 0)}</ul>
+        <ul class="tree">${policy_tree(root)}</ul>
         <div class="actions">${submit("Save", "save", "main")}${link_button("Cancel", "/alerts/policies")}${submit("Start again from one contact", "reset", "risk")}</div>
         """
     let intro = html"<p class='quiet section'>An alert starts at the top and goes down to the first branch whose conditions it meets. That branch decides who is told, and how often.</p>"
     page_with(visit, status, alert_frame("Routing"), html"${alert_tabs(visit, "/alerts/policies")}${error_box(reason)}$intro${post_form(visit, "/alerts/policies", form)}")
+}
+
+priv fn policy_tree(root: alerting.Policy) -> html.Html needs { watch.Board } {
+    let setup = watch.Board.read().setup
+    let contacts: Vec<Choice> = [choice("", "Same as above")]
+    for point in setup.contacts { contacts.push(choice(point.name, point.name)) }
+    let timings = commas([timing.name.clone() for timing in setup.timings])
+    policy_node(root, "r", contacts, timings, 0)
 }
 
 priv fn policy_node(policy: alerting.Policy, name: str, contacts: [Choice], timings: str, depth: u64) -> html.Html {

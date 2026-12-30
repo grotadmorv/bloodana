@@ -6,22 +6,32 @@ priv fn timing_list(visit: Visit, status: u16, reason: str) -> http.Response nee
     let timings = watch.Board.read().setup.timings
     let items = [timing_item(visit, timing) for timing in timings]
     let list = if items.is_empty() { html"<p class='quiet section'>No timing yet. A timing names some hours, for example nights or weekends. The routing can stop messages during it.</p>" } else { html"<ul class='list section'>$items</ul>" }
-    let asked = visit.asked("name")
-    let chosen = alerting.Timing { name: "", intervals: [] }
-    for timing in timings { if timing.name == asked { chosen = timing.clone() } }
-    let interval = if chosen.intervals.is_empty() { alerting.Interval.always() } else { chosen.intervals[0].clone() }
+    let was = if visit.has_sent("was") { visit.sent("was") } else { visit.asked("name") }
     let form = html"""
-        ${hidden("was", if visit.has_sent("was") { visit.sent("was") } else { chosen.name })}
-        ${input("Name", "name", if visit.has_sent("name") { visit.sent("name") } else { chosen.name }, required: true)}
-        ${input("Hours", "minutes", if visit.has_sent("minutes") { visit.sent("minutes") } else { hours_text(interval.minutes) }, help: "For example 18:00-24:00, 00:00-08:00. Empty: all day")}
-        <div class="row">${input("Days of the week", "weekdays", if visit.has_sent("weekdays") { visit.sent("weekdays") } else { spans_text(interval.weekdays) }, help: "1 is Monday, for example 6-7")}
-        ${input("Days of the month", "days", if visit.has_sent("days") { visit.sent("days") } else { spans_text(interval.days) }, help: "1-31. -1 is the last day")}</div>
-        <div class="row">${input("Months", "months", if visit.has_sent("months") { visit.sent("months") } else { spans_text(interval.months) }, help: "1-12")}
-        ${input("Years", "years", if visit.has_sent("years") { visit.sent("years") } else { spans_text(interval.years) })}
-        ${input("Time zone", "zone", if visit.has_sent("zone") { visit.sent("zone") } else { zone_text(interval, visit) }, help: "For example Europe/Paris or UTC")}</div>
+        ${hidden("was", was)}${timing_fields(visit, known_timing(timings, was))}
         <div class="actions"><button class="button main">Save</button></div>
         """
-    page_with(visit, status, alert_frame("Timings"), html"${alert_tabs(visit, "/alerts/timings")}${error_box(reason)}$list<section class='section narrow'><h2>${if asked.is_empty() { "New timing" } else { "Edit $asked" }}</h2>${post_form(visit, "/alerts/timings", form)}</section>")
+    page_with(visit, status, alert_frame("Timings"), html"${alert_tabs(visit, "/alerts/timings")}${error_box(reason)}$list<section class='section narrow'><h2>${if was.is_empty() { "New timing" } else { "Edit $was" }}</h2>${post_form(visit, "/alerts/timings", form)}</section>")
+}
+
+priv fn known_timing(timings: [alerting.Timing], name: str) -> alerting.Timing {
+    for timing in timings { if timing.name == name && !name.is_empty() { return timing.clone() } }
+    alerting.Timing { name: "", intervals: [] }
+}
+
+priv fn typed_or(visit: Visit, name: str, stored: str) -> str { if visit.has_sent(name) { visit.sent(name) } else { stored.clone() } }
+
+priv fn timing_fields(visit: Visit, chosen: alerting.Timing) -> html.Html {
+    let interval = if chosen.intervals.is_empty() { alerting.Interval.always() } else { chosen.intervals[0].clone() }
+    html"""
+        ${input("Name", "name", typed_or(visit, "name", chosen.name), required: true)}
+        ${input("Hours", "minutes", typed_or(visit, "minutes", hours_text(interval.minutes)), help: "For example 18:00-24:00, 00:00-08:00. Empty: all day")}
+        <div class="row">${input("Days of the week", "weekdays", typed_or(visit, "weekdays", spans_text(interval.weekdays)), help: "1 is Monday, for example 6-7")}
+        ${input("Days of the month", "days", typed_or(visit, "days", spans_text(interval.days)), help: "1-31. -1 is the last day")}</div>
+        <div class="row">${input("Months", "months", typed_or(visit, "months", spans_text(interval.months)), help: "1-12")}
+        ${input("Years", "years", typed_or(visit, "years", spans_text(interval.years)))}
+        ${input("Time zone", "zone", typed_or(visit, "zone", zone_text(interval, visit)), help: "For example Europe/Paris or UTC")}</div>
+        """
 }
 
 priv fn timing_item(visit: Visit, timing: alerting.Timing) -> html.Html {
@@ -113,14 +123,17 @@ priv fn read_timing(visit: Visit) -> alerting.Timing needs { window.Zones } fail
     alerting.Timing { name, intervals: [interval] }
 }
 
-priv fn save_timing(visit: Visit) -> http.Response needs { watch.Board, window.Zones } fails { Problem } {
+priv fn save_timing(sent: Visit) -> http.Response needs { watch.Board, window.Zones } fails { Problem } {
+    let kept = known_timing(watch.Board.read().setup.timings, sent.sent("was"))
+    let visit = sent.over(timing_fields(sent, kept))
     let timing = try { read_timing(visit)? } catch {
         Problem.Invalid { reason } => return timing_list(visit, 400, reason)
         other => fail other
     }
-    for old in watch.Board.read().setup.timings {
-        if old.name == visit.sent("was") { for at in 1..std.num.max(old.intervals.len(), 1) { timing.intervals.push(old.intervals[at].clone()) } }
+    if !kept.intervals.is_empty() && fields_in(timing_fields(visit, kept).as_str()) == fields_in(timing_fields(Visit { form: [], ..visit.clone() }, kept).as_str()) {
+        timing.intervals[0] = kept.intervals[0].clone()
     }
+    for at in 1..std.num.max(kept.intervals.len(), 1) { timing.intervals.push(kept.intervals[at].clone()) }
     let was: Option<str> = if visit.sent("was").is_empty() { .None } else { .Some(visit.sent("was")) }
     change_alerts(visit, .SaveTiming { timing: timing.clone(), was }) catch { problem => return timing_list(visit, 400, problem.explain().advice) }
     done("/alerts/timings", .Saved)

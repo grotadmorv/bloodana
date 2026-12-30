@@ -36,15 +36,21 @@ priv fn public_link_form(visit: Visit, board: dashboard.Dashboard, path: str) ->
         return html"<section class='section'>$about${post_button(visit, "$path/public", "Make a public link", "", [("step", "start")])}</section>"
     }
     let form = html"""
-        ${check("Let visitors choose the time range", "picks_time", link.picks_time)}
-        ${check("Show annotations", "annotations", link.shows_annotations)}
-        ${check("Pause the link", "paused", link.paused)}
+        ${link_fields(link)}
         <div class="actions"><button class="button">Save</button></div>
         """
     html"""
         <section class="section">$about${input("Address", "public", "/public/${link.token}")}
         ${post_form(visit, "$path/public", form)}
         ${post_button(visit, "$path/public", "Remove the link", "risk", [("step", "stop")])}</section>
+        """
+}
+
+priv fn link_fields(link: access.PublicLink) -> html.Html {
+    html"""
+        ${check("Let visitors choose the time range", "picks_time", link.picks_time)}
+        ${check("Show annotations", "annotations", link.shows_annotations)}
+        ${check("Pause the link", "paused", link.paused)}
         """
 }
 

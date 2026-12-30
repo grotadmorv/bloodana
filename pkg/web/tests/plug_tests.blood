@@ -48,7 +48,7 @@ test "the options kept by the importer drive the queries" {
         let query = source.Query.new("Anno", grafana.OWN_SOURCE, "")
         query.options.insert("tags", "deploy, other")
         other.annotations = [dashboard.AnnotationQuery { name: "Deploys", enabled: true, color: .Blue, query }]
-        let first = dashboard.Store.save(other.clone(), 0)?
+        let first = dashboard.Store.save(other, 0)?
         assert !body_of(see(boss, "/d/two")).contains("Release 5")
         other.annotations[0].query.options.insert("match_any", "true")
         let _ = dashboard.Store.save(other, first.version)?

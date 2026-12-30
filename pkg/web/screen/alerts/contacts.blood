@@ -34,18 +34,21 @@ priv fn edit_contact(visit: Visit) -> http.Response needs { watch.Board, std.sys
 }
 
 priv fn contact_page(visit: Visit, status: u16, point: contact.Point, was: str, result: html.Html) -> http.Response {
-    let rows = [integration_block(point.integrations[at], at, point.integrations.len()) for at in 0..point.integrations.len()]
     let kinds = [choice(kind.name(), kind.title()) for kind in contact.Kind.all()]
     let form = html"""
         <button class="skip" name="step" value="look" tabindex="-1" aria-hidden="true">Check</button>
-        ${hidden("was", was)}${hidden("i", "${point.integrations.len()}")}
-        ${input("Name", "name", point.name, required: true)}$rows
+        ${hidden("was", was)}${contact_fields(point)}
         <details class="fold"><summary>Send to another place too</summary><div class="row">${select("Service", "new_kind", kinds, "email")}${submit("Add it", "add-i-0")}</div></details>
         <div class="actions">${submit("Send a test", "test")}${submit("Save", "save", "main")}${link_button("Cancel", "/alerts/contacts")}</div>
         """
     let remove = if was.is_empty() { html.Html.empty() } else { html"<div class='group'>${post_button(visit, "/alerts/contacts/${segment(was)}/delete", "Delete", "risk", [])}</div>" }
     let frame = Frame { trail: [("Alerts", "/alerts"), ("Contact points", "/alerts/contacts")], ..Frame.of(.Alerts, if was.is_empty() { "New contact point" } else { was }) }
     page_with(visit, status, frame, html"$result<div class='narrow'>${post_form(visit, "/alerts/contacts", form)}$remove</div>")
+}
+
+priv fn contact_fields(point: contact.Point) -> html.Html {
+    let rows = [integration_block(point.integrations[at], at, point.integrations.len()) for at in 0..point.integrations.len()]
+    html"${hidden("i", "${point.integrations.len()}")}${input("Name", "name", point.name, required: true)}$rows"
 }
 
 priv fn integration_block(integration: contact.Integration, at: u64, count: u64) -> html.Html {
@@ -113,9 +116,10 @@ priv fn read_point(visit: Visit, known: contact.Point) -> contact.Point fails { 
     point
 }
 
-priv fn save_contact(visit: Visit) -> http.Response needs { watch.Board, contact.Sender, std.sys.Clock, std.sys.Random } fails { Problem } {
-    let was = visit.sent("was")
+priv fn save_contact(sent: Visit) -> http.Response needs { watch.Board, contact.Sender, std.sys.Clock, std.sys.Random } fails { Problem } {
+    let was = sent.sent("was")
     let known = if was.is_empty() { contact.Point { name: "", integrations: [] } } else { find_contact(was)? }
+    let visit = if was.is_empty() { sent.clone() } else { sent.over(contact_fields(known)) }
     let point = read_point(visit, known)?
     let step = read_step(visit.sent("step"))
     point.integrations = rearranged(point.integrations, step, "i")

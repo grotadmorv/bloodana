@@ -14,7 +14,7 @@ priv const UNARY: [(str, str); 5] = [
 priv fn operand_text(operand: transform.Operand) -> str {
     match operand {
         .Field { name } => name.clone()
-        .Constant { value } => display.show_number(value, .None)
+        .Constant { value } => exact(value)
         .EveryNumber => "*"
     }
 }

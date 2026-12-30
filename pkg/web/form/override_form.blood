@@ -15,7 +15,7 @@ priv fn override_rows(overrides: [dashboard.Override]) -> html.Html {
     let rows: Vec<html.Html> = []
     for at in 0..overrides.len() {
         let (kind, what) = match_parts(overrides[at].when)
-        let lines = std.text.join(["${pair.0} = ${pair.1}" for pair in overrides[at].settings.entries()], "\n")
+        let lines = setting_lines(overrides[at].settings)
         rows.push(html"""
             <div class="block"><div class="block-head"><h3>Override ${at + 1}</h3>${row_buttons("o", at, overrides.len(), "override ${at + 1}")}</div>
             <div class="row">${select("For", "o$at.kind", pairs_to_choices(MATCHES), kind)}${input("Which", "o$at.what", what)}</div>
@@ -26,7 +26,7 @@ priv fn override_rows(overrides: [dashboard.Override]) -> html.Html {
     html"${hidden("o", "${overrides.len()}")}$rows${submit("Add an override", "add-o-0", "tiny")}"
 }
 
-priv fn read_overrides(form: [(str, str)]) -> Vec<dashboard.Override> {
+priv fn read_overrides(form: [(str, str)], kept: [dashboard.Override]) -> Vec<dashboard.Override> {
     let overrides: Vec<dashboard.Override> = []
     for at in 0..count_of(form, "o") {
         let what = value_of(form, "o$at.what").trim()
@@ -36,8 +36,7 @@ priv fn read_overrides(form: [(str, str)]) -> Vec<dashboard.Override> {
             "query" => .FromQuery { ref_id: what }
             _ => .Named { name: what }
         }
-        let settings: Map<str, str> = Map.new()
-        for pair in read_lines(value_of(form, "o$at.settings"), "=") { settings.insert(pair.0.clone(), pair.1.clone()) }
+        let settings = read_settings(value_of(form, "o$at.settings"), if at < kept.len() { kept[at].settings.clone() } else { Map.new() })
         overrides.push(dashboard.Override { when, settings })
     }
     overrides

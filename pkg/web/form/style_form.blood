@@ -25,7 +25,7 @@ priv fn threshold_fields(thresholds: display.Thresholds) -> html.Html {
         let step = thresholds.steps[at]
         steps.push(html"""
             <div class="row">
-            ${number("From", "s$at.start", display.show_number(step.start, .None))}
+            ${number("From", "s$at.start", exact(step.start))}
             ${select("Color", "s$at.color", color_choices(), step.color.name())}
             <button class="button tiny risk" name="step" value="drop-s-$at" aria-label="Remove threshold ${at + 1}">Remove</button>
             </div>

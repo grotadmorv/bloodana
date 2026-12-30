@@ -9,30 +9,36 @@ pub struct TeamForm {
 }
 
 priv fn teams_page(visit: Visit) -> http.Response {
-    let chosen = TeamForm { id: 0, name: "", email: "", members: [], leaders: [] }
+    team_list(visit, 200, known_team(visit, visit.asked("edit")), "")
+}
+
+priv fn known_team(visit: Visit, id: str) -> TeamForm {
     for team in visit.who.directory.teams {
-        if "${team.id}" != visit.asked("edit") { continue }
-        chosen = TeamForm {
+        if "${team.id}" != id { continue }
+        return TeamForm {
             id: team.id, name: team.name.clone(), email: team.email.clone(), members: [member.user_id for member in team.members]
             leaders: [member.user_id for member in team.members if member.admin]
         }
     }
-    team_list(visit, 200, chosen, "")
+    TeamForm { id: 0, name: "", email: "", members: [], leaders: [] }
 }
 
 priv fn team_list(visit: Visit, status: u16, chosen: TeamForm, reason: str) -> http.Response {
     let directory = visit.who.directory
     let items = [team_item(visit, team) for team in directory.teams]
     let list = if items.is_empty() { html"<p class='quiet section'>No team yet. A team gives several people access to the same folders at once.</p>" } else { html"<ul class='list section'>$items</ul>" }
-    let choices = [choice("${user.id}", if user.name.is_empty() { user.login } else { user.name }) for user in directory.users]
-    let form = html"""
+    page_with(visit, status, Frame.of(.Admin, "Admin"), html"${admin_tabs(visit, "/admin/teams")}${error_box(reason)}$list<section class='section narrow'><h2>${if chosen.id == 0 { "Add a team" } else { "Edit ${chosen.name}" }}</h2>${post_form(visit, "/admin/teams", team_fields(visit, chosen))}</section>")
+}
+
+priv fn team_fields(visit: Visit, chosen: TeamForm) -> html.Html {
+    let choices = [choice("${user.id}", if user.name.is_empty() { user.login } else { user.name }) for user in visit.who.directory.users]
+    html"""
         ${hidden("id", "${chosen.id}")}
         ${input("Name", "name", chosen.name, required: true)}${input("Email", "email", chosen.email, kind: "email", help: "Optional")}
         ${select_many("Members", "member", choices, ["$id" for id in chosen.members], help: "Hold Ctrl to choose several")}
         ${select_many("Who may change this team", "leader", choices, ["$id" for id in chosen.leaders], help: "Optional. They become members too")}
         <div class="actions"><button class="button main">${if chosen.id == 0 { "Add" } else { "Save" }}</button></div>
         """
-    page_with(visit, status, Frame.of(.Admin, "Admin"), html"${admin_tabs(visit, "/admin/teams")}${error_box(reason)}$list<section class='section narrow'><h2>${if chosen.id == 0 { "Add a team" } else { "Edit ${chosen.name}" }}</h2>${post_form(visit, "/admin/teams", form)}</section>")
 }
 
 priv fn team_item(visit: Visit, team: access.Team) -> html.Html {
@@ -51,7 +57,8 @@ priv fn read_ids(texts: [str]) -> Vec<u64> {
     ids
 }
 
-priv fn save_team(visit: Visit) -> http.Response needs { access.Store, std.sys.Clock } fails { Problem } {
+priv fn save_team(sent: Visit) -> http.Response needs { access.Store, std.sys.Clock } fails { Problem } {
+    let visit = sent.over(team_fields(sent, known_team(sent, sent.sent("id"))))
     let leaders = read_ids(values_of(visit.form, "leader"))
     let members = read_ids(values_of(visit.form, "member"))
     for id in leaders { if !members.contains(id) { members.push(id) } }

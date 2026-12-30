@@ -36,7 +36,8 @@ priv fn change_public_link(visit: Visit) -> http.Response needs { access.Store, 
         "start" => { let _ = access.share_dashboard(visit.who.actor, target) catch { refusal => fail from_access(refusal) } }
         "stop" => { let _ = administer(visit, .Unshare { target })? }
         _ => {
-            let form = visit.form
+            let .Some(link) = visit.who.directory.link_for(board.uid) else { fail .Missing { what: "This link" } }
+            let form = visit.over(link_fields(link)).form
             let _ = administer(visit, .EditLink { target, paused: is_on(form, "paused"), picks_time: is_on(form, "picks_time"), shows_annotations: is_on(form, "annotations") })?
         }
     }

@@ -27,7 +27,12 @@ priv fn duration(form: [(str, str)], name: str, label: str, otherwise: i64) -> i
     window.parse_duration(text) catch { std.Malformed { .. } => fail .Wrong { field: name.clone(), reason: "$label is not a duration such as 30s, 5m or 2h" } }
 }
 
-priv fn shown(value: Option<f64>) -> str { if value is .Some(x) { display.show_number(x, .None) } else { "" } }
+priv fn exact(value: f64) -> str {
+    let text = "$value"
+    if text.ends_with(".0") { text[0..text.len() - 2].clone() } else { text }
+}
+
+priv fn shown(value: Option<f64>) -> str { if value is .Some(x) { exact(x) } else { "" } }
 
 pub struct Step {
     verb: str

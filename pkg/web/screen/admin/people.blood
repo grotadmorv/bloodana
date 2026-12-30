@@ -24,19 +24,31 @@ pub struct PersonForm {
 }
 
 priv fn people_page(visit: Visit) -> http.Response {
-    let chosen = PersonForm { id: 0, login: "", name: "", email: "", role: .Viewer, server_admin: false, disabled: false }
+    people_list(visit, 200, known_person(visit, visit.asked("edit")), "")
+}
+
+priv fn known_person(visit: Visit, id: str) -> PersonForm {
     for user in visit.who.directory.users {
-        if "${user.id}" != visit.asked("edit") { continue }
-        chosen = PersonForm {
+        if "${user.id}" != id { continue }
+        return PersonForm {
             id: user.id, login: user.login.clone(), name: user.name.clone(), email: user.email.clone(), role: user.role
             server_admin: user.server_admin, disabled: user.disabled
         }
     }
-    people_list(visit, 200, chosen, "")
+    PersonForm { id: 0, login: "", name: "", email: "", role: .Viewer, server_admin: false, disabled: false }
 }
 
 priv fn people_list(visit: Visit, status: u16, chosen: PersonForm, reason: str) -> http.Response {
     let rows = [person_row(visit, user) for user in visit.who.directory.users]
+    let is_new = chosen.id == 0
+    page_with(visit, status, Frame.of(.Admin, "Admin"), html"""
+        ${admin_tabs(visit, "/admin")}${error_box(reason)}
+        <div class="table section"><table><thead><tr><th scope="col">Name</th><th scope="col">Username</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col"></th></tr></thead><tbody>$rows</tbody></table></div>
+        <section class="section narrow"><h2>${if is_new { "Add a user" } else { "Edit ${chosen.login}" }}</h2>${post_form(visit, "/admin/people", person_fields(visit, chosen))}</section>
+        """)
+}
+
+priv fn person_fields(visit: Visit, chosen: PersonForm) -> html.Html {
     let is_new = chosen.id == 0
     let is_server_admin = visit.can(.Edit, .Server)
     let secret = if is_new || is_server_admin {
@@ -45,18 +57,13 @@ priv fn people_list(visit: Visit, status: u16, chosen: PersonForm, reason: str) 
     let server_only = if !is_new && is_server_admin {
         html"${check("Manages this server", "server_admin", chosen.server_admin)}${check("Block this account", "disabled", chosen.disabled)}"
     } else { html.Html.empty() }
-    let form = html"""
+    html"""
         ${hidden("id", "${chosen.id}")}
         <div class="row">${input("Name", "name", chosen.name)}${input("Username", "login", chosen.login, required: true)}</div>
         ${input("Email", "email", chosen.email, kind: "email")}$secret
         ${select("Role", "role", role_choices(), chosen.role.name())}$server_only
         <div class="actions"><button class="button main">${if is_new { "Add" } else { "Save" }}</button></div>
         """
-    page_with(visit, status, Frame.of(.Admin, "Admin"), html"""
-        ${admin_tabs(visit, "/admin")}${error_box(reason)}
-        <div class="table section"><table><thead><tr><th scope="col">Name</th><th scope="col">Username</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col"></th></tr></thead><tbody>$rows</tbody></table></div>
-        <section class="section narrow"><h2>${if is_new { "Add a user" } else { "Edit ${chosen.login}" }}</h2>${post_form(visit, "/admin/people", form)}</section>
-        """)
 }
 
 priv fn person_row(visit: Visit, user: access.User) -> html.Html {
@@ -76,7 +83,7 @@ priv fn read_person(visit: Visit) -> PersonForm {
 }
 
 priv fn save_person(visit: Visit) -> http.Response needs { access.Store, std.sys.Clock, std.sys.Random } fails { Problem } {
-    let typed = read_person(visit)
+    let typed = read_person(visit.over(person_fields(visit, known_person(visit, visit.sent("id")))))
     try { apply_person(visit, typed)? } catch {
         Problem.Invalid { reason } => return people_list(visit, 400, typed, reason)
         other => fail other

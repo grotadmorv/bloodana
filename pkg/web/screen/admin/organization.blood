@@ -3,16 +3,20 @@ namespace web
 priv fn organization_page(visit: Visit) -> http.Response { organization_form(visit, 200, visit.who.directory.settings, "") }
 
 priv fn organization_form(visit: Visit, status: u16, settings: access.Settings, reason: str) -> http.Response {
-    let form = html"""
+    page_with(visit, status, Frame.of(.Admin, "Admin"), html"${admin_tabs(visit, "/admin/organization")}${error_box(reason)}<div class='narrow'>${post_form(visit, "/admin/organization", organization_fields(settings))}</div>")
+}
+
+priv fn organization_fields(settings: access.Settings) -> html.Html {
+    html"""
         ${input("Name", "organization", settings.organization, required: true)}
         ${check("Let anyone look without signing in", "anonymous", settings.anonymous_viewer, help: "Visitors get the rights of a viewer")}
         ${check("Ask for strong passwords", "strong", settings.strong_passwords, help: "12 characters with upper and lower case, a number and a sign")}
         <div class="actions"><button class="button main">Save</button></div>
         """
-    page_with(visit, status, Frame.of(.Admin, "Admin"), html"${admin_tabs(visit, "/admin/organization")}${error_box(reason)}<div class='narrow'>${post_form(visit, "/admin/organization", form)}</div>")
 }
 
-priv fn save_organization(visit: Visit) -> http.Response needs { access.Store, std.sys.Clock } fails { Problem } {
+priv fn save_organization(sent: Visit) -> http.Response needs { access.Store, std.sys.Clock } fails { Problem } {
+    let visit = sent.over(organization_fields(sent.who.directory.settings))
     let settings = access.Settings {
         organization: visit.sent("organization").trim(), anonymous_viewer: is_on(visit.form, "anonymous"), strong_passwords: is_on(visit.form, "strong")
     }

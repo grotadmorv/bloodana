@@ -150,7 +150,7 @@ priv fn step_fields(chosen: transform.Transform, name: str) -> html.Html {
         .GroupBy { keys, aggregates } => group_fields(keys, aggregates, name)
         .GroupToMatrix { column, row, cell, empty } => html"<div class='row'>${input("Columns from", "$name.column", column)}${input("Rows from", "$name.row", row)}${input("Cells from", "$name.cell", cell)}${select("Empty cells", "$name.empty", pairs_to_choices(EMPTIES), empty_name(empty))}</div>"
         .GroupToNested { keys, aggregates, headers, expanded } => html"${group_fields(keys, aggregates, name)}${check("Name the columns of the inner tables", "$name.headers", headers)}${check("Open the inner tables", "$name.expanded", expanded)}"
-        .Histogram { size, offset, combine } => html"<div class='row'>${number("Bucket size", "$name.size", shown(size), help: "Empty: automatic")}${number("Offset", "$name.offset", display.show_number(offset, .None))}</div>${check("Combine every series", "$name.keep", combine)}"
+        .Histogram { size, offset, combine } => html"<div class='row'>${number("Bucket size", "$name.size", shown(size), help: "Empty: automatic")}${number("Offset", "$name.offset", exact(offset))}</div>${check("Combine every series", "$name.keep", combine)}"
         .JoinByField { field, mode, keep_unjoined } => {
             let kept = match mode {
                 .Inner => "inner"
@@ -201,13 +201,13 @@ priv fn test_parts(asked: transform.Test) -> (str, str, str) {
         .Regex { pattern } => ("regex", pattern.clone(), "")
         .Contains { value } => ("contains", value.clone(), "")
         .NotContains { value } => ("not_contains", value.clone(), "")
-        .Greater { value } => ("greater", display.show_number(value, .None), "")
-        .GreaterOrEqual { value } => ("greater_equal", display.show_number(value, .None), "")
-        .Lower { value } => ("lower", display.show_number(value, .None), "")
-        .LowerOrEqual { value } => ("lower_equal", display.show_number(value, .None), "")
+        .Greater { value } => ("greater", exact(value), "")
+        .GreaterOrEqual { value } => ("greater_equal", exact(value), "")
+        .Lower { value } => ("lower", exact(value), "")
+        .LowerOrEqual { value } => ("lower_equal", exact(value), "")
         .Compared { comparison, text } => (comparison_name(comparison), text.clone(), "")
         .Within { low, high } => ("between", low.clone(), high.clone())
-        .Between { low, high } => ("between", display.show_number(low, .None), display.show_number(high, .None))
+        .Between { low, high } => ("between", exact(low), exact(high))
     }
 }
 

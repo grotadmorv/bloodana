@@ -90,14 +90,20 @@ priv fn read_queries(form: [(str, str)], kept: [source.Query]) -> Vec<source.Que
 
 priv fn read_query(form: [(str, str)], name: str, kept: [source.Query]) -> source.Query fails { Problem } {
     let ref_id = value_of(form, "$name.ref").trim()
-    let query = source.Query.new(ref_id, value_of(form, "$name.source"), value_of(form, "$name.text"))
-    for old in kept { if old.ref_id == ref_id { query.options = old.options.clone() } }
+    let query = source.Query.new(ref_id, "", "")
+    for old in kept { if old.ref_id == ref_id { query = old.clone() } }
+    query.hidden = is_on(form, "$name.hidden")
+    if value_of(form, "$name.kind") != "query" {
+        query.operation = .Some(read_operation(form, name)?)
+        return query
+    }
+    query.operation = .None
+    query.source_uid = value_of(form, "$name.source")
+    query.text = value_of(form, "$name.text")
     query.format = format_named(value_of(form, "$name.format"))
-    if value_of(form, "$name.kind") == "query" { query.options = read_settings(value_of(form, "$name.options")) }
+    query.options = read_settings(value_of(form, "$name.options"), query.options)
     query.legend = value_of(form, "$name.legend").trim()
     query.instant = is_on(form, "$name.instant")
-    query.hidden = is_on(form, "$name.hidden")
-    if value_of(form, "$name.kind") != "query" { query.operation = .Some(read_operation(form, name)?) }
     query
 }
 
@@ -107,8 +113,11 @@ priv fn setting_lines(options: Map<str, str>) -> str {
     std.text.join(lines, "\n")
 }
 
-priv fn read_settings(text: str) -> Map<str, str> {
+priv fn read_settings(text: str, kept: Map<str, str>) -> Map<str, str> {
     let options: Map<str, str> = Map.new()
-    for pair in read_lines(text, "=") { options.insert(pair.0.clone(), pair.1.clone()) }
+    for pair in read_lines(text, "=") {
+        let old = kept.lookup(pair.0) ?? pair.1.clone()
+        options.insert(pair.0.clone(), if old.replace("\n", " ").trim() == pair.1 { old } else { pair.1.clone() })
+    }
     options
 }

@@ -32,7 +32,7 @@ priv fn look_back(rule: alerting.Rule) -> i64 {
 
 priv fn blank_draft(visit: Visit, configs: [source.Config]) -> Draft {
     let asked = source.Query.new("A", given(visit.asked("source"), default_source(configs), ""), visit.asked("q"))
-    asked.options = read_settings(visit.asked("options"))
+    asked.options = read_settings(visit.asked("options"), Map.new())
     let reduced = source.Query { operation: .Some(blank_operation("reduce", "A")), ..source.Query.new("B", "", "") }
     let checked = source.Query { operation: .Some(blank_operation("threshold", "B")), ..source.Query.new("C", "", "") }
     let rule = alerting.Rule { pending_ms: 5 * window.MINUTE, condition: "C", ..alerting.Rule.new("", "", GENERAL) }
@@ -57,7 +57,8 @@ priv fn save_rule(visit: Visit) -> http.Response needs { Reach } fails { Problem
     must(may_make_rules(visit))?
     let uid = visit.sent("uid")
     let kept = if uid.is_empty() { blank_draft(visit, []) } else { draft_of(find_rule(visit, uid)?) }
-    let (draft, wrong) = read_draft_gently(visit.form, kept)?
+    let form = if uid.is_empty() { visit.form.clone() } else { visit.over(rule_fields(visit, kept, html.Html.empty())).form }
+    let (draft, wrong) = read_draft_gently(form, kept)?
     if !wrong.is_empty() { return rule_page(visit, 400, draft, std.text.join(wrong, ". ")) }
     let step = read_step(visit.sent("step"))
     let queries = rearranged(questions(draft.rule), step, "q")
@@ -100,7 +101,7 @@ priv fn read_draft_gently(form: [(str, str)], kept: Draft) -> (Draft, Vec<str>) 
 priv fn read_draft(form: [(str, str)], kept: Draft) -> Draft fails { Problem } {
     let queries = read_queries(form, questions(kept.rule))?
     let rule = alerting.Rule {
-        name: value_of(form, "name").trim(), folder: given(value_of(form, "folder"), "", GENERAL), labels: read_labels(value_of(form, "labels"))
+        name: value_of(form, "name").trim(), folder: given(value_of(form, "folder"), "", GENERAL), labels: if value_of(form, "labels") == label_text(kept.rule.labels) { kept.rule.labels.clone() } else { read_labels(value_of(form, "labels")) }
         annotations: read_annotations(form, kept.rule), condition: value_of(form, "condition"), pending_ms: duration(form, "pending", "the pending period", 0)?
         keep_firing_ms: duration(form, "keep_firing", "the time to keep firing", 0)?, on_no_data: item_in(HANDLINGS, value_of(form, "no_data")) ?? .Raise
         on_error: item_in(HANDLINGS, value_of(form, "error")) ?? .Raise, missing_evaluations: whole(form, "missing", 2, 1, 1_000).to_u64()
@@ -132,24 +133,31 @@ priv fn read_recording(form: [(str, str)]) -> Option<alerting.Recording> {
 
 priv fn rule_page(visit: Visit, status: u16, draft: Draft, reason: str) -> http.Response needs { Reach } {
     let rule = draft.rule
-    let configs = source.Gateway.sources()
     let is_new = rule.uid.is_empty()
-    let queries = questions(rule)
     let form = html"""
         <button class="skip" name="step" value="preview" tabindex="-1" aria-hidden="true">Preview</button>
+        ${rule_fields(visit, draft, rule_preview(visit, rule))}
+        <div class="actions">${submit("Preview", "preview")}${submit("Save", "save", "main")}${link_button("Cancel", "/alerts")}</div>
+        """
+    let more = if is_new { html.Html.empty() } else { rule_state(visit, rule.uid) }
+    page_with(visit, status, alert_frame(if is_new { "New alert rule" } else { rule.name }), html"${error_box(reason)}$more${post_form(visit, "/alerts/rules", form)}")
+}
+
+priv fn rule_fields(visit: Visit, draft: Draft, preview: html.Html) -> html.Html needs { Reach } {
+    let rule = draft.rule
+    let configs = source.Gateway.sources()
+    let queries = questions(rule)
+    html"""
         ${hidden("uid", rule.uid)}${hidden("board", rule.annotations.get(alerting.DASHBOARD_UID) ?? "")}${hidden("panel", rule.annotations.get(alerting.PANEL_ID) ?? "")}
         <div class="stack narrow">${input("Name", "name", rule.name, required: true)}</div>
         <fieldset class="stack"><legend>1. What to watch</legend>${query_rows(queries, configs)}
         <div class="row">${submit("Add a query", "add-q-0")}${select("Calculation", "new_operation", pairs_to_choices(OPERATIONS), "threshold")}${submit("Add a calculation", "add-e-0")}</div>
         <div class="row">${select("Fire when this is not zero", "condition", [choice(query.ref_id, query.ref_id) for query in queries], rule.condition)}
         ${input("Look at the last", "look_back", window.show_duration(look_back(rule)), help: "For example 10m or 1h")}</div>
-        ${rule_preview(visit, rule)}</fieldset>
+        $preview</fieldset>
         ${rule_timing(visit, draft)}
         ${rule_message(rule, configs, [point.name.clone() for point in watch.Board.read().setup.contacts])}
-        <div class="actions">${submit("Preview", "preview")}${submit("Save", "save", "main")}${link_button("Cancel", "/alerts")}</div>
         """
-    let more = if is_new { html.Html.empty() } else { rule_state(visit, rule.uid) }
-    page_with(visit, status, alert_frame(if is_new { "New rule" } else { rule.name }), html"${error_box(reason)}$more${post_form(visit, "/alerts/rules", form)}")
 }
 
 priv fn rule_timing(visit: Visit, draft: Draft) -> html.Html needs { dashboard.Store } {

@@ -56,11 +56,14 @@ priv fn knob_word(item: str) -> str {
     }
 }
 
-priv fn read_options(form: [(str, str)], kept: Map<str, str>) -> Map<str, str> {
-    let options = kept.clone()
+priv fn read_options(form: [(str, str)], kept: dashboard.Panel) -> Map<str, str> {
+    let options = kept.options.clone()
+    let usual: Map<str, str> = Map.new()
+    for knob in options_for(kept.visual) { usual.insert(knob.name.clone(), knob.otherwise.clone()) }
     for pair in form {
         if !pair.0.starts_with("opt.") || options.len() > 200 { continue }
         let name = pair.0[4..pair.0.len()].clone()
+        if options.lookup(name).is_none() && usual.lookup(name) == .Some(pair.1.clone()) { continue }
         if pair.1.is_empty() { let _ = options.remove(name) } else { options.insert(name, pair.1.clone()) }
     }
     options

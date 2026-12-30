@@ -68,7 +68,7 @@ priv fn side_answer(visit: Visit, side: Side, scene: dashboard.Scene, is_split: 
         .Logs => .Logs
     }
     let panel = dashboard.Panel.new(1, side.text, visual, dashboard.Place { x: 0, y: 0, w: if is_split { 12 } else { 24 }, h: 10 })
-    panel.queries = [source.Query { format: side.format, options: read_settings(side.options), ..source.Query.new("A", side.source_uid, side.text) }]
+    panel.queries = [source.Query { format: side.format, options: read_settings(side.options, Map.new()), ..source.Query.new("A", side.source_uid, side.text) }]
     let drawn = run_tile(visit, scene, lone_tile(panel))
     let site = Spot { path: "/explore", lens: Lens.read(visit, scene), can_edit: false, live: false }
     let mark = if side.prefix.is_empty() { "left" } else { "right" }
@@ -106,7 +106,7 @@ priv fn explore_to_dashboard(visit: Visit) -> http.Response needs { access.Store
         .Logs => .Logs
     }
     let panel = dashboard.Panel.new(free_panel_id(board), title, visual, dashboard.Place { x: 0, y: below(board), w: 12, h: 8 })
-    panel.queries = [source.Query { format, options: read_settings(visit.sent("options")), ..source.Query.new("A", visit.sent("source"), visit.sent("q")) }]
+    panel.queries = [source.Query { format, options: read_settings(visit.sent("options"), Map.new()), ..source.Query.new("A", visit.sent("source"), visit.sent("q")) }]
     board.panels.push(panel)
     let message = "Add $title from Explore"
     let saved = if uid.is_empty() { create_board(visit, board, message)? } else {

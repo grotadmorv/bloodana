@@ -65,6 +65,17 @@ priv fn edit_source(visit: Visit) -> http.Response needs { Connections } fails {
 priv fn source_page(visit: Visit, status: u16, config: source.Config, good: str, bad: str) -> http.Response {
     let is_new = config.uid.is_empty()
     let title = if is_new { "Connect ${source_label(config.kind)}" } else { config.name.clone() }
+    let result = if good.is_empty() { error_box(bad) } else { html"<p class='notice good' role='status'>$good</p>" }
+    let path = "/connections/${segment(config.uid)}"
+    let more = if is_new { html.Html.empty() } else {
+        html"<div class='group actions'>${post_button(visit, "$path/test", "Test the connection", "", [])}${post_button(visit, "$path/delete", "Disconnect", "risk", [])}</div>"
+    }
+    let frame = Frame { trail: [("Connections", "/connections")], ..Frame.of(.Connections, title) }
+    page_with(visit, status, frame, html"$result<div class='narrow'>${post_form(visit, "/connections", connection_fields(config))}$more</div>")
+}
+
+priv fn connection_fields(config: source.Config) -> html.Html {
+    let is_new = config.uid.is_empty()
     let remote = if has_address(config.kind) {
         let kept = if config.secret.is_empty() { "" } else { "A password is saved. Leave empty to keep it" }
         html"""
@@ -73,27 +84,21 @@ priv fn source_page(visit: Visit, status: u16, config: source.Config, good: str,
             """
     } else { html.Html.empty() }
     let scrape = if config.kind is .Prometheus | .Loki { input("Collected every", "scrape", window.show_duration(config.scrape_ms), help: "The scrape interval, usually 15s") } else { html.Html.empty() }
-    let result = if good.is_empty() { error_box(bad) } else { html"<p class='notice good' role='status'>$good</p>" }
-    let form = html"""
+    html"""
         ${hidden("uid", config.uid)}${hidden("kind", config.kind.name())}
         ${input("Name", "name", config.name, required: true)}$remote$scrape
         ${area("More settings", "options", setting_lines(config.options), 3, help: "One per line, name = value. Optional")}
         ${check("Use by default", "default", config.is_default)}
         <div class="actions"><button class="button main">${if is_new { "Connect" } else { "Save" }}</button>${link_button("Cancel", "/connections")}</div>
         """
-    let path = "/connections/${segment(config.uid)}"
-    let more = if is_new { html.Html.empty() } else {
-        html"<div class='group actions'>${post_button(visit, "$path/test", "Test the connection", "", [])}${post_button(visit, "$path/delete", "Disconnect", "risk", [])}</div>"
-    }
-    let frame = Frame { trail: [("Connections", "/connections")], ..Frame.of(.Connections, title) }
-    page_with(visit, status, frame, html"$result<div class='narrow'>${post_form(visit, "/connections", form)}$more</div>")
 }
 
-priv fn save_source(visit: Visit) -> http.Response needs { Connections, source.Gateway, std.sys.Clock } fails { Problem } {
-    let form = visit.form
-    let uid = value_of(form, "uid")
-    let kind = picked(source.Kind.from_name(value_of(form, "kind")), "the type of source")?
+priv fn save_source(sent: Visit) -> http.Response needs { Connections, source.Gateway, std.sys.Clock } fails { Problem } {
+    let uid = sent.sent("uid")
     let old: Option<source.Config> = if uid.is_empty() { .None } else { Option.Some(find_source(uid)?) }
+    let visit = if old is .Some(config) { sent.over(connection_fields(config)) } else { sent.clone() }
+    let form = visit.form
+    let kind = picked(source.Kind.from_name(value_of(form, "kind")), "the type of source")?
     let typed = value_of(form, "secret")
     let url = value_of(form, "url").trim()
     let same_place = if old is .Some(config) { config.url == url } else { false }
@@ -102,7 +107,7 @@ priv fn save_source(visit: Visit) -> http.Response needs { Connections, source.G
         uid: uid.clone(), name: value_of(form, "name").trim(), kind, url: url.clone(), user: value_of(form, "user").trim()
         secret: if !typed.is_empty() { typed } else if same_place { kept_secret } else { "" }
         scrape_ms: std.num.clamp(duration(form, "scrape", "the scrape interval", SCRAPE_MS)?, 1_000, window.DAY)
-        is_default: is_on(form, "default"), options: read_settings(value_of(form, "options"))
+        is_default: is_on(form, "default"), options: read_settings(value_of(form, "options"), if old is .Some(config) { config.options.clone() } else { Map.new() })
     }
     let trouble = source_trouble(config)
     if !trouble.is_empty() { return source_page(visit, 400, config, "", trouble) }

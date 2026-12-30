@@ -61,17 +61,9 @@ priv fn read_grantee(text: str) -> access.Grantee fails { Problem } {
 }
 
 priv fn permission_page(visit: Visit, status: u16, guarded: Guarded, rules: [access.Rule], reason: str) -> http.Response {
-    let levels = [choice(level.name(), level.name()) for level in access.Level.all()]
-    let rows: Vec<html.Html> = []
-    for at in 0..rules.len() {
-        let who = grantee_name(rules[at].to)
-        let choices = grantee_choices(visit.who.directory)
-        if !has_choice(choices, who) { choices.push(choice(who, who)) }
-        rows.push(html"<div class='row'>${select("Who", "r$at.who", choices, who)}${select("May", "r$at.level", levels, rules[at].level.name())}${row_buttons("r", at, 1, who)}</div>")
-    }
     let form = html"""
         <button class="skip" name="step" value="preview" tabindex="-1" aria-hidden="true">Preview</button>
-        ${hidden("r", "${rules.len()}")}$rows${submit("Add someone", "add-r-0")}
+        ${rule_rows(visit, rules)}${submit("Add someone", "add-r-0")}
         <div class="actions">${submit("Save", "save", "main")}${submit("Use the usual permissions", "reset")}${link_button("Cancel", guarded.back)}</div>
         """
     let frame = Frame { trail: [("Dashboards", "/dashboards")], ..Frame.of(.Dashboards, "Permissions of ${guarded.title}") }
@@ -81,11 +73,26 @@ priv fn permission_page(visit: Visit, status: u16, guarded: Guarded, rules: [acc
         """)
 }
 
-priv fn show_permissions(visit: Visit, guarded: Guarded) -> http.Response {
-    permission_page(visit, 200, guarded, visit.who.directory.rules(guarded.place) ?? access.default_rules(), "")
+priv fn rule_rows(visit: Visit, rules: [access.Rule]) -> html.Html {
+    let levels = [choice(level.name(), level.name()) for level in access.Level.all()]
+    let rows: Vec<html.Html> = []
+    for at in 0..rules.len() {
+        let who = grantee_name(rules[at].to)
+        let choices = grantee_choices(visit.who.directory)
+        if !has_choice(choices, who) { choices.push(choice(who, who)) }
+        rows.push(html"<div class='row'>${select("Who", "r$at.who", choices, who)}${select("May", "r$at.level", levels, rules[at].level.name())}${row_buttons("r", at, 1, who)}</div>")
+    }
+    html"${hidden("r", "${rules.len()}")}$rows"
 }
 
-priv fn save_permissions(visit: Visit, guarded: Guarded) -> http.Response needs { access.Store, std.sys.Clock } fails { Problem } {
+priv fn stored_rules(visit: Visit, guarded: Guarded) -> Vec<access.Rule> { visit.who.directory.rules(guarded.place) ?? access.default_rules() }
+
+priv fn show_permissions(visit: Visit, guarded: Guarded) -> http.Response {
+    permission_page(visit, 200, guarded, stored_rules(visit, guarded), "")
+}
+
+priv fn save_permissions(sent: Visit, guarded: Guarded) -> http.Response needs { access.Store, std.sys.Clock } fails { Problem } {
+    let visit = sent.over(rule_rows(sent, stored_rules(sent, guarded)))
     let step = read_step(visit.sent("step"))
     if step.verb == "reset" {
         administer(visit, .ResetRules { target: guarded.target.clone() })?

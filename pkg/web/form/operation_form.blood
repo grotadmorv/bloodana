@@ -27,7 +27,7 @@ priv fn operation_fields(operation: expression.Operation, name: str) -> html.Htm
             let (mode_name, fill) = match mode {
                 .Strict => ("strict", "")
                 .DropNonNumeric => ("drop", "")
-                .ReplaceNonNumeric { value } => ("replace", display.show_number(value, .None))
+                .ReplaceNonNumeric { value } => ("replace", exact(value))
             }
             let modes: Vec<Choice> = [choice("strict", "Keep them"), choice("drop", "Drop them"), choice("replace", "Replace them")]
             html"""
@@ -77,7 +77,7 @@ priv fn condition_fields(condition: expression.Condition, name: str) -> html.Htm
     }
     html"""
         ${select("Condition", "$name.test", pairs_to_choices(TESTS), kind)}
-        ${number("Limit", "$name.low", display.show_number(low, .None))}
+        ${number("Limit", "$name.low", exact(low))}
         ${number("Second limit", "$name.high", shown(high), help: "Only for between and outside")}
         """
 }

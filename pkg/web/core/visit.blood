@@ -61,5 +61,5 @@ priv fn value_of(pairs: [(str, str)], name: str) -> str {
 }
 
 priv fn values_of(pairs: [(str, str)], name: str) -> Vec<str> {
-    [pair.1.clone() for pair in pairs if pair.0 == name]
+    [pair.1.clone() for pair in pairs if pair.0 == name && !pair.1.is_empty()]
 }

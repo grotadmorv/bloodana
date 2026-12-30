@@ -17,6 +17,7 @@ priv fn annotation_rows(items: [dashboard.AnnotationQuery], configs: [source.Con
             ${select("Source", "a$at.source", source_choices(configs, item.query.source_uid), item.query.source_uid)}
             ${select("Color", "a$at.color", color_choices(), item.color.name())}</div>
             ${area("Query", "a$at.text", item.query.text, 2)}
+            <details class="fold"><summary>Query options</summary>${area("Options", "a$at.options", setting_lines(item.query.options), 3, help: "One per line, name = value. tag_labels: labels that become tags. value_is_time = true: the value is the moment")}</details>
             ${check("Active", "a$at.enabled", item.enabled)}
             </div>
             """)
@@ -24,13 +25,17 @@ priv fn annotation_rows(items: [dashboard.AnnotationQuery], configs: [source.Con
     html"${hidden("a", "${items.len()}")}$rows${submit("Add a query", "add-a-0")}"
 }
 
-priv fn read_annotation_queries(form: [(str, str)]) -> Vec<dashboard.AnnotationQuery> {
+priv fn read_annotation_queries(form: [(str, str)], kept: [dashboard.AnnotationQuery]) -> Vec<dashboard.AnnotationQuery> {
     let items: Vec<dashboard.AnnotationQuery> = []
     for at in 0..count_of(form, "a") {
-        let query = source.Query.new("Anno", value_of(form, "a$at.source"), value_of(form, "a$at.text"))
-        query.format = .Table
+        let name = given(value_of(form, "a$at.name"), "", "Events")
+        let query = blank_annotation_query([]).query
+        for old in kept { if old.name == name { query = old.query.clone() } }
+        query.source_uid = value_of(form, "a$at.source")
+        query.text = value_of(form, "a$at.text")
+        query.options = read_settings(value_of(form, "a$at.options"), query.options)
         items.push(dashboard.AnnotationQuery {
-            name: given(value_of(form, "a$at.name"), "", "Events"), enabled: is_on(form, "a$at.enabled")
+            name, enabled: is_on(form, "a$at.enabled")
             color: display.Color.from_name(value_of(form, "a$at.color")) ?? .Blue, query
         })
     }

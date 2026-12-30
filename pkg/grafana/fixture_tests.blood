@@ -1,0 +1,129 @@
+namespace grafana
+
+priv const MODERN: str = r##"{
+  "__inputs": [
+    {"name": "DS_METRICS", "label": "Metrics", "type": "datasource", "pluginId": "prometheus", "pluginName": "Prometheus"},
+    {"name": "VAR_ZONE", "label": "Zone", "type": "constant", "value": "north"}
+  ],
+  "__requires": [{"type": "panel", "id": "timeseries", "name": "Time series", "version": ""}],
+  "__elements": {
+    "lib-load": {"name": "Load", "uid": "lib-load", "kind": 1, "model": {"type": "stat", "title": "Load", "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []}, "options": {"graphMode": "none", "reduceOptions": {"calcs": ["mean"], "fields": "", "values": false}}, "targets": [{"refId": "A", "expr": "load"}], "datasource": {"type": "prometheus", "uid": "${DS_METRICS}"}}}
+  },
+  "id": null, "uid": "shop", "title": "Shop", "description": "Orders and stock", "tags": ["shop", "prod"], "editable": true,
+  "schemaVersion": 39, "version": 3, "graphTooltip": 0, "refresh": "30s", "timezone": "utc", "weekStart": "",
+  "time": {"from": "now-3h", "to": "now"}, "timepicker": {},
+  "links": [{"title": "All shops", "type": "dashboards", "tags": ["shop"], "keepTime": true, "includeVars": true, "targetBlank": false, "icon": "external link", "asDropdown": false, "tooltip": "", "url": ""}],
+  "annotations": {"list": [
+    {"builtIn": 1, "name": "Annotations & Alerts", "enable": true, "hide": true, "iconColor": "blue", "type": "dashboard", "datasource": {"type": "grafana", "uid": "-- Grafana --"}},
+    {"name": "Deploys", "enable": true, "iconColor": "orange", "datasource": {"type": "prometheus", "uid": "${DS_METRICS}"}, "expr": "changes(version[5m]) > 0", "step": "60s", "titleFormat": "Deploy", "tagKeys": "app"},
+    {"name": "Notes", "enable": false, "iconColor": "red", "datasource": {"type": "grafana", "uid": "-- Grafana --"}, "target": {"type": "tags", "tags": ["note"], "matchAny": true, "limit": 50}}
+  ]},
+  "templating": {"list": [
+    {"type": "query", "name": "app", "label": "App", "datasource": {"type": "prometheus", "uid": "${DS_METRICS}"}, "query": {"query": "label_values(up, app)", "refId": "v"}, "definition": "label_values(up, app)", "regex": "/^a/", "sort": 1, "multi": true, "includeAll": true, "allValue": ".*", "current": {"text": ["All"], "value": ["$__all"]}, "hide": 0, "refresh": 2, "options": []},
+    {"type": "custom", "name": "size", "query": "small,large", "current": {"text": "large", "value": "large"}, "hide": 1},
+    {"type": "textbox", "name": "word", "query": "abc", "current": {"text": "abc", "value": "abc"}},
+    {"type": "constant", "name": "zone", "query": "${VAR_ZONE}", "hide": 2},
+    {"type": "datasource", "name": "source", "query": "loki", "current": {}},
+    {"type": "interval", "name": "step", "query": "1m,5m,1h", "current": {"text": "5m", "value": "5m"}},
+    {"type": "adhoc", "name": "filters", "datasource": {"type": "prometheus", "uid": "${DS_METRICS}"}, "filters": [{"key": "job", "operator": "=", "value": "api"}]},
+    {"type": "switch", "name": "raw", "current": {"text": "off", "value": "off"}, "options": [{"text": "on", "value": "on"}, {"text": "off", "value": "off"}]}
+  ]},
+  "panels": [
+    {"id": 1, "type": "timeseries", "title": "Orders", "description": "Per second", "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "${DS_METRICS}"}, "maxDataPoints": 300, "interval": "15s", "timeFrom": "1h", "timeShift": "1d",
+      "repeat": "app", "repeatDirection": "h", "maxPerRow": 3,
+      "links": [{"title": "More", "url": "/d/more", "targetBlank": true}],
+      "targets": [
+        {"refId": "A", "expr": "sum(rate(orders[5m]))", "legendFormat": "{{app}}", "range": true, "interval": "1m"},
+        {"refId": "B", "expr": "stock", "instant": true, "range": false, "format": "table", "hide": true},
+        {"refId": "C", "datasource": {"type": "__expr__", "uid": "__expr__"}, "type": "math", "expression": "$A * 2"},
+        {"refId": "D", "datasource": {"type": "__expr__", "uid": "__expr__"}, "type": "reduce", "expression": "A", "reducer": "mean", "settings": {"mode": "dropNN"}},
+        {"refId": "E", "datasource": {"type": "__expr__", "uid": "__expr__"}, "type": "resample", "expression": "A", "window": "1m", "downsampler": "max", "upsampler": "backfilling"},
+        {"refId": "F", "datasource": {"type": "__expr__", "uid": "__expr__"}, "type": "threshold", "expression": "D", "conditions": [{"evaluator": {"type": "gt", "params": [5, 0]}}]}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps", "decimals": 1, "min": 0, "max": 100, "noValue": "none", "displayName": "Orders",
+          "color": {"mode": "palette-classic"},
+          "links": [{"title": "Trace", "url": "/trace?at=${__value.time}", "targetBlank": false}],
+          "thresholds": {"mode": "percentage", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 80}]},
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "Off", "color": "red", "index": 0}, "1": {"text": "On", "index": 1}}},
+            {"type": "range", "options": {"from": 10, "to": 20, "result": {"text": "Teens"}}},
+            {"type": "regex", "options": {"pattern": "^a", "result": {"text": "A"}}},
+            {"type": "special", "options": {"match": "null+nan", "result": {"text": "Missing", "color": "orange"}}}
+          ],
+          "custom": {"drawStyle": "line", "lineInterpolation": "stepAfter", "lineWidth": 2, "fillOpacity": 25, "gradientMode": "opacity", "showPoints": "never", "pointSize": 7, "spanNulls": true, "insertNulls": false, "lineStyle": {"fill": "dash", "dash": [10, 5]}, "stacking": {"mode": "normal", "group": "A"}, "axisPlacement": "left", "axisLabel": "rate", "axisSoftMax": 50, "scaleDistribution": {"type": "log", "log": 2}, "hideFrom": {"legend": true, "tooltip": false, "viz": false}, "thresholdsStyle": {"mode": "line+area"}, "barAlignment": -1}
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "errors"}, "properties": [
+            {"id": "unit", "value": "percent"}, {"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}, {"id": "custom.lineWidth", "value": 4},
+            {"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [2, 2]}}, {"id": "custom.axisPlacement", "value": "right"},
+            {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "blue", "value": null}, {"color": "red", "value": 5}]}},
+            {"id": "mappings", "value": [{"type": "value", "options": {"7": {"text": "Seven", "color": "green"}}}]},
+            {"id": "links", "value": [{"title": "Go", "url": "/go", "targetBlank": true}]},
+            {"id": "custom.hideFrom", "value": {"legend": false, "tooltip": true, "viz": true}}
+          ]},
+          {"matcher": {"id": "byRegexp", "options": "/^lat.*/"}, "properties": [{"id": "decimals", "value": 3}]},
+          {"matcher": {"id": "byType", "options": "number"}, "properties": [{"id": "min", "value": -1}]},
+          {"matcher": {"id": "byFrameRefID", "options": "B"}, "properties": [{"id": "displayName", "value": "Stock"}]}
+        ]
+      },
+      "options": {"legend": {"displayMode": "table", "placement": "right", "showLegend": true, "calcs": ["mean", "max"]}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "transformations": [
+        {"id": "organize", "options": {"excludeByName": {"job": true, "app": false}, "indexByName": {"b": 1, "a": 0}, "renameByName": {"a": "First"}}},
+        {"id": "calculateField", "options": {"mode": "binary", "alias": "double", "binary": {"left": {"matcher": {"id": "byName", "options": "a"}}, "operator": "*", "right": {"fixed": "2"}}, "replaceFields": false}},
+        {"id": "filterByValue", "options": {"filters": [{"fieldName": "a", "config": {"id": "between", "options": {"from": 1, "to": 5}}}], "match": "any", "type": "include"}},
+        {"id": "groupBy", "options": {"fields": {"app": {"operation": "groupby", "aggregations": []}, "value.max": {"operation": "aggregate", "aggregations": ["max"]}}}},
+        {"id": "sortBy", "options": {"fields": {}, "sort": [{"field": "a", "desc": true}]}}
+      ]},
+    {"id": 2, "type": "stat", "title": "Load", "gridPos": {"x": 12, "y": 0, "w": 6, "h": 8}, "libraryPanel": {"uid": "lib-load", "name": "Load"}},
+    {"id": 3, "type": "table", "title": "Stock", "gridPos": {"x": 18, "y": 0, "w": 6, "h": 8}, "datasource": {"type": "loki", "uid": "logs"},
+      "targets": [{"refId": "A", "expr": "count_over_time({app=\"shop\"}[5m])", "queryType": "instant", "maxLines": 20}],
+      "fieldConfig": {"defaults": {"custom": {"align": "center", "inspect": true, "cellOptions": {"type": "gauge", "mode": "lcd", "valueDisplayMode": "text"}}},
+        "overrides": [{"matcher": {"id": "byName", "options": "b"}, "properties": [{"id": "custom.cellOptions", "value": {"type": "color-background", "mode": "basic", "applyToRow": true}}, {"id": "custom.width", "value": 120}]}]},
+      "options": {"showHeader": true, "cellHeight": "md", "footer": {"show": true, "reducer": ["sum"], "countRows": false, "enablePagination": true}, "sortBy": [{"displayName": "b", "desc": true}]}},
+    {"id": 10, "type": "row", "title": "Details", "collapsed": true, "gridPos": {"x": 0, "y": 8, "w": 24, "h": 1}, "panels": [
+      {"id": 11, "type": "text", "title": "About", "gridPos": {"x": 0, "y": 9, "w": 12, "h": 6}, "options": {"mode": "markdown", "content": "# Hello"}},
+      {"id": 12, "type": "gauge", "title": "Fill", "gridPos": {"x": 12, "y": 9, "w": 12, "h": 6}, "datasource": {"type": "grafana-testdata-datasource", "uid": "test"}, "targets": [{"refId": "A", "scenarioId": "random_walk", "seriesCount": 2, "alias": "walk"}], "options": {"showThresholdLabels": true, "orientation": "vertical"}}
+    ]},
+    {"id": 20, "type": "row", "title": "Logs", "collapsed": false, "gridPos": {"x": 0, "y": 9, "w": 24, "h": 1}, "panels": []},
+    {"id": 21, "type": "logs", "title": "Lines", "gridPos": {"x": 0, "y": 10, "w": 24, "h": 8}, "datasource": {"type": "loki", "uid": "logs"}, "targets": [{"refId": "A", "expr": "{app=\"shop\"}", "queryType": "range"}], "options": {"sortOrder": "Ascending", "showTime": true, "wrapLogMessage": true, "dedupStrategy": "numbers"}}
+  ]
+}"##
+
+priv const OLD: str = r##"{
+  "title": "Old", "schemaVersion": 12, "timezone": "browser", "refresh": false,
+  "rows": [
+    {"title": "First", "showTitle": true, "collapse": false, "height": "300px", "panels": [
+      {"id": 1, "type": "graph", "title": "Traffic", "span": 6, "datasource": "Metrics", "lines": true, "linewidth": 2, "fill": 3, "stack": true, "steppedLine": true, "nullPointMode": "connected",
+        "legend": {"show": true, "values": true, "avg": true, "current": true, "alignAsTable": true, "rightSide": true}, "tooltip": {"shared": true, "sort": 2},
+        "yaxes": [{"format": "bytes", "label": "in", "logBase": 10, "min": 0, "show": true}, {"format": "percent", "max": 100, "show": true}], "xaxis": {"mode": "time", "show": true},
+        "aliasColors": {"api": "#E24D42"}, "seriesOverrides": [{"alias": "/cpu/", "yaxis": 2, "bars": true, "lines": false}],
+        "thresholds": [{"value": 90, "op": "gt", "colorMode": "critical", "line": true, "fill": false}],
+        "alert": {"name": "High traffic", "conditions": []},
+        "targets": [{"refId": "A", "expr": "traffic", "intervalFactor": 2}]},
+      {"id": 2, "type": "singlestat", "title": "Up", "span": 6, "format": "percent", "valueName": "avg", "colorValue": true, "colors": ["red", "orange", "green"], "thresholds": "50,90", "valueMaps": [{"op": "=", "text": "Nothing", "value": "null"}], "mappingType": 1, "sparkline": {"show": true}, "targets": [{"refId": "A", "expr": "up"}]},
+      {"id": 3, "type": "singlestat", "title": "Disk", "span": 12, "gauge": {"show": true, "minValue": 0, "maxValue": 200, "thresholdMarkers": true, "thresholdLabels": true}, "targets": [{"refId": "A", "expr": "disk"}]}
+    ]},
+    {"title": "Second", "collapse": true, "repeat": "host", "panels": [
+      {"id": 4, "type": "table", "title": "Hosts", "span": 12, "transform": "timeseries_aggregations", "columns": [{"text": "Avg", "value": "avg"}], "styles": [{"pattern": "/^load/", "type": "number", "unit": "percent", "decimals": 1, "colorMode": "cell", "colors": ["green", "orange", "red"], "thresholds": ["50", "80"]}, {"pattern": "id", "type": "hidden"}], "targets": [{"refId": "A", "expr": "load"}]},
+      {"id": 5, "type": "text", "title": "Read me", "span": 12, "mode": "html", "content": "<b>x</b>"}
+    ]}
+  ]
+}"##
+
+priv fn imported_from(text: str) -> Imported fails { Invalid } { import(text)? }
+
+priv fn panel_with(body: str) -> dashboard.Panel fails { Invalid } {
+    import("{\"title\":\"t\",\"timezone\":\"utc\",\"panels\":[$body]}")?.dashboard.panels[0].clone()
+}
+
+priv fn reasons_with(body: str) -> str fails { Invalid } {
+    let found = import("{\"title\":\"t\",\"timezone\":\"utc\",\"panels\":[$body]}")?
+    std.text.join([notice.text() for notice in found.notices], "\n")
+}
+
+priv fn pairs_of(options: Map<str, str>, names: [str]) -> str {
+    std.text.join([options.lookup(name) ?? "?" for name in names], " ")
+}

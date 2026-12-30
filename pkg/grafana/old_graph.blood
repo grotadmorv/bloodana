@@ -13,7 +13,8 @@ priv fn keep(mut looks: OldLooks, path: str, value: str) {
     let _ = put_setting(mut looks.options, looks.settings, full, value)
 }
 
-priv fn is_old(written: str) -> bool {
+priv fn is_old(draft: Draft, item: Node, written: str) -> bool {
+    if written == "table" { return draft.has(item, "styles") && !draft.has(item, "fieldConfig") }
     ["graph", "singlestat", "table-old", "grafana-piechart-panel"].any { name => name == written }
 }
 
@@ -22,7 +23,7 @@ priv fn read_old_looks(mut draft: Draft, item: Node, written: str, move settings
     match written {
         "graph" => read_old_graph(mut draft, item, mut looks, mut panel)
         "singlestat" => read_single_stat(mut draft, item, mut looks, mut panel)
-        "table-old" => read_old_table(mut draft, item, mut looks, mut panel)
+        "table-old" | "table" => read_old_table(mut draft, item, mut looks, mut panel)
         _ => read_old_pie(mut draft, item, mut looks, mut panel)
     }
     for entry in looks.options.entries() { panel.options.insert(entry.0.clone(), entry.1.clone()) }
@@ -47,7 +48,10 @@ priv fn read_old_graph(mut draft: Draft, item: Node, mut looks: OldLooks, mut pa
     let axes = draft.items(item, "yaxes", 2)
     if !axes.is_empty() { read_old_axis(mut draft, axes[0], mut looks, mut panel.style) }
     let right = if axes.len() > 1 { axes[1] } else { ABSENT }
-    for format in draft.items(item, "y_formats", 2) { if axes.is_empty() && panel.style.unit == "none" { panel.style.unit = read_unit(mut draft, format) } }
+    let formats = draft.items(item, "y_formats", 2)
+    if axes.is_empty() && !formats.is_empty() { panel.style.unit = read_unit(mut draft, formats[0]) }
+    draft.ignore(draft.at(item, "y_formats"))
+    if read_decimals(mut draft, item, "decimals") is .Some(count) { panel.style.decimals = .Some(count) }
     read_old_strokes(mut draft, item, mut looks)
     let fill = draft.number(item, "fill") ?? 1.0
     keep(mut looks, "custom.fillOpacity", plain_number(std.f64.clamp(fill * 10.0, 0.0, 100.0)))

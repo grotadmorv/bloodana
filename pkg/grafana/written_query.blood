@@ -1,0 +1,196 @@
+namespace grafana
+
+priv fn kind_in(query: source.Query, sources: [source.Config]) -> source.Kind {
+    if query.operation.is_some() { return .Expression }
+    if query.source_uid == DASHBOARD_SOURCE { return .Dashboard }
+    if query.source_uid == MIXED_SOURCE { return .Mixed }
+    for known in sources { if known.uid == query.source_uid { return known.kind } }
+    if query.options.contains("scenario") { return .TestData }
+    if query.format == .Logs || query.options.contains("max_lines") { .Loki } else { .Prometheus }
+}
+
+priv fn written_origin(query: source.Query, sources: [source.Config]) -> str {
+    let plugin = if query.source_uid == OWN_SOURCE { "grafana" } else { plugin_of(kind_in(query, sources)) }
+    let uid = if query.operation.is_some() { EXPRESSION_SOURCE } else { query.source_uid.clone() }
+    named([("type", std.json.encode(plugin)), ("uid", std.json.encode(uid))])
+}
+
+priv fn written_target(query: source.Query, sources: [source.Config]) -> str {
+    let sheet = Sheet.new()
+    sheet.say("refId", query.ref_id)
+    sheet.put("datasource", written_origin(query, sources))
+    sheet.mark("hide", query.hidden)
+    match kind_in(query, sources) {
+        .Expression => write_operation(mut sheet, query)
+        .Dashboard => sheet.put("panelId", typed(query.text))
+        .TestData => write_test_data(mut sheet, query)
+        .Csv => sheet.say("path", query.text)
+        .Json => sheet.put("fields", listed([named([("jsonPath", std.json.encode(query.text))])]))
+        .Loki => {
+            sheet.put("expr", std.json.encode(query.text))
+            sheet.say("legendFormat", query.legend)
+            sheet.say("queryType", if query.instant { "instant" } else { "range" })
+            if query.options.lookup("max_lines") is .Some(most) { sheet.put("maxLines", typed(most)) }
+            sheet.say("interval", query.options.lookup("step") ?? "")
+        }
+        .Prometheus | .Host | .Mixed => {
+            sheet.put("expr", std.json.encode(query.text))
+            sheet.say("legendFormat", query.legend)
+            sheet.put("instant", if query.instant { "true" } else { "false" })
+            sheet.put("range", if query.instant { "false" } else { "true" })
+            let is_heatmap = (query.options.lookup("heatmap") ?? "") == "true"
+            sheet.say("format", if query.format == .Table { "table" } else if is_heatmap { "heatmap" } else { "time_series" })
+            sheet.say("interval", query.options.lookup("step") ?? "")
+        }
+    }
+    sheet.close()
+}
+
+priv fn write_test_data(mut sheet: Sheet, query: source.Query) {
+    let scenario = query.options.lookup("scenario") ?? ""
+    sheet.say("scenarioId", scenario)
+    if scenario == "predictable_csv_wave" {
+        let wave = Sheet.new()
+        wave.put("timeStep", typed(query.options.lookup("time_step") ?? "60"))
+        wave.say("valuesCSV", query.text)
+        wave.say("name", query.legend)
+        wave.say("labels", query.options.lookup("labels") ?? "")
+        sheet.put("csvWave", listed([wave.close()]))
+        return
+    }
+    sheet.say("alias", query.legend)
+    sheet.say(if scenario == "csv_content" { "csvContent" } else { "stringInput" }, query.text)
+    for pair in TEST_TEXTS { if query.options.lookup(pair.1) is .Some(value) { sheet.put(pair.0, typed(value)) } }
+    if query.options.lookup("on_value") is .Some(value) { sheet.put("pulseWave.onValue", typed(value)) }
+    if query.options.lookup("off_value") is .Some(value) { sheet.put("pulseWave.offValue", typed(value)) }
+}
+
+priv fn write_operation(mut sheet: Sheet, query: source.Query) {
+    let Option.Some(operation) = query.operation else { return }
+    match operation {
+        .Math { formula } => {
+            sheet.say("type", "math")
+            sheet.say("expression", formula)
+        }
+        .Reduce { input, reducer, mode } => {
+            sheet.say("type", "reduce")
+            sheet.say("expression", input)
+            sheet.say("reducer", reducer.name())
+            match mode {
+                .Strict => sheet.put("settings.mode", "\"\"")
+                .DropNonNumeric => sheet.say("settings.mode", "dropNN")
+                .ReplaceNonNumeric { value } => {
+                    sheet.say("settings.mode", "replaceNN")
+                    sheet.put("settings.replaceWithValue", plain_number(value))
+                }
+            }
+        }
+        .Resample { input, step_ms, down, up } => {
+            sheet.say("type", "resample")
+            sheet.say("expression", input)
+            sheet.say("window", "${step_ms}ms")
+            sheet.say("downsampler", down.name())
+            sheet.say("upsampler", match up {
+                .Pad => "pad"
+                .Backfill => "backfilling"
+                .FillNan => "fillna"
+            })
+        }
+        .Threshold { input, condition } => {
+            sheet.say("type", "threshold")
+            sheet.say("expression", input)
+            let (name, limits) = written_condition(condition)
+            let evaluator = named([("type", std.json.encode(name)), ("params", listed([plain_number(limit) for limit in limits]))])
+            sheet.put("conditions", listed([named([("evaluator", evaluator)])]))
+        }
+    }
+}
+
+priv fn written_condition(condition: expression.Condition) -> (str, Vec<f64>) {
+    match condition {
+        .Above { limit } => ("gt", [limit])
+        .Below { limit } => ("lt", [limit])
+        .AtLeast { limit } => ("gte", [limit])
+        .AtMost { limit } => ("lte", [limit])
+        .EqualTo { limit } => ("eq", [limit])
+        .DifferentFrom { limit } => ("ne", [limit])
+        .Within { low, high } => ("within_range", [low, high])
+        .Outside { low, high } => ("outside_range", [low, high])
+    }
+}
+
+priv fn written_annotation(annotation: dashboard.AnnotationQuery, sources: [source.Config]) -> str {
+    let query = annotation.query
+    let sheet = Sheet.new()
+    sheet.say("name", annotation.name)
+    sheet.put("enable", if annotation.enabled { "true" } else { "false" })
+    sheet.say("iconColor", annotation.color.name())
+    sheet.put("datasource", written_origin(query, sources))
+    sheet.say("target.refId", query.ref_id)
+    if query.source_uid == OWN_SOURCE {
+        sheet.say("target.type", "tags")
+        let tags = query.options.lookup("tags") ?? ""
+        sheet.put("target.tags", if tags.is_empty() { "[]" } else { listed([std.json.encode(tag) for tag in tags.split(",")]) })
+        sheet.mark("target.matchAny", (query.options.lookup("match_any") ?? "") == "true")
+        sheet.put("target.limit", typed(query.options.lookup("limit") ?? "100"))
+        return sheet.close()
+    }
+    sheet.say("expr", query.text)
+    for pair in ANNOTATION_TEXTS { sheet.say(pair.0, query.options.lookup(pair.1) ?? "") }
+    sheet.mark("useValueForTime", (query.options.lookup("value_is_time") ?? "") == "true")
+    sheet.close()
+}
+
+priv fn written_variable(variable: dashboard.Variable, sources: [source.Config]) -> str {
+    let sheet = Sheet.new()
+    for known in VARIABLE_KINDS { if known.1 == variable.kind { sheet.say("type", known.0) } }
+    sheet.say("name", variable.name)
+    sheet.say("label", variable.label)
+    sheet.put("hide", match variable.hide {
+        .Nothing => "0"
+        .Label => "1"
+        .Everything => "2"
+    })
+    sheet.put("sort", match variable.sort {
+        .Unsorted => "0"
+        .Ascending => "1"
+        .Descending => "2"
+        .NumberAscending => "3"
+        .NumberDescending => "4"
+    })
+    sheet.put("multi", if variable.multi { "true" } else { "false" })
+    sheet.put("includeAll", if variable.includes_all { "true" } else { "false" })
+    sheet.say("allValue", variable.all_value)
+    sheet.say("regex", variable.pattern)
+    if !variable.source_uid.is_empty() {
+        sheet.put("datasource", written_origin(source.Query.new("", variable.source_uid, ""), sources))
+    }
+    if variable.kind == .AdHoc {
+        sheet.put("filters", listed([written_filter(filter) for filter in variable.current]))
+        return sheet.close()
+    }
+    if variable.kind == .Switch {
+        sheet.put("options", listed([named([("value", std.json.encode(value)), ("text", std.json.encode(value))]) for value in variable.text.split(",")]))
+    } else {
+        let kind = if variable.kind == .Datasource { source.Kind.from_name(variable.text) } else { Option<source.Kind>.None }
+        sheet.put("query", std.json.encode(if kind is .Some(known) { plugin_of(known) } else { variable.text.clone() }))
+    }
+    if variable.kind == .Query { sheet.put("refresh", "2") }
+    let chosen = if variable.multi || variable.current.len() > 1 {
+        listed_texts(variable.current)
+    } else if variable.current.is_empty() {
+        "\"\""
+    } else {
+        std.json.encode(variable.current[0])
+    }
+    sheet.put("current.value", chosen)
+    sheet.put("current.text", chosen)
+    sheet.close()
+}
+
+priv fn written_filter(filter: str) -> str {
+    let sides = filter.splitn("|", 3)
+    let texts = ["", "", ""]
+    for i in 0..sides.len() { texts[i] = sides[i].clone() }
+    named([("key", std.json.encode(texts[0])), ("operator", std.json.encode(texts[1])), ("value", std.json.encode(texts[2]))])
+}

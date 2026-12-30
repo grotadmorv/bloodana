@@ -12,7 +12,7 @@ priv fn read_color(mut draft: Draft, node: Node) -> Option<display.Color> {
         draft.note(node, "the color ${quoted(text)} is not understood")
         return .None
     }
-    if base != "text" { draft.note(node, "the color ${quoted(text)} becomes ${color.name()}") }
+    if base != "text" { draft.shade(clip_to(text, 30), color) }
     .Some(color)
 }
 

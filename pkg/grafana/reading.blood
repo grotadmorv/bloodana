@@ -21,9 +21,12 @@ pub fn import(text: str) -> Imported fails { Invalid } {
         "id", "version", "schemaVersion", "gnetId", "iteration", "revision", "style", "__requires", "__elements", "hideControls"
         "sharedCrosshair", "originalTitle", "timeRangeUpdatedDuringEditOrView", "liveNow", "preload", "variables", "rows"
     ])
-    draft.expect(root, "graphTooltip", "0")
+    if (draft.number(root, "graphTooltip") ?? 0.0) != 0.0 {
+        draft.note(draft.at(root, "graphTooltip"), "the cursor is not shared between panels")
+    }
     draft.expect(root, "fiscalYearStartMonth", "0")
     draft.leftovers(root)
+    draft.leave()
     if draft.missed > 0 { draft.notices.push(Notice { panel: "", setting: "", reason: "${draft.missed} more notices are not shown" }) }
     Imported {
         dashboard: board, library_panels, sources: draft.sources.clone(), constants: draft.constants.clone(), notices: draft.notices.clone()
@@ -67,15 +70,19 @@ priv fn read_clock(mut draft: Draft, root: Node, mut board: dashboard.Dashboard)
             }
         }
     }
+    let picker = draft.at(root, "timepicker")
+    draft.ignore_all(picker, ["refresh_intervals", "time_options", "collapse", "enable", "notice", "now", "status", "type"])
+    draft.expect(root, "weekStart", "")
     let zone = draft.text(root, "timezone")
+    if fixed_offset(zone) is .Some(minutes) {
+        board.offset_minutes = minutes
+        return
+    }
     match zone {
         "utc" | "UTC" | "Etc/UTC" => {}
         "" | "browser" => draft.note(draft.at(root, "timezone"), "the time zone of the browser is not known by a server, UTC is used")
         _ => draft.note(draft.at(root, "timezone"), "the time zone ${quoted(zone)} is not kept, UTC is used: set its offset")
     }
-    let picker = draft.at(root, "timepicker")
-    draft.ignore_all(picker, ["refresh_intervals", "time_options", "collapse", "enable", "notice", "now", "status", "type"])
-    draft.expect(root, "weekStart", "")
 }
 
 priv fn is_range(start: str, end: str) -> bool {

@@ -1,0 +1,31 @@
+namespace grafana
+
+priv fn read_old_heatmap(mut draft: Draft, item: Node, mut panel: dashboard.Panel) {
+    if !draft.has(item, "dataFormat") && !draft.has(item, "cards") { return }
+    draft.ignore_all(item, [
+        "cards", "heatmap", "highlightCards", "xAxis", "yBucketBound", "xBucketNumber", "xBucketSize", "yBucketNumber", "yBucketSize"
+        "tooltipDecimals", "links", "reverseYBuckets"
+    ])
+    panel.options.insert("calculate", if draft.text(item, "dataFormat") == "tsbuckets" { "false" } else { "true" })
+    let color = draft.at(item, "color")
+    draft.ignore_all(color, ["cardColor", "colorScale", "exponent"])
+    let scheme = draft.text(color, "colorScheme")
+    if scheme.starts_with("interpolate") { panel.options.insert("scheme", scheme[11..scheme.len()].clone()) }
+    if draft.text(color, "mode") == "opacity" { panel.options.insert("color_mode", "opacity") }
+    for limit in ["min", "max"] {
+        let value = draft.text(color, limit)
+        if !value.is_empty() { panel.options.insert("color_$limit", value) }
+    }
+    let axis = draft.at(item, "yAxis")
+    draft.ignore_all(axis, ["splitFactor", "logBase"])
+    for pair in [("format", "y_unit"), ("decimals", "y_decimals"), ("min", "y_min"), ("max", "y_max"), ("width", "axis_width")] {
+        let value = draft.text(axis, pair.0)
+        if !value.is_empty() { panel.options.insert(pair.1.clone(), value) }
+    }
+    if !draft.flag_or(axis, "show", true) { panel.options.insert("axis", "hidden") }
+    if draft.flag(item, "hideZeroBuckets") { panel.options.insert("hide_below", "0.000000001") }
+    let tooltip = draft.at(item, "tooltip")
+    if !draft.flag_or(tooltip, "show", true) { panel.options.insert("tooltip", "hidden") }
+    if draft.flag(tooltip, "showHistogram") { panel.options.insert("tooltip_histogram", "true") }
+    draft.ignore(draft.at(item, "legend"))
+}

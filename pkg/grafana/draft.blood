@@ -1,7 +1,8 @@
 namespace grafana
 
 priv const MOST_NOTICES: u64 = 2_000
-priv const LONGEST_NOTE: u64 = 160
+priv const LONGEST_NOTE: u64 = 240
+priv const MOST_SHADES: u64 = 8
 priv const LARGEST_WHOLE: f64 = 9_007_199_254_740_991.0
 priv const UNKNOWN: str = "Bloodana has no such setting"
 
@@ -13,6 +14,7 @@ pub struct Draft {
     priv notices: Vec<Notice>
     priv told: Set<str>
     priv missed: u64
+    priv shades: Vec<str>
     priv sources: Vec<SourceNeed>
     priv constants: Vec<ConstantNeed>
     priv plugins: Map<str, str>
@@ -21,7 +23,7 @@ pub struct Draft {
 pub fn Draft.new(move tree: Tree) -> Draft {
     let used = Vec.filled<bool>(tree.branches.len(), false)
     Draft {
-        tree, used, place: "", base: ROOT, notices: [], told: Set.new(), missed: 0, sources: [], constants: []
+        tree, used, place: "", base: ROOT, notices: [], told: Set.new(), missed: 0, shades: [], sources: [], constants: []
         plugins: Map.new()
     }
 }
@@ -35,6 +37,28 @@ pub fn Draft.note_as(mut draft: Draft, setting: str, reason: str) {
     let notice = Notice { panel: draft.place.clone(), setting: clip(setting), reason: clip(reason) }
     if !draft.told.insert(notice.text()) { return }
     if draft.notices.len() < MOST_NOTICES { draft.notices.push(notice) } else { draft.missed += 1 }
+}
+
+pub fn Draft.enter(mut draft: Draft, node: Node, title: str) {
+    draft.place = clip(title)
+    draft.base = node
+}
+
+pub fn Draft.leave(mut draft: Draft) {
+    let count = draft.shades.len()
+    if count > 0 {
+        let first = std.text.join([draft.shades[i].clone() for i in 0..std.num.min(count, MOST_SHADES)], ", ")
+        let rest = if count > MOST_SHADES { " and ${count - MOST_SHADES} more" } else { "" }
+        draft.shades = []
+        draft.note_as("colors", "eight colors exist here: $first$rest")
+    }
+    draft.place = ""
+    draft.base = ROOT
+}
+
+pub fn Draft.shade(mut draft: Draft, written: str, color: display.Color) {
+    let told = "$written is ${color.name()}"
+    if draft.shades.len() < 200 && !draft.shades.contains(told) { draft.shades.push(told) }
 }
 
 pub fn Draft.at(draft: Draft, node: Node, name: str) -> Node { draft.tree.child(node, name) }
@@ -154,7 +178,7 @@ pub fn Draft.expect(mut draft: Draft, node: Node, name: str, usual: str) {
 }
 
 pub fn Draft.refuse(mut draft: Draft, node: Node) {
-    draft.note(node, "$UNKNOWN, it was ${quoted(draft.tree.write(node))}")
+    draft.note(node, "$UNKNOWN, it was ${clip_to(draft.tree.write(node), 60)}")
     draft.ignore(node)
 }
 

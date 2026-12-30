@@ -1,0 +1,110 @@
+namespace grafana
+
+priv fn written_override(rule: dashboard.Override, settings: [Setting]) -> str {
+    let (id, options) = written_match(rule.when)
+    let properties: Vec<str> = []
+    for known in [("unit", "unit"), ("display_name", "displayName"), ("no_value", "noValue"), ("decimals", "decimals"), ("min", "min"), ("max", "max")] {
+        let .Some(value) = rule.settings.lookup(known.0) else { continue }
+        let is_number = known.1 == "decimals" || known.1 == "min" || known.1 == "max"
+        properties.push(property(known.1, if is_number { typed(value) } else { std.json.encode(value) }))
+    }
+    if rule.settings.contains("color") || rule.settings.contains("color_scheme") {
+        properties.push(property("color", written_color_mode(rule.settings)))
+    }
+    if rule.settings.lookup("threshold_steps") is .Some(steps) {
+        properties.push(property("thresholds", written_thresholds(thresholds_in(steps, rule.settings.lookup("threshold_mode") ?? ""))))
+    }
+    let mappings = mappings_in(rule.settings)
+    if !mappings.is_empty() { properties.push(property("mappings", listed([written_mapping(mapping) for mapping in mappings]))) }
+    let links = links_in(rule.settings)
+    if !links.is_empty() { properties.push(property("links", listed(links))) }
+    if rule.settings.lookup("hide_in") is .Some(hidden) { properties.push(property("custom.hideFrom", written_hidden(hidden))) }
+    for custom in customs(rule.settings, settings) { properties.push(property(custom.0, custom.1)) }
+    named([("matcher", named([("id", std.json.encode(id)), ("options", options)])), ("properties", listed(properties))])
+}
+
+priv fn property(id: str, value: str) -> str { named([("id", std.json.encode(id)), ("value", value.clone())]) }
+
+priv fn written_match(when: dashboard.FieldMatch) -> (str, str) {
+    match when {
+        .Named { name } => ("byName", std.json.encode(name))
+        .Like { pattern } => ("byRegexp", std.json.encode("/$pattern/"))
+        .FromQuery { ref_id } => ("byFrameRefID", std.json.encode(ref_id))
+        .OfKind { kind } => ("byType", std.json.encode(written_kind(kind)))
+    }
+}
+
+priv fn written_kind(kind: frame.Kind) -> str {
+    match kind {
+        .Time => "time"
+        .Number => "number"
+        .Text => "string"
+        .Truth => "boolean"
+    }
+}
+
+priv fn customs(changes: Map<str, str>, settings: [Setting]) -> Vec<(str, str)> {
+    let start = "${FIELD}custom."
+    let sheet = Sheet.new()
+    write_settings(mut sheet, unsettled(changes), settings)
+    let names: Vec<str> = []
+    let found: Vec<(str, str)> = []
+    for line in sheet.lines {
+        if !line.0.starts_with(start) { continue }
+        let rest = line.0[start.len()..line.0.len()].clone()
+        let dot = rest.find(".") ?? rest.len()
+        let name = rest[0..dot].clone()
+        if names.contains(name) { continue }
+        names.push(name.clone())
+        if dot == rest.len() {
+            found.push(("custom.$name", line.1.clone()))
+            continue
+        }
+        let head = "$start$name."
+        let inside = [(other.0.clone(), other.1.clone()) for other in sheet.lines if other.0.starts_with(head)]
+        found.push(("custom.$name", nested(inside, head.len())))
+    }
+    found
+}
+
+priv fn thresholds_in(steps: str, mode: str) -> display.Thresholds {
+    let thresholds = display.Thresholds.none()
+    if mode == "percentage" { thresholds.mode = .Percentage }
+    for part in steps.split(",") {
+        let sides = part.trim().splitn(":", 2)
+        let color = display.Color.from_name(sides[sides.len() - 1]) ?? .Green
+        if sides.len() == 1 {
+            thresholds.base = color
+            continue
+        }
+        let start = std.num.parse_f64(sides[0]) catch { std.Malformed { .. } => continue }
+        if std.f64.is_finite(start) { thresholds.steps.push(display.Step { start, color }) }
+    }
+    thresholds
+}
+
+priv fn mappings_in(changes: Map<str, str>) -> Vec<display.Mapping> {
+    let mappings: Vec<display.Mapping> = []
+    for i in 1..MOST_MAPPINGS + 1 {
+        let start = "mapping.$i"
+        let when: display.Match = if changes.lookup("$start.value") is .Some(text) {
+            .Value { text }
+        } else if changes.lookup("$start.regex") is .Some(expression) {
+            .Regex { expression }
+        } else if changes.lookup("$start.special") is .Some(name) {
+            .Special { kind: special_named(name) ?? .Null }
+        } else if changes.contains("$start.from") || changes.contains("$start.to") {
+            .Range { low: number_in(changes, "$start.from"), high: number_in(changes, "$start.to") }
+        } else {
+            break
+        }
+        let color = display.Color.from_name(changes.lookup("$start.color") ?? "")
+        mappings.push(display.Mapping { when, text: changes.lookup("$start.text"), color })
+    }
+    mappings
+}
+
+priv fn number_in(changes: Map<str, str>, name: str) -> Option<f64> {
+    let number = std.num.parse_f64(changes.lookup(name) ?? "") catch { std.Malformed { .. } => return .None }
+    if std.f64.is_finite(number) { .Some(number) } else { .None }
+}

@@ -1,0 +1,167 @@
+namespace grafana
+
+test "the modern model is read without a notice" {
+    let found = imported_from(MODERN)?
+    std.test.assert_eq(std.text.join([notice.text() for notice in found.notices], "\n"), "")
+    let board = found.dashboard
+    std.test.assert_eq("${board.uid} ${board.title} ${board.from} ${board.to} ${board.refresh_ms} ${board.tags.len()}", "shop Shop now-3h now 30000 2")
+    assert board.links[0].tags == ["shop"] && board.links[0].keeps_time && board.links[0].keeps_variables
+    std.test.assert_eq(found.constants[0].name, "VAR_ZONE")
+    std.test.assert_eq(std.text.join([need.uid.clone() for need in found.sources], " "), "$${DS_METRICS} logs test")
+    assert found.sources[0].kind == .Some(.Prometheus) && found.sources[1].kind == .Some(.Loki)
+}
+
+test "every kind of variable is read" {
+    let variables = imported_from(MODERN)?.dashboard.variables
+    std.test.assert_eq(std.text.join([variable.text.clone() for variable in variables], ";"), "label_values(up, app);small,large;abc;$${VAR_ZONE};loki;1m,5m,1h;;on,off")
+    let app = variables[0]
+    assert app.multi && app.includes_all && app.current == [ALL] && app.sort == .Ascending && app.all_value == ".*"
+    assert variables[1].hide == .Label && variables[3].hide == .Everything
+    std.test.assert_eq(variables[6].current[0], "job|=|api")
+    std.test.assert_eq(variables[7].current[0], "off")
+}
+
+test "annotations keep their source and their tags" {
+    let annotations = imported_from(MODERN)?.dashboard.annotations
+    std.test.assert_eq(annotations.len(), 2)
+    assert annotations[0].query.text.starts_with("changes") && annotations[0].enabled && annotations[0].color == .Orange
+    std.test.assert_eq(pairs_of(annotations[0].query.options, ["step", "title", "tag_labels"]), "60s Deploy app")
+    assert annotations[1].query.source_uid == OWN_SOURCE && !annotations[1].enabled
+    std.test.assert_eq(pairs_of(annotations[1].query.options, ["tags", "match_any", "limit"]), "note true 50")
+}
+
+test "queries and expressions are read" {
+    let queries = imported_from(MODERN)?.dashboard.panels[0].queries
+    std.test.assert_eq(queries[0].legend, "{{app}}")
+    std.test.assert_eq(pairs_of(queries[0].options, ["step"]), "1m")
+    assert queries[1].instant && queries[1].hidden && queries[1].format == .Table
+    assert queries[2].operation == .Some(.Math { formula: "$$A * 2" })
+    assert queries[3].operation == .Some(.Reduce { input: "A", reducer: .Mean, mode: .DropNonNumeric })
+    assert queries[4].operation == .Some(.Resample { input: "A", step_ms: 60_000, down: .Max, up: .Backfill })
+    assert queries[5].operation == .Some(.Threshold { input: "D", condition: .Above { limit: 5.0 } })
+}
+
+test "the field settings and the options of a graph are read" {
+    let panel = imported_from(MODERN)?.dashboard.panels[0]
+    let style = panel.style
+    assert style.unit == "reqps" && style.decimals == .Some(1) && style.low == .Some(0.0) && style.high == .Some(100.0) && style.no_value == "none"
+    assert style.thresholds.mode == .Percentage && style.thresholds.steps[0].color == .Red
+    std.test.assert_eq(style.mappings.len(), 5)
+    std.test.assert_eq(
+        pairs_of(panel.options, ["draw", "interpolation", "line_width", "fill", "gradient", "points", "point_size", "connect_nulls", "disconnect"])
+        "lines step_after 2 25 opacity never 7 always never"
+    )
+    std.test.assert_eq(
+        pairs_of(panel.options, ["line_style", "dash", "stacking", "stack_group", "axis", "axis_label", "soft_max", "scale", "log_base"])
+        "dash 10,5 normal A left rate 50 log 2"
+    )
+    std.test.assert_eq(
+        pairs_of(panel.options, ["hide_in", "thresholds", "bar_align", "legend", "legend_place", "legend_values", "tooltip", "tooltip_sort"])
+        "legend area_lines before table right mean,max all descending"
+    )
+    std.test.assert_eq(pairs_of(panel.options, ["color_scheme", "display_name", "link.1.title", "max_points", "min_interval"]), "palette Orders Trace 300 15s")
+    assert panel.repeat == .Some(dashboard.Repeat { variable: "app", direction: .Horizontal, most_per_row: 3 })
+    assert panel.time_from == "1h" && panel.time_shift == "1d" && panel.links[0].new_tab
+}
+
+test "overrides become named settings" {
+    let rules = imported_from(MODERN)?.dashboard.panels[0].overrides
+    assert rules[0].when == .Named { name: "errors" } && rules[1].when == .Like { pattern: "^lat.*" }
+    assert rules[2].when == .OfKind { kind: .Number } && rules[3].when == .FromQuery { ref_id: "B" }
+    std.test.assert_eq(
+        pairs_of(rules[0].settings, ["unit", "color", "line_width", "line_style", "dash", "axis", "threshold_steps", "threshold_mode", "hide_in"])
+        "percent red 4 dash 2,2 right blue,5:red absolute tooltip,viz"
+    )
+    std.test.assert_eq(pairs_of(rules[0].settings, ["mapping.1.value", "mapping.1.text", "mapping.1.color", "link.1.url", "link.1.new_tab"]), "7 Seven green /go true")
+}
+
+test "the settings of a table and of its cells are read" {
+    let panel = imported_from(MODERN)?.dashboard.panels[2]
+    std.test.assert_eq(
+        pairs_of(panel.options, ["cell", "gauge_mode", "gauge_value", "align", "inspect", "cell_height", "footer", "pagination", "sort_by"])
+        "gauge lcd text center true medium sum true -b"
+    )
+    std.test.assert_eq(pairs_of(panel.overrides[0].settings, ["cell", "background_mode", "apply_to_row", "width"]), "color_background basic true 120")
+    assert panel.queries[0].instant
+}
+
+test "a library panel is found in the file" {
+    let found = imported_from(MODERN)?
+    let panel = found.dashboard.panels[1]
+    assert panel.library_uid == "lib-load" && panel.style.unit == "percent" && panel.queries[0].text == "load"
+    std.test.assert_eq(pairs_of(panel.options, ["graph", "calculation", "show"]), "none mean calculate")
+    assert found.library_panels.len() == 1 && found.library_panels[0].library_uid == "lib-load"
+}
+
+test "the panels of a closed row follow it and push the others down" {
+    let panels = imported_from(MODERN)?.dashboard.panels
+    std.test.assert_eq(std.text.join(["${panel.id}:${panel.place.y}" for panel in panels], " "), "1:0 2:0 3:0 10:8 11:9 12:9 20:15 21:16")
+    assert panels[3].collapsed && !panels[6].collapsed
+    std.test.assert_eq(pairs_of(panels[7].options, ["order", "show_time", "wrap_lines", "deduplication"]), "oldest true true numbers")
+    std.test.assert_eq(pairs_of(panels[5].queries[0].options, ["scenario", "series"]), "random_walk 2")
+}
+
+test "transformations are read" {
+    let transforms = imported_from(MODERN)?.dashboard.panels[0].transforms
+    assert transforms[0] == .Organize { order: ["a", "b"], hidden: ["job"], renames: [transform.Rename { field: "a", to: "First" }] }
+    assert transforms[3] == .GroupBy { keys: ["app"], aggregates: [transform.Aggregate { field: "value.max", calculations: [.Max] }] }
+    std.test.assert_eq(transforms.len(), 5)
+}
+
+test "the old rows and panels are read" {
+    let found = imported_from(OLD)?
+    let panels = found.dashboard.panels
+    std.test.assert_eq(
+        std.text.join(["${panel.visual.name()}:${panel.place.x},${panel.place.y},${panel.place.w},${panel.place.h}" for panel in panels], " ")
+        "row:0,0,24,1 timeseries:0,1,12,10 stat:12,1,12,10 gauge:0,11,24,10 row:0,21,24,1 table:0,22,24,9 text:0,31,24,9"
+    )
+    let graph = panels[1]
+    std.test.assert_eq(
+        pairs_of(graph.options, ["draw", "line_width", "fill", "stacking", "interpolation", "connect_nulls", "legend", "legend_place", "legend_values", "scale", "axis_label"])
+        "lines 2 30 normal step_after always table right mean,lastNotNull log in"
+    )
+    assert graph.style.unit == "bytes" && graph.style.thresholds.steps[0].start == 90.0
+    std.test.assert_eq(pairs_of(graph.options, ["thresholds", "tooltip", "tooltip_sort"]), "line all descending")
+    assert graph.overrides[1].when == .Like { pattern: "cpu" }
+    std.test.assert_eq(pairs_of(graph.overrides[1].settings, ["axis", "draw", "unit", "max"]), "right bars percent 100")
+    let stat = panels[2]
+    std.test.assert_eq(pairs_of(stat.options, ["calculation", "color_mode", "graph"]), "mean value area")
+    assert stat.style.thresholds.base == .Red && stat.style.thresholds.steps.len() == 2 && stat.style.mappings.len() == 1
+    assert panels[3].style.high == .Some(200.0) && panels[4].collapsed
+    let table = panels[5]
+    std.test.assert_eq(pairs_of(table.overrides[0].settings, ["unit", "decimals", "cell", "threshold_steps"]), "percent 1 color_background green,50:orange,80:red")
+    assert table.transforms == [.Reduce { calculations: [.Mean], keep_shape: false }]
+    std.test.assert_eq(pairs_of(panels[6].options, ["mode", "content"]), "html <b>x</b>")
+    let told = std.text.join([notice.text() for notice in found.notices], "\n")
+    for part in ["Traffic, alert", "intervalFactor", "timezone"] { std.test.assert_eq("$part ${told.contains(part)}", "$part true") }
+}
+
+test "whatever is not understood is told with its panel" {
+    std.test.assert_eq(
+        reasons_with(r#"{"type":"timeseries","title":"P","gridPos":{"x":0,"y":0,"w":1,"h":1},"options":{"later":{"a":1}}}"#)?
+        "P, options.later: Bloodana has no such setting, it was {\"a\":1}"
+    )
+    assert reasons_with(r#"{"type":"acme-thing","title":"P","targets":[{"refId":"A","expr":"x"}]}"#)?.contains("the visualization \"acme-thing\" does not exist here")
+    assert reasons_with(r#"{"type":"stat","title":"P","transformations":[{"id":"spatial","options":{}}]}"#)?.contains("the transformation \"spatial\"")
+    assert reasons_with(r#"{"type":"stat","title":"P","datasource":{"type":"mysql","uid":"m"},"targets":[{"refId":"A","rawSql":"select 1"}]}"#)?.contains("\"mysql\"")
+    assert reasons_with(r#"{"type":"stat","title":"P","fieldConfig":{"defaults":{},"overrides":[{"matcher":{"id":"byValue","options":{}},"properties":[]}]}}"#)?.contains("byValue")
+}
+
+test "a file wrapped by an API or a resource is opened" {
+    std.test.assert_eq(import(r#"{"meta":{},"dashboard":{"title":"in","panels":[]}}"#)?.dashboard.title, "in")
+    let resource = import(r#"{"apiVersion":"dashboard.grafana.app/v1beta1","kind":"Dashboard","metadata":{"name":"abc"},"spec":{"title":"r","panels":[]}}"#)?.dashboard
+    std.test.assert_eq("${resource.uid} ${resource.title}", "abc r")
+}
+
+test "sources and constants are chosen after the reading" {
+    let found = imported_from(MODERN)?
+    let sources: Map<str, str> = Map.new()
+    sources.insert("$${DS_METRICS}", "main")
+    let constants: Map<str, str> = Map.new()
+    constants.insert("VAR_ZONE", "south")
+    let board = found.connect(sources, constants)
+    assert board.panels[0].queries[0].source_uid == "main" && board.panels[2].queries[0].source_uid == "logs"
+    assert board.annotations[0].query.source_uid == "main" && board.variables[0].source_uid == "main"
+    std.test.assert_eq(board.variables[3].text, "south")
+    std.test.assert_eq(found.connect(Map.new(), Map.new()).variables[3].text, "north")
+}

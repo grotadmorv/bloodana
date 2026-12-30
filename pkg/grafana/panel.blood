@@ -1,14 +1,21 @@
 namespace grafana
 
 priv const MOST_TARGETS: u64 = 100
+priv const FORGOTTEN: [str; 34] = [
+    "nullPointMode", "valueName", "valueMaps", "rangeMaps", "mappingType", "mappingTypes", "valueFontSize", "prefix", "postfix"
+    "prefixFontSize", "postfixFontSize", "nullText", "sparkline", "gauge", "colors", "colorBackground", "colorValue", "tableColumn", "format"
+    "thresholds", "styles", "columns", "transform", "scroll", "showHeader", "sort", "pageSize", "fontSize", "aliasColors", "legend"
+    "seriesOverrides", "decimals", "tooltip", "bars"
+]
 priv const LARGEST_LIBRARY_PANEL: u64 = 65_536
 
 priv fn read_panel(mut draft: Draft, given: Node, otherwise: dashboard.Place) -> Option<dashboard.Panel> {
-    draft.place = clip(draft.text(given, "title"))
-    draft.base = given
+    let title = draft.text(given, "title")
+    draft.enter(given, if title.is_empty() { "Panel ${draft.text(given, "id")}" } else { title })
     if draft.has(given, "repeatPanelId") {
         draft.ignore(given)
         draft.note_as("repeatPanelId", "this copy of a repeated panel is left out, it is made again when shown")
+        draft.leave()
         return .None
     }
     let place = read_place(mut draft, given, otherwise)
@@ -28,10 +35,11 @@ priv fn read_panel(mut draft: Draft, given: Node, otherwise: dashboard.Place) ->
     let panel = read_content(mut draft, item, place)
     panel.id = id.to_u64()
     panel.library_uid = library_uid
-    draft.leftovers(given)
+    for child in draft.tree.children(given) {
+        if panel.visual != .Row || draft.name_of(child) != "panels" { draft.leftovers(child) }
+    }
     if item != given { draft.leftovers(item) }
-    draft.place = ""
-    draft.base = ROOT
+    draft.leave()
     .Some(panel)
 }
 
@@ -53,17 +61,16 @@ priv fn read_library(mut draft: Draft) -> Vec<dashboard.Panel> {
         draft.ignore_all(member.1, ["kind", "name", "uid"])
         if panels.len() == 100 { break }
         let .Some(model) = library_model(mut draft, member.0) else { continue }
-        draft.place = clip(draft.text(member.1, "name"))
-        draft.base = model
+        let name = clip(draft.text(member.1, "name"))
+        draft.enter(model, name)
         let panel = read_content(mut draft, model, dashboard.Place { x: 0, y: 0, w: 12, h: 8 })
         panel.id = panels.len() + 1
         panel.library_uid = member.0.clone()
-        if panel.title.is_empty() { panel.title = draft.place.clone() }
+        if panel.title.is_empty() { panel.title = name }
         draft.leftovers(model)
+        draft.leave()
         panels.push(panel)
     }
-    draft.place = ""
-    draft.base = ROOT
     panels
 }
 
@@ -104,7 +111,18 @@ priv fn read_looks(mut draft: Draft, item: Node, written: str, mut panel: dashbo
     panel.options = read_settings(mut draft, item, settings)
     read_combined(mut draft, item, mut panel)
     panel.overrides = read_overrides(mut draft, item, settings)
-    if is_old(written) { read_old_looks(mut draft, item, written, settings, mut panel) }
+    if panel.visual == .Text { read_old_text(mut draft, item, mut panel) }
+    if draft.has(item, "fieldConfig") && !is_old(draft, item, written) { draft.ignore_all(item, FORGOTTEN) }
+    if written == "heatmap" { read_old_heatmap(mut draft, item, mut panel) }
+    if is_old(draft, item, written) { read_old_looks(mut draft, item, written, settings, mut panel) }
+}
+
+priv fn read_old_text(mut draft: Draft, item: Node, mut panel: dashboard.Panel) {
+    for name in ["mode", "content"] {
+        let value = draft.text(item, name)
+        if !value.is_empty() && !panel.options.contains(name) { panel.options.insert(name.clone(), value) }
+    }
+    draft.ignore(draft.at(item, "style"))
 }
 
 priv fn read_visual(mut draft: Draft, item: Node, written: str) -> dashboard.Visual {

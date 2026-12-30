@@ -13,6 +13,7 @@ priv fn read_overrides(mut draft: Draft, item: Node, settings: [Setting]) -> Vec
         }
         let changes: Map<str, str> = Map.new()
         for property in draft.items(rule, "properties", 100) { read_property(mut draft, property, settings, mut changes) }
+        settle_cell(mut changes)
         if changes.is_empty() { continue }
         for when in found { all.push(dashboard.Override { when: when.clone(), settings: changes.clone() }) }
     }
@@ -84,6 +85,12 @@ priv fn read_custom(mut draft: Draft, id: str, value: Node, settings: [Setting],
     let fates: Vec<Fate> = []
     if draft.is_object(value) {
         for member in draft.members(value) {
+            if draft.is_object(member.1) {
+                for inner in draft.members(member.1) {
+                    fates.push(put_setting(mut changes, settings, "$path.${member.0}.${inner.0}", setting_text(draft, inner.1)))
+                }
+                continue
+            }
             fates.push(put_setting(mut changes, settings, "$path.${member.0}", setting_text(draft, member.1)))
         }
     } else {

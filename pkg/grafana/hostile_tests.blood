@@ -1,0 +1,68 @@
+namespace grafana
+
+priv fn refusal(text: str) -> str {
+    let _ = import(text) catch { Invalid { reason } => return reason }
+    "read"
+}
+
+test "what is not a dashboard is refused" {
+    for text in ["", "{", "[]", "1", "null", "\"a\"", "{}", "{\"title\":\"x\"}", "{\"spec\":{\"elements\":{},\"title\":\"v2\"}}"] {
+        assert refusal(text) != "read"
+    }
+}
+
+test "depth, size and counts are bounded" {
+    let deep = "{\"title\":\"d\",\"panels\":${std.text.repeat("[", 5_000)}${std.text.repeat("]", 5_000)}}"
+    assert refusal(deep) != "read"
+    assert refusal("{\"title\":\"${std.text.repeat("x", 5_000_000)}\",\"panels\":[]}") != "read"
+    assert refusal("{\"panels\":[${std.text.repeat("0,", 500_000)}0]}") != "read"
+    let many = import("{\"panels\":[${std.text.repeat("{\"type\":\"stat\",\"id\":1},", 3_000)}{\"type\":\"stat\"}]}")?
+    assert many.dashboard.panels.len() == 1_000 && many.notices.len() > 0 && many.notices.len() <= 2_001
+    let ids: Set<u64> = Set.new()
+    for panel in many.dashboard.panels { assert ids.insert(panel.id) }
+}
+
+test "a wrong type never stops the reading" {
+    let names = [
+        "gridPos", "targets", "fieldConfig", "options", "transformations", "links", "repeat", "id", "type", "title", "libraryPanel", "span"
+        "height", "datasource", "thresholds", "yaxes", "styles", "legend", "gauge", "colors", "alert", "panels", "xaxis", "seriesOverrides"
+        "maxPerRow", "minSpan", "color", "yAxis", "dataFormat", "valueMaps", "aliasColors", "y_formats", "decimals"
+    ]
+    let values = [
+        "null", "true", "-1", "1e308", "-1e308", "1e999", "99999999999999999999999", "0.1", "\"\"", "\"NaN\"", "\"1e400\"", "[]", "{}", "[null]"
+        "[[[1]]]", "{\"a\":{\"b\":1}}", "[{\"a\":[]}]", "\"é🙂\"", "\"$${\"", "\"$$\"", "\"/\"", "\"-\""
+    ]
+    for kind in ["graph", "timeseries", "singlestat", "table", "table-old", "heatmap", "row", "grafana-piechart-panel", "text", "canvas", "alertlist"] {
+        for name in names {
+            for value in values {
+                let text = "{\"title\":\"t\",\"panels\":[{\"type\":\"$kind\",\"$name\":$value}],\"rows\":[{\"panels\":[{\"$name\":$value}],\"$name\":$value}]}"
+                let found = import(text) catch { Invalid { .. } => continue }
+                let _ = export(found.dashboard)
+            }
+        }
+    }
+}
+
+test "a wrong type at the root never stops the reading" {
+    for name in ["time", "refresh", "timezone", "templating", "annotations", "links", "tags", "uid", "title", "__inputs", "__elements", "version", "timepicker"] {
+        for value in ["null", "true", "1e308", "-5", "\"\"", "\"x\"", "[]", "{}", "[1]", "{\"list\":[1,null,{},[]]}", "{\"from\":1e300,\"to\":\"now-999999999999999999y\"}", "{\"list\":[{\"type\":\"query\",\"name\":\"q\",\"query\":[1],\"current\":5}]}"] {
+            let found = import("{\"panels\":[],\"$name\":$value}") catch { Invalid { .. } => continue }
+            let _ = export(found.dashboard)
+        }
+    }
+}
+
+test "huge places and numbers stay inside the grid" {
+    let panel = panel_with(r#"{"type":"stat","gridPos":{"x":1e300,"y":-1e300,"w":9223372036854775807,"h":1e18},"fieldConfig":{"defaults":{"decimals":1e9,"min":1e999}}}"#)?
+    let place = panel.place
+    assert place.x >= 0 && place.x + place.w <= dashboard.COLUMNS && place.y >= 0 && place.h <= 1_000
+    assert panel.style.decimals == .None
+}
+
+test "a constant cannot multiply the size of a dashboard" {
+    let text = "{\"__inputs\":[{\"name\":\"X\",\"type\":\"constant\",\"value\":\"\"}],\"panels\":[{\"type\":\"stat\",\"targets\":[{\"refId\":\"A\",\"expr\":\"${std.text.repeat("$${X}", 10_000)}\"}]}]}"
+    let constants: Map<str, str> = Map.new()
+    constants.insert("X", std.text.repeat("y", 100_000))
+    let board = import(text)?.connect(Map.new(), constants)
+    assert board.panels[0].queries[0].text.len() <= 1_100_000
+}

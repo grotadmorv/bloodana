@@ -70,9 +70,40 @@ priv fn read_combined(mut draft: Draft, item: Node, mut panel: dashboard.Panel) 
     if draft.is_object(legend) { read_legend(mut draft, legend, mut options) }
     let sorts = [read_sorting(mut draft, sort) for sort in draft.items(draft.at(item, "options"), "sortBy", 5)]
     if !sorts.is_empty() { options.insert("sort_by", pack_names(sorts)) }
+    if panel.visual == .Table { read_old_footer(mut draft, draft.reach(item, "options.footer"), mut options) }
+    if panel.visual == .AlertList { read_states(mut draft, draft.reach(item, "options.stateFilter"), mut options) }
+    settle_cell(mut panel.options)
     draft.ignore_all(draft.at(item, "options"), ["dataLinks", "graph"])
     draft.expect(draft.at(item, "options"), "alertThreshold", "true")
     for entry in options.entries() { panel.options.insert(entry.0.clone(), entry.1.clone()) }
+}
+
+priv fn read_old_footer(mut draft: Draft, footer: Node, mut options: Map<str, str>) {
+    if !draft.is_object(footer) { return }
+    if draft.flag(footer, "enablePagination") { options.insert("pagination", "true") }
+    let reducers: Vec<str> = if draft.flag(footer, "countRows") { ["count"] } else { draft.texts(footer, "reducer", 20) }
+    if draft.flag(footer, "show") {
+        options.insert("footer", std.text.join(reducers, ","))
+        return
+    }
+    draft.ignore(footer)
+}
+
+priv fn read_states(mut draft: Draft, filter: Node, mut options: Map<str, str>) {
+    let states = [std.text.lower(member.0) for member in draft.members(filter) if draft.scalar(member.1) == "true"]
+    if !states.is_empty() { options.insert("states", std.text.join(states, ",")) }
+}
+
+priv fn settle_cell(mut options: Map<str, str>) {
+    let cell = options.lookup("cell") ?? ""
+    let parts = cell.split("/")
+    if parts.len() == 2 {
+        options.insert("background_mode", parts[1].clone())
+        options.insert("cell", parts[0].clone())
+    }
+    if !(options.lookup("cell") ?? "").starts_with("gauge") { return }
+    if options.lookup("background_mode") is .Some(mode) { options.insert("gauge_mode", mode) }
+    let _ = options.remove("background_mode")
 }
 
 priv fn read_legend(mut draft: Draft, legend: Node, mut options: Map<str, str>) {

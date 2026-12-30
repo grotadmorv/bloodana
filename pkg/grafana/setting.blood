@@ -1,5 +1,7 @@
 namespace grafana
 
+priv const RAW: str = "json"
+priv const LARGEST_RAW: u64 = 262_144
 priv const FIELD: str = "fieldConfig.defaults."
 
 @derive(Copy, Eq, Show)
@@ -44,12 +46,19 @@ priv fn read_settings(mut draft: Draft, panel: Node, settings: [Setting]) -> Map
     let options: Map<str, str> = Map.new()
     for setting in settings {
         let found = draft.reach(panel, setting.path)
-        if draft.tree.value(found) is .Nothing | .Object { .. } { continue }
-        let value = setting_text(draft, found)
+        if draft.tree.value(found) is .Nothing { continue }
+        let value = if setting.words == RAW { raw_text(mut draft, found) } else { setting_text(draft, found) }
         if value.is_empty() || put_setting(mut options, settings, setting.path, value) == .Unknown { continue }
         draft.ignore(found)
     }
     options
+}
+
+priv fn raw_text(mut draft: Draft, node: Node) -> str {
+    let text = draft.tree.write(node)
+    if text.len() <= LARGEST_RAW { return text }
+    draft.note(node, "this setting is larger than 256 KiB, it is left out")
+    ""
 }
 
 priv fn setting_text(draft: Draft, node: Node) -> str {

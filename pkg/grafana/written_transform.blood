@@ -1,0 +1,205 @@
+namespace grafana
+
+priv fn written_transforms(transforms: [transform.Transform]) -> Vec<str> {
+    let all: Vec<str> = []
+    for one in transforms {
+        let sheet = Sheet.new()
+        let id = write_transform(mut sheet, one)
+        all.push(named([("id", std.json.encode(id)), ("options", sheet.close())]))
+    }
+    all
+}
+
+priv fn write_transform(mut sheet: Sheet, one: transform.Transform) -> str {
+    match one {
+        .Calculate { calculation } => {
+            write_calculated(mut sheet, calculation)
+            "calculateField"
+        }
+        .Concatenate => "concatenate"
+        .Convert { field, kind } => {
+            let conversion = [("targetField", std.json.encode(field)), ("destinationType", std.json.encode(written_kind(kind)))]
+            sheet.put("conversions", listed([named(conversion)]))
+            "convertFieldType"
+        }
+        .ExtractFields { field, keep } => {
+            sheet.say("source", field)
+            sheet.put("replace", if keep { "false" } else { "true" })
+            "extractFields"
+        }
+        .FilterBySource { pattern } => {
+            sheet.say("include", pattern)
+            "filterByRefId"
+        }
+        .FilterByValue { conditions, all, exclude } => {
+            sheet.put("filters", listed([written_row_condition(condition) for condition in conditions]))
+            sheet.say("match", if all { "all" } else { "any" })
+            sheet.say("type", if exclude { "exclude" } else { "include" })
+            "filterByValue"
+        }
+        .FilterFields { pattern, names } => {
+            if !pattern.is_empty() { sheet.say("include.pattern", "/$pattern/") }
+            sheet.put("include.names", listed_texts(names))
+            "filterFieldsByName"
+        }
+        .GroupBy { keys, aggregates } => {
+            let fields = [(key.clone(), "{\"operation\":\"groupby\",\"aggregations\":[]}") for key in keys]
+            for one in aggregates {
+                let calculations = listed_texts([calculation.name() for calculation in one.calculations])
+                fields.push((one.field.clone(), "{\"operation\":\"aggregate\",\"aggregations\":$calculations}"))
+            }
+            sheet.put("fields", named(fields))
+            "groupBy"
+        }
+        .GroupToMatrix { column, row, cell } => {
+            sheet.say("columnField", column)
+            sheet.say("rowField", row)
+            sheet.say("valueField", cell)
+            "groupingToMatrix"
+        }
+        .Histogram { size, offset, combine } => {
+            sheet.number("bucketSize", size)
+            sheet.put("bucketOffset", plain_number(offset))
+            sheet.mark("combine", combine)
+            "histogram"
+        }
+        .JoinByField { field, mode } => {
+            sheet.say("byField", field)
+            sheet.say("mode", if mode == .Inner { "inner" } else { "outer" })
+            "joinByField"
+        }
+        .LabelsToFields { mode, value_label } => {
+            sheet.say("mode", if mode == .Rows { "rows" } else { "columns" })
+            sheet.say("valueLabel", value_label)
+            "labelsToFields"
+        }
+        .Limit { rows } => {
+            sheet.put("limitField", "$rows")
+            "limit"
+        }
+        .Merge => "merge"
+        .Organize { order, hidden, renames } => {
+            sheet.put("excludeByName", named([(name.clone(), "true") for name in hidden]))
+            sheet.put("indexByName", named([(order[i].clone(), "$i") for i in 0..order.len()]))
+            sheet.put("renameByName", named([(rename.field.clone(), std.json.encode(rename.to)) for rename in renames]))
+            "organize"
+        }
+        .PartitionByValues { keys } => {
+            sheet.put("fields", listed_texts(keys))
+            "partitionByValues"
+        }
+        .Reduce { calculations, keep_shape } => {
+            sheet.put("reducers", listed_texts([calculation.name() for calculation in calculations]))
+            sheet.say("mode", if keep_shape { "reduceFields" } else { "seriesToRows" })
+            "reduce"
+        }
+        .RenameByRegex { pattern, template } => {
+            sheet.say("regex", pattern)
+            sheet.put("renamePattern", std.json.encode(template))
+            "renameByRegex"
+        }
+        .RowsToFields { name, value } => {
+            sheet.put("mappings", listed([
+                named([("fieldName", std.json.encode(name)), ("handlerKey", "\"field.name\"")])
+                named([("fieldName", std.json.encode(value)), ("handlerKey", "\"field.value\"")])
+            ]))
+            "rowsToFields"
+        }
+        .SeriesToRows => "seriesToRows"
+        .SortBy { key } => {
+            sheet.put("sort", listed([named([("field", std.json.encode(key.field)), ("desc", if key.descending { "true" } else { "false" })])]))
+            "sortBy"
+        }
+        .Transpose => "transpose"
+        .Trendline { degree, points } => {
+            sheet.say("modelType", if degree > 1 { "polynomial" } else { "linear" })
+            sheet.put("degree", "$degree")
+            sheet.put("predictionCount", "$points")
+            "regression"
+        }
+    }
+}
+
+priv fn write_calculated(mut sheet: Sheet, calculation: transform.Calculated) {
+    sheet.say("alias", calculation.alias)
+    sheet.mark("replaceFields", calculation.replace)
+    match calculation.mode {
+        .ReduceRow { fields, calculation: reducer } => {
+            sheet.say("mode", "reduceRow")
+            sheet.say("reduce.reducer", reducer.name())
+            if !fields.is_empty() { sheet.put("reduce.include", listed_texts(fields)) }
+        }
+        .Binary { left, operation, right } => {
+            sheet.say("mode", "binary")
+            sheet.put("binary.left", written_operand(left))
+            sheet.say("binary.operator", match operation {
+                .Add => "+"
+                .Subtract => "-"
+                .Multiply => "*"
+                .Divide => "/"
+                .Remainder => "%"
+            })
+            sheet.put("binary.right", written_operand(right))
+        }
+        .Unary { field, operation } => {
+            sheet.say("mode", "unary")
+            sheet.say("unary.fieldName", field)
+            sheet.say("unary.operator", match operation {
+                .Abs => "abs"
+                .Exp => "exp"
+                .Ln => "ln"
+                .Floor => "floor"
+                .Ceil => "ceil"
+            })
+        }
+        .Cumulative { field, calculation: reducer } => {
+            sheet.say("mode", "cumulativeFunctions")
+            sheet.say("cumulative.field", field)
+            sheet.say("cumulative.reducer", reducer.name())
+        }
+        .Window { field, calculation: reducer, size, alignment } => {
+            sheet.say("mode", "windowFunctions")
+            sheet.say("window.field", field)
+            sheet.say("window.reducer", reducer.name())
+            sheet.say("window.windowSizeMode", "fixed")
+            sheet.put("window.windowSize", "$size")
+            sheet.say("window.windowAlignment", if alignment == .Centered { "centered" } else { "trailing" })
+        }
+        .RowIndex { percentile } => {
+            sheet.say("mode", "index")
+            sheet.put("index.asPercentile", if percentile { "true" } else { "false" })
+        }
+    }
+}
+
+priv fn written_operand(operand: transform.Operand) -> str {
+    match operand {
+        .Field { name } => "{\"matcher\":{\"id\":\"byName\",\"options\":${std.json.encode(name)}}}"
+        .Constant { value } => "{\"fixed\":\"${plain_number(value)}\"}"
+    }
+}
+
+priv fn written_row_condition(condition: transform.RowCondition) -> str {
+    let config = Sheet.new()
+    let test_is = match condition.test_is {
+        .IsNull => "{\"id\":\"isNull\",\"options\":{}}"
+        .IsNotNull => "{\"id\":\"isNotNull\",\"options\":{}}"
+        .Equal { value: text } => written_test("equal", std.json.encode(text))
+        .NotEqual { value: text } => written_test("notEqual", std.json.encode(text))
+        .Regex { pattern } => written_test("regex", std.json.encode(pattern))
+        .Contains { value: text } => written_test("substring", std.json.encode(text))
+        .NotContains { value: text } => written_test("notSubstring", std.json.encode(text))
+        .Greater { value: limit } => written_test("greater", plain_number(limit))
+        .GreaterOrEqual { value: limit } => written_test("greaterOrEqual", plain_number(limit))
+        .Lower { value: limit } => written_test("lower", plain_number(limit))
+        .LowerOrEqual { value: limit } => written_test("lowerOrEqual", plain_number(limit))
+        .Between { low, high } => "{\"id\":\"between\",\"options\":{\"from\":${plain_number(low)},\"to\":${plain_number(high)}}}"
+    }
+    config.say("fieldName", condition.field)
+    config.put("config", test_is)
+    config.close()
+}
+
+priv fn written_test(id: str, value: str) -> str {
+    named([("id", std.json.encode(id)), ("options", named([("value", value.clone())]))])
+}

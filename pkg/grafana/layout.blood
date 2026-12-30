@@ -73,8 +73,6 @@ priv fn read_old_row(mut draft: Draft, row: Node, mut panels: Vec<dashboard.Pane
         draft.ignore(row)
         return
     }
-    draft.place = ""
-    draft.base = ROOT
     let top = bottom_of(panels)
     let title = draft.text(row, "title")
     let collapsed = draft.flag(row, "collapse")

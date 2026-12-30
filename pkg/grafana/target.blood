@@ -70,7 +70,10 @@ priv fn read_prometheus(mut draft: Draft, item: Node, mut query: source.Query, v
     }
     if visual == .Table && format.is_empty() { query.format = .Table }
     keep_option(mut query, "step", draft.text(item, "interval"))
-    draft.expect(item, "intervalFactor", "1")
+    let factor = draft.text(item, "intervalFactor")
+    if factor != "" && factor != "1" {
+        draft.note(draft.at(item, "intervalFactor"), "the resolution 1/${clip_to(factor, 10)} is not kept, write a step")
+    }
     if draft.flag(item, "exemplar") { draft.note(draft.at(item, "exemplar"), "exemplars are not drawn") }
 }
 

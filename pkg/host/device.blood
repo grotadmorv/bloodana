@@ -52,7 +52,7 @@ pub fn read_filesystems(text: str) -> Vec<Raw> {
     let seen: u64 = 0
     for line in text.lines() {
         let words = line.split_whitespace()
-        if words.len() < 6 || seen == MOST_DEVICES || !words[0].starts_with("/") || words[0].starts_with("/dev/loop") { continue }
+        if words.len() < 6 || seen == MOST_DEVICES || !holds_files(words) { continue }
         seen += 1
         let sizes = numbers_in(words[1..4])
         let labels: Vec<(str, str)> = [("device", words[0].clone()), ("mount", std.text.join(words[5..words.len()].to_vec(), " "))]
@@ -63,4 +63,16 @@ pub fn read_filesystems(text: str) -> Vec<Raw> {
         all.push(Raw.gauge("filesystem_used_percent", labels, if usable > 0.0 { sizes[1] / usable * 100.0 } else { 0.0 }))
     }
     all
+}
+
+priv fn holds_files(words: [str]) -> bool {
+    let is_container_root = words[0] == "overlay" && words[5] == "/"
+    is_container_root || words[0].starts_with("/") && !words[0].starts_with("/dev/loop")
+}
+
+test "the root of a container counts as a disk, its other mounts do not" {
+    assert holds_files(["overlay", "10", "7", "3", "70%", "/"])
+    assert !holds_files(["overlay", "10", "7", "3", "70%", "/var/lib/docker/overlay2/x"])
+    assert !holds_files(["tmpfs", "10", "0", "10", "0%", "/dev"])
+    assert holds_files(["/dev/sda1", "10", "7", "3", "70%", "/"])
 }

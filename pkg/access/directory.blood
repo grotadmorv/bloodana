@@ -1,0 +1,165 @@
+namespace access
+
+@derive(Eq)
+pub struct User {
+    pub id: u64
+    pub login: str
+    pub name: str
+    pub email: str
+    pub role: Role
+    pub server_admin: bool
+    pub disabled: bool
+    pub password_hash: str
+    pub created_ms: i64
+}
+
+@derive(Copy, Eq, Show)
+pub struct Member {
+    pub user_id: u64
+    pub admin: bool
+}
+
+@derive(Eq, Show)
+pub struct Team {
+    pub id: u64
+    pub name: str
+    pub email: str
+    pub members: Vec<Member>
+}
+
+@derive(Eq)
+pub struct Token {
+    pub id: u64
+    pub name: str
+    pub hash: str
+    pub created_ms: i64
+    pub expires_ms: Option<i64>
+}
+
+pub fn Token.expired(token: Token, now_ms: i64) -> bool {
+    if token.expires_ms is .Some(at) { now_ms >= at } else { false }
+}
+
+@derive(Eq)
+pub struct Account {
+    pub id: u64
+    pub name: str
+    pub role: Role
+    pub disabled: bool
+    pub tokens: Vec<Token>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Grantee {
+    Role { role: Role }
+    Team { id: u64 }
+    User { id: u64 }
+    Account { id: u64 }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Rule {
+    pub to: Grantee
+    pub level: Level
+}
+
+@derive(Eq, Show)
+pub enum Place {
+    Folder { uid: str }
+    Dashboard { uid: str }
+    Source { uid: str }
+    Account { id: u64 }
+}
+
+@derive(Eq, Show)
+pub struct PlaceRules {
+    pub place: Place
+    pub rules: Vec<Rule>
+}
+
+@derive(Eq)
+pub struct PublicLink {
+    pub dashboard_uid: str
+    pub token: str
+    pub paused: bool
+    pub picks_time: bool
+    pub shows_annotations: bool
+}
+
+@derive(Eq, Show)
+pub struct Settings {
+    pub organization: str
+    pub anonymous_viewer: bool
+    pub strong_passwords: bool
+}
+
+@derive(Eq, Show)
+pub struct Event {
+    pub at_ms: i64
+    pub actor: str
+    pub what: str
+    pub about: str
+}
+
+@derive(Eq)
+pub struct Directory {
+    pub version: u64
+    pub next_id: u64
+    pub users: Vec<User>
+    pub teams: Vec<Team>
+    pub accounts: Vec<Account>
+    pub places: Vec<PlaceRules>
+    pub links: Vec<PublicLink>
+    pub settings: Settings
+    pub changes: Vec<Event>
+}
+
+pub fn Directory.new() -> Directory {
+    Directory {
+        version: 0, next_id: 1, users: [], teams: [], accounts: [], places: [], links: [], changes: []
+        settings: Settings { organization: "Main Org.", anonymous_viewer: false, strong_passwords: false }
+    }
+}
+
+pub fn Directory.user(directory: Directory, id: u64) -> Option<User> {
+    for user in directory.users { if user.id == id { return .Some(user.clone()) } }
+    .None
+}
+
+pub fn Directory.user_named(directory: Directory, typed: str) -> Option<User> {
+    let wanted = std.text.ascii_lower_str(typed)
+    if wanted.is_empty() { return .None }
+    for user in directory.users {
+        if std.text.ascii_lower_str(user.login) == wanted || std.text.ascii_lower_str(user.email) == wanted { return .Some(user.clone()) }
+    }
+    .None
+}
+
+pub fn Directory.team(directory: Directory, id: u64) -> Option<Team> {
+    for team in directory.teams { if team.id == id { return .Some(team.clone()) } }
+    .None
+}
+
+pub fn Directory.account(directory: Directory, id: u64) -> Option<Account> {
+    for account in directory.accounts { if account.id == id { return .Some(account.clone()) } }
+    .None
+}
+
+pub fn Directory.rules(directory: Directory, place: Place) -> Option<Vec<Rule>> {
+    for held in directory.places { if held.place == place { return .Some(held.rules.clone()) } }
+    .None
+}
+
+pub fn Directory.link_for(directory: Directory, dashboard_uid: str) -> Option<PublicLink> {
+    for link in directory.links { if link.dashboard_uid == dashboard_uid { return .Some(link.clone()) } }
+    .None
+}
+
+pub fn Directory.link(directory: Directory, token: str) -> Option<PublicLink> {
+    for link in directory.links { if !link.paused && same_secret(link.token, token) { return .Some(link.clone()) } }
+    .None
+}
+
+priv fn same_secret(kept: str, given: str) -> bool {
+    std.crypto.ct_eq(std.bytes.of_str(kept), std.bytes.of_str(given))
+}

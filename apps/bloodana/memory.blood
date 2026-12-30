@@ -1,0 +1,14 @@
+namespace bloodana
+
+priv const MOST_ARENAS: i32 = -8
+priv const ARENAS: i32 = 2
+
+extern service Allocator {
+    fn tune(setting: i32, value: i32) -> i32 = "mallopt"
+}
+
+priv fn share_memory() -> bool needs { Allocator } { Allocator.tune(MOST_ARENAS, ARENAS) == 1 }
+
+test "the allocator accepts to keep few arenas" {
+    provide { Allocator } { assert share_memory() }
+}

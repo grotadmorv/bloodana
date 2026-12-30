@@ -10,6 +10,7 @@ priv const PRIVATE_DIR: u32 = 0o700
 priv const ZONE_DIR: str = "/usr/share/zoneinfo"
 
 pub fn main() -> u8 {
+    let _ = provide { Allocator } { share_memory() }
     provide { std.sys.Host, std.tasks.PoolTasks } { cli.run<Options>({ options => report(try start(options)) }) }
 }
 

@@ -180,7 +180,7 @@ class Bloodana(Target):
 
     def sign_in(self):
         log = subprocess.run(["docker", "logs", self.box], capture_output=True, text=True)
-        password = re.search(r"^    (\S+)$", log.stdout + log.stderr, re.M).group(1)
+        password = re.search(r"^    Password  (\S+)$", log.stdout + log.stderr, re.M).group(1)
         self.jar = http.cookiejar.CookieJar()
         self.web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
         self.open("/login")

@@ -1,0 +1,149 @@
+namespace widget
+
+priv const MOST_SPANS: u64 = 10_000
+priv const FAR: f64 = 1_000_000_000_000_000.0
+
+priv struct Span {
+    id: str
+    parent: str
+    name: str
+    service: str
+    start: f64
+    duration: f64
+    status: str
+    row: u64
+    level: u64 = 0
+    kids: Vec<u64> = []
+    note: str = ""
+}
+
+priv struct Trace { spans: Vec<Span>, order: Vec<u64>, start: f64, length: f64 }
+
+priv fn Span.end(span: Span) -> f64 { span.start + span.duration }
+
+priv struct SpanColumns { id: u64, parent: Option<u64>, name: u64, service: Option<u64>, start: u64, duration: u64, status: Option<u64> }
+
+priv fn read_trace(table: frame.Table, columns: SpanColumns, rows: [u64]) -> Trace {
+    let spans: Vec<Span> = []
+    for row in rows {
+        if spans.len() == MOST_SPANS { break }
+        let when = number_at(table, .Some(columns.start), row) ?? (time_at(table, .Some(columns.start), row) ?? 0).to_f64()
+        spans.push(Span {
+            id: text_at(table, .Some(columns.id), row), parent: text_at(table, columns.parent, row)
+            name: text_at(table, .Some(columns.name), row), service: text_at(table, columns.service, row)
+            start: std.f64.clamp(when, -FAR, FAR), duration: std.f64.clamp(number_at(table, .Some(columns.duration), row) ?? 0.0, 0.0, FAR)
+            status: std.text.ascii_lower_str(text_at(table, columns.status, row)), row
+        })
+    }
+    let order = nest_spans(mut spans)
+    let start = std.f64.INFINITY
+    let end = -std.f64.INFINITY
+    for span in spans {
+        start = std.f64.min(start, span.start)
+        end = std.f64.max(end, span.end())
+    }
+    Trace { spans, order, start, length: std.f64.max(end - start, 0.000_001) }
+}
+
+priv fn nest_spans(mut spans: Vec<Span>) -> Vec<u64> {
+    let places: Map<str, u64> = Map.new()
+    for i in 0..spans.len() { if !places.contains(spans[i].id) { places.insert(spans[i].id.clone(), i) } }
+    let by_time = [i for i in 0..spans.len()]
+    let starts = [span.start for span in spans]
+    by_time.sort_by({ (a: u64, b: u64) -> std.Ordering =>
+        if starts[a] == starts[b] { in_order(a < b, a > b, false) } else { in_order(starts[a] < starts[b], true, false) }
+    })
+    let roots: Vec<u64> = []
+    for i in by_time {
+        let parent = places.lookup(spans[i].parent) ?? i
+        if spans[i].parent.is_empty() || spans[i].parent == "0000000000000000" {
+            roots.push(i)
+        } else if parent == i {
+            spans[i].note = if spans[i].parent == spans[i].id { "This span names itself as its parent." } else { "The parent span ${shorten(spans[i].parent, 60)} is missing." }
+            roots.push(i)
+        } else {
+            spans[parent].kids.push(i)
+        }
+    }
+    let order: Vec<u64> = []
+    let seen = Vec.filled(spans.len(), false)
+    for root in roots { walk_spans(mut spans, mut order, mut seen, root) }
+    for i in by_time {
+        if seen[i] { continue }
+        spans[i].note = "The parents of this span form a loop."
+        walk_spans(mut spans, mut order, mut seen, i)
+    }
+    order
+}
+
+priv fn walk_spans(mut spans: Vec<Span>, mut order: Vec<u64>, mut seen: Vec<bool>, root: u64) {
+    let waiting: Vec<(u64, u64)> = [(root, 0)]
+    seen[root] = true
+    while !waiting.is_empty() {
+        let (at, level) = waiting[waiting.len() - 1]
+        waiting.truncate(waiting.len() - 1)
+        spans[at].level = level
+        order.push(at)
+        let kids: Vec<u64> = []
+        for kid in spans[at].kids {
+            if seen[kid] { continue }
+            seen[kid] = true
+            kids.push(kid)
+        }
+        for i in 0..kids.len() { waiting.push((kids[kids.len() - 1 - i], level + 1)) }
+        spans[at].kids = kids
+    }
+}
+
+@derive(Copy)
+priv struct Stretch { span: u64, from: f64, to: f64 }
+
+priv fn critical_path(trace: Trace) -> Vec<Stretch> {
+    let path: Vec<Stretch> = []
+    if trace.order.is_empty() { return path }
+    let ends = [span.end() for span in trace.spans]
+    let longest = trace.order[0]
+    for at in trace.order { if trace.spans[at].level == 0 && trace.spans[at].duration > trace.spans[longest].duration { longest = at } }
+    let waiting: Vec<(u64, f64)> = [(longest, ends[longest])]
+    while !waiting.is_empty() {
+        let (at, until) = waiting[waiting.len() - 1]
+        waiting.truncate(waiting.len() - 1)
+        let span = trace.spans[at]
+        let kids = span.kids.clone()
+        kids.sort_by({ (a: u64, b: u64) -> std.Ordering => if ends[a] == ends[b] { in_order(a < b, a > b, false) } else { in_order(ends[a] < ends[b], true, true) } })
+        let cursor = until
+        for kid in kids {
+            let stop = std.f64.min(ends[kid], span.end())
+            if stop > cursor || trace.spans[kid].start >= cursor || stop <= span.start { continue }
+            if cursor > stop { path.push(Stretch { span: at, from: stop, to: cursor }) }
+            waiting.push((kid, stop))
+            cursor = std.f64.max(trace.spans[kid].start, span.start)
+        }
+        if cursor > span.start { path.push(Stretch { span: at, from: span.start, to: cursor }) }
+    }
+    path
+}
+
+priv fn duration_text(ms: f64) -> str {
+    if ms < 1.0 { return "${num(ms * 1_000.0)} µs" }
+    if ms < 1_000.0 { return "${num(ms)} ms" }
+    if ms < 120_000.0 { return "${num(ms / 1_000.0)} s" }
+    if ms < 7_200_000.0 { return "${num(ms / 60_000.0)} min" }
+    "${num(ms / 3_600_000.0)} h"
+}
+
+priv fn duration_in(text: str) -> Option<f64> {
+    let trimmed = text.trim()
+    let end = std.text.skip_bytes(trimmed, 0, { byte => std.text.is_ascii_digit(byte) || byte == '.' })
+    let .Some(amount) = number_in(cut(trimmed, 0, end)) else { return .None }
+    let scale = match cut(trimmed, end, trimmed.len()).trim() {
+        "ns" => 0.000_001
+        "us" | "µs" => 0.001
+        "" | "ms" => 1.0
+        "s" => 1_000.0
+        "m" => 60_000.0
+        "h" => 3_600_000.0
+        _ => return .None
+    }
+    .Some(amount * scale)
+}

@@ -1,0 +1,74 @@
+namespace widget
+
+priv struct SpanFilter { key: str, sign: str, value: str, amount: f64, expression: Option<pattern.Pattern> }
+
+priv const SIGNS: [str; 8] = [">=", "<=", "!=", "=~", "!~", "=", ">", "<"]
+
+@derive(Eq, Show)
+priv struct NotAFilter { reason: str }
+
+priv fn span_filters(text: str) -> Vec<SpanFilter> fails { NotAFilter } {
+    let filters: Vec<SpanFilter> = []
+    for item in names_in(text) {
+        let at = item.len()
+        let sign = ""
+        for known in SIGNS {
+            let found = item.find(known) ?? item.len()
+            if found < at {
+                at = found
+                sign = known.clone()
+            }
+        }
+        if sign.is_empty() || at == 0 { fail NotAFilter { reason: "\"$item\" has no comparison" } }
+        let value = cut(item, at + sign.len(), item.len()).trim().replace("\"", "")
+        let key = cut(item, 0, at).trim()
+        let amount = 0.0
+        if key == "duration" {
+            let .Some(found) = duration_in(value) else { fail NotAFilter { reason: "\"$value\" is not a duration" } }
+            amount = found
+        } else if number_in(value) is .Some(found) {
+            amount = found
+        }
+        let expression: Option<pattern.Pattern> = .None
+        if sign == "=~" || sign == "!~" {
+            let compiled = pattern.Pattern.compile("^(?:$value)$$") catch { pattern.Invalid { .. } => fail NotAFilter { reason: "\"$value\" is not a regular expression" } }
+            expression = .Some(compiled)
+        }
+        filters.push(SpanFilter { key, sign, value, amount, expression })
+    }
+    filters
+}
+
+priv fn keeps_span(filter: SpanFilter, span: Span, facts: [(str, str)]) -> bool {
+    if filter.key == "duration" { return compares(filter.sign, span.duration < filter.amount, span.duration > filter.amount) }
+    let found = span_value(filter.key, span, facts)
+    if filter.expression is .Some(expression) { return expression.is_match(found ?? "") == (filter.sign == "=~") }
+    let text = found ?? ""
+    match filter.sign {
+        "=" => found.is_some() && text == filter.value
+        "!=" => text != filter.value
+        _ => {
+            let .Some(number) = number_in(text) else { return false }
+            compares(filter.sign, number < filter.amount, number > filter.amount)
+        }
+    }
+}
+
+priv fn span_value(key: str, span: Span, facts: [(str, str)]) -> Option<str> {
+    match key {
+        "service.name" | "resource.service.name" | "service" => return .Some(span.service.clone())
+        "span.name" | "name" => return .Some(span.name.clone())
+        "status" => return .Some(span.status.clone())
+        _ => ()
+    }
+    let bare = after(key, "span.") ?? after(key, "resource.") ?? key.clone()
+    for fact in facts { if fact.0 == key || fact.0 == bare { return .Some(fact.1.clone()) } }
+    .None
+}
+
+priv fn mentions(span: Span, facts: [(str, str)], words: str) -> bool {
+    if words.is_empty() { return true }
+    for text in [span.name.clone(), span.service.clone(), span.id.clone()] { if std.text.lower(text).contains(words) { return true } }
+    for fact in facts { if std.text.lower(fact.0).contains(words) || std.text.lower(fact.1).contains(words) { return true } }
+    false
+}

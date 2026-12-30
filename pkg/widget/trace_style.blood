@@ -1,0 +1,34 @@
+namespace widget
+
+priv const TRACE_STYLE: str = r#"
+.wd-trace-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;padding-bottom:8px;overflow-wrap:anywhere}
+.wd-trace-head strong{font-size:.9375rem;font-weight:600}
+.wd-trace-head p{margin:0;flex-basis:100%}
+.wd-trace-head code{font-size:.75rem}
+.wd-overview{flex:none;display:block;margin-bottom:4px;border-radius:4px;background:var(--bg);stroke:none}
+.wd-trace svg rect{fill:var(--c,currentColor);stroke:none}
+.wd-span-row{display:grid;grid-template-columns:minmax(120px,34%) minmax(0,1fr);align-items:center;gap:12px;padding-right:4px;list-style:none}
+.wd-span-row::-webkit-details-marker{display:none}
+summary.wd-span-row{cursor:pointer}
+.wd-span-row:not(.wd-ticks):hover{background:var(--raised)}
+.wd-span-row svg{display:block;stroke:none;fill:var(--muted);font-size:11px;overflow:visible}
+.wd-ticks{flex:none;color:var(--muted);font-size:.75rem;border-bottom:1px solid var(--line)}
+.wd-tick{stroke:var(--line);stroke-width:1}
+.wd-trace svg .wd-critical{fill:var(--text)}
+.wd-trace svg .wd-inside{fill:var(--bg);font-weight:600;font-size:10px}
+.wd-faint{opacity:.35}
+.wd-span-name{display:flex;align-items:center;gap:7px;min-width:0;height:26px;white-space:nowrap;overflow:hidden;padding-right:22px}
+.wd-span-name>.wd-dim{overflow:hidden;text-overflow:ellipsis}
+.wd-mark{flex:none;width:3px;height:16px;border-radius:2px;background:var(--c,var(--muted))}
+summary.wd-span-row>.wd-span-name::before{content:'';flex:none;width:5px;height:5px;margin:0 2px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+details[open]>summary.wd-span-row>.wd-span-name::before{transform:rotate(45deg)}
+.wd-single>.wd-span-name::before{content:'';flex:none;width:10.5px}
+.wd-about{position:relative}
+.wd-about>summary{position:absolute;z-index:1;left:calc(34% - 18px);top:-23px;width:20px;height:20px;border-radius:4px;list-style:none;cursor:pointer;color:var(--muted);line-height:18px;text-align:center}
+.wd-about>summary::-webkit-details-marker{display:none}
+.wd-about>summary:hover,.wd-about[open]>summary{color:var(--text);background:var(--line)}
+.wd-about>div{margin:4px 0 8px;padding:8px 12px;border-radius:6px;background:var(--raised)}
+.wd-about .wd-facts{padding:0}
+.wd-about .wd-heading{margin:10px 0 4px}
+.wd-about .wd-excerpt{margin-bottom:6px;color:var(--text)}
+"#

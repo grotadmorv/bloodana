@@ -3,6 +3,7 @@ namespace widget
 priv const FLAME_STYLE: str = r#"
 .wd-search input{height:26px;width:190px;padding:0 8px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--text);font:inherit}
 .wd-search input:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
+.wd-search{margin-right:8px}
 .wd-status{gap:6px 10px}
 .wd-status .wd-label{display:inline-flex;align-items:center;gap:6px;max-width:100%}
 .wd-label>a{color:var(--muted);text-decoration:none;font-size:.875rem;line-height:1}

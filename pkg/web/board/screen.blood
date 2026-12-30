@@ -6,9 +6,7 @@ priv const NARROWEST: i64 = 320
 priv const WIDEST: i64 = 3_840
 priv const USUAL_SCREEN: i64 = 1_440
 priv const PHONE: i64 = 760
-priv const SIDE: i64 = 208
 priv const SCROLLBAR: i64 = 15
-priv const WIDEST_MAIN: i64 = 1_680
 
 priv fn screen_step(text: str) -> i64 {
     let width = std.num.clamp(std.num.parse_i64(text) ?? USUAL_SCREEN, NARROWEST, WIDEST)
@@ -39,13 +37,12 @@ priv fn measure(visit: Visit) -> html.Html {
 priv fn room_of(visit: Visit) -> i64 {
     let screen = (if visit.screen == 0 { USUAL_SCREEN } else { visit.screen }) + SCREEN_STEP / 2
     if screen <= PHONE { return screen - 32 }
-    if visit.asked("kiosk") == "1" || visit.path.starts_with("/public/") { return screen - SCROLLBAR - 32 }
-    std.num.min(screen - SCROLLBAR - SIDE, WIDEST_MAIN) - 64
+    screen - SCROLLBAR - 48
 }
 
 priv fn width_in(visit: Visit, place: dashboard.Place) -> f64 {
     let room = room_of(visit)
-    let width = if room <= PHONE - 32 { room - 24 } else { place.w * (room + 8) / 24 - 32 }
+    let width = if room <= PHONE - 32 { room - 24 } else { place.w * room / 24 - 25 }
     std.num.max(width, 60).to_f64()
 }
 
@@ -53,7 +50,7 @@ priv fn wide(visit: Visit) -> f64 { std.num.max(room_of(visit) - 24, 60).to_f64(
 
 priv fn beside_options(visit: Visit) -> f64 {
     let room = room_of(visit)
-    std.num.max(if visit.screen > 1_100 || visit.screen == 0 { room - 396 } else { room - 24 }, 60).to_f64()
+    std.num.max(if visit.screen > 1_100 || visit.screen == 0 { room - 436 } else { room - 24 }, 60).to_f64()
 }
 
 priv fn halved(visit: Visit) -> f64 {

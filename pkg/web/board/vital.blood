@@ -1,0 +1,149 @@
+namespace web
+
+priv struct Vital {
+    title: str
+    points: Vec<(f64, f64)>
+}
+
+priv fn is_vital(panel: dashboard.Panel) -> bool {
+    panel.visual is .Stat | .BarGauge && panel.option("vital", "no") != "no"
+}
+
+priv fn has_tank(panel: dashboard.Panel) -> bool { panel.visual == .Stat && is_vital(panel) && panel.style.low.is_some() && panel.style.high.is_some() }
+
+priv fn signs_of(tables: [frame.Table]) -> Vec<Vital> {
+    let signs: Vec<Vital> = []
+    for table in tables {
+        let .Some(times) = table.first_of(.Time) else { continue }
+        for field in table.fields {
+            if field.kind != .Number || signs.len() >= 50 { continue }
+            let points: Vec<(f64, f64)> = []
+            for row in 0..field.cells.len() {
+                if times.cell(row).as_number() is .Some(at) && field.cells[row].as_number() is .Some(value) { points.push((at, value)) }
+            }
+            if !points.is_empty() { signs.push(Vital { title: field.title(), points }) }
+        }
+    }
+    signs
+}
+
+priv fn last_of(sign: Vital) -> f64 { sign.points[sign.points.len() - 1].1 }
+
+priv fn ends_of(points: [(f64, f64)]) -> (f64, f64) {
+    let low = points[0].1
+    let high = points[0].1
+    for point in points {
+        low = std.f64.min(low, point.1)
+        high = std.f64.max(high, point.1)
+    }
+    (low, high)
+}
+
+priv fn draw_vital(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> html.Html {
+    let signs = signs_of(tables)
+    if signs.is_empty() { return html"<p class='why'>No data in this time range</p>" }
+    if panel.visual == .BarGauge { return tank_rows(panel, signs) }
+    let sign = signs[0]
+    let value = last_of(sign)
+    let (number, unit) = split_figure(shown_in(panel, value))
+    let tank = if has_tank(panel) { vial(panel, value) } else { html.Html.empty() }
+    html"<p class='fig ${tone_of(panel, value)}'>$number<small>$unit</small></p><p class='why'>${context_line(panel, sign, view)}</p>${spark(sign.points, view)}$tank"
+}
+
+priv fn shown_in(panel: dashboard.Panel, value: f64) -> str {
+    panel.style.show(.Number { value }, panel.style.low ?? 0.0, panel.style.high ?? 100.0).text
+}
+
+priv fn split_figure(text: str) -> (str, str) {
+    let cut: u64 = 0
+    while cut < text.len() && "0123456789.,-".contains(byte_text(text, cut)) { cut += 1 }
+    if cut == 0 { return (text.clone(), "") }
+    (text[0..cut].clone(), text[cut..text.len()].trim())
+}
+
+priv fn byte_text(text: str, at: u64) -> str { if text.byte(at) < 128 { text[at..at + 1].clone() } else { "?" } }
+
+priv fn tone_of(panel: dashboard.Panel, value: f64) -> str {
+    match panel.style.thresholds.color_at(value, panel.style.low ?? 0.0, panel.style.high ?? 100.0) {
+        .Red => "over"
+        .Orange | .Yellow => "near"
+        _ => ""
+    }
+}
+
+priv fn passed_limit(panel: dashboard.Panel, value: f64) -> Option<f64> {
+    if panel.style.thresholds.mode != .Absolute { return .None }
+    let passed: Option<f64> = .None
+    for step in panel.style.thresholds.steps { if value >= step.start && step.start >= (passed ?? step.start) { passed = .Some(step.start) } }
+    passed
+}
+
+priv fn context_line(panel: dashboard.Panel, sign: Vital, view: dashboard.View) -> html.Html {
+    let value = last_of(sign)
+    let (low, high) = ends_of(sign.points)
+    if passed_limit(panel, value) is .Some(limit) { return html"<b>over ${plain_text(panel, limit)}</b>, highest ${plain_text(panel, high)}" }
+    match panel.option("vital", "no") {
+        "range" => html"${shown_in(panel, low)} to ${shown_in(panel, high)}"
+        "since" => {
+            let started = view.now_ms.to_f64() - std.f64.max(value, 0.0) * 1_000.0
+            if started > 0.0 && started < 1e15 { html"since ${moment(started.to_i64(), view.offset_minutes)[0..16].clone()}" } else { html.Html.empty() }
+        }
+        _ => html"highest ${shown_in(panel, high)}"
+    }
+}
+
+priv fn plain_text(panel: dashboard.Panel, value: f64) -> str {
+    let whole = value == std.f64.floor(value)
+    let style = display.Style { decimals: if whole { .Some(0) } else { panel.style.decimals }, ..panel.style.clone() }
+    style.show(.Number { value }, 0.0, 100.0).text
+}
+
+priv fn spark(points: [(f64, f64)], view: dashboard.View) -> html.Html {
+    let (low, high) = ends_of(points)
+    let start = view.range.from_ms.to_f64()
+    let length = std.f64.max(view.range.to_ms.to_f64() - start, 1.0)
+    let path = ""
+    for point in points {
+        let x = std.f64.clamp((point.0 - start) / length, 0.0, 1.0) * 1_000.0
+        let share = if high > low { (point.1 - low) / (high - low) } else { 0.5 }
+        path.push("${if path.is_empty() { "M" } else { "L" }}${tenths(x)} ${tenths(23.0 - share * 22.0)}")
+    }
+    html"<svg class='spark' viewBox='0 0 1000 24' preserveAspectRatio='none' aria-hidden='true'><path d='$path'/></svg>"
+}
+
+priv fn tenths(value: f64) -> str { display.show_number(value, .Some(1)).replace(",", "") }
+
+priv fn fill_of(panel: dashboard.Panel, value: f64) -> f64 {
+    std.f64.clamp(display.share_of(value, panel.style.low ?? 0.0, panel.style.high ?? 100.0), 0.0, 1.0) * 100.0
+}
+
+priv fn limits_of(panel: dashboard.Panel) -> Vec<f64> {
+    let is_share = panel.style.thresholds.mode == .Percentage
+    [if is_share { std.f64.clamp(step.start, 0.0, 100.0) } else { fill_of(panel, step.start) } for step in panel.style.thresholds.steps]
+}
+
+priv fn level_look(panel: dashboard.Panel, value: f64) -> str { if tone_of(panel, value) == "over" { "level full" } else { "level" } }
+
+priv fn vial(panel: dashboard.Panel, value: f64) -> html.Html {
+    let fill = fill_of(panel, value)
+    let top = tenths(100.0 - fill)
+    let marks = [html"<path class='mark' d='M0 ${tenths(100.0 - limit)}H6'/>" for limit in limits_of(panel)]
+    html"<svg class='vial' viewBox='0 0 20 100' preserveAspectRatio='none' aria-hidden='true'><rect class='${level_look(panel, value)}' x='6' y='$top' width='14' height='${tenths(fill)}'/><path class='surface' d='M6 ${top}H20'/><path class='wall' d='M6.5 0V100H19.5V0'/>$marks</svg>"
+}
+
+priv fn tank_rows(panel: dashboard.Panel, signs: [Vital]) -> html.Html {
+    let marks = [html"<path class='mark' d='M${tenths(limit * 10.0)} 0V4'/>" for limit in limits_of(panel)]
+    let rows: Vec<html.Html> = []
+    for sign in signs {
+        let value = last_of(sign)
+        let across = tenths(fill_of(panel, value) * 10.0)
+        rows.push(html"""
+            <li><span class="tank-name" title="${sign.title}">${sign.title}</span>
+            <svg class="tank" viewBox="0 0 1000 22" preserveAspectRatio="none" aria-hidden="true"><rect class="${level_look(panel, value)}" y="5" width="$across" height="16"/><path class="surface" d="M$across 5V21"/><path class="wall" d="M0 5H1000V21H0Z"/>$marks</svg>
+            <span class="tank-value ${tone_of(panel, value)}">${shown_in(panel, value)}</span></li>
+            """)
+    }
+    let limits = [plain_text(panel, step.start) for step in panel.style.thresholds.steps]
+    let note = if limits.is_empty() { html.Html.empty() } else { html"<p class='why'>Marks at ${std.text.join(limits, " and ")}.</p>" }
+    html"<ul class='tanks'>$rows</ul>$note"
+}

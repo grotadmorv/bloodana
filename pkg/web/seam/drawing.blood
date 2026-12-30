@@ -11,6 +11,7 @@ priv struct Placing {
 }
 
 priv fn draw_visual(panel: dashboard.Panel, tables: [frame.Table], notes: [dashboard.Annotation], view: dashboard.View) -> html.Html {
+    if is_vital(panel) { return draw_vital(panel, tables, view) }
     if chart.draw_with(panel, tables, notes, view) is .Some(drawn) { return drawn.clone() }
     let shown = panel.clone()
     if panel.visual == .News { shown.options.insert("show_image", "false") }

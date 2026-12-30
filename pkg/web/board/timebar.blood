@@ -36,7 +36,7 @@ priv fn time_strip(lens: Lens, path: str) -> html.Html {
 
 priv fn freshness(lens: Lens, now_ms: i64) -> str {
     let every = if lens.refresh_ms > 0 { ", every ${window.show_duration(lens.refresh_ms)}" } else { "" }
-    "${clock(now_ms, lens.offset_minutes)} ${lens.zone}$every"
+    "${clock(now_ms, lens.offset_minutes)} ${place_name(lens.zone)}$every"
 }
 
 priv fn refresh_choices(lens: Lens) -> Vec<Choice> {

@@ -1,0 +1,83 @@
+namespace web
+
+priv fn rules_on(rules: [watch.RuleView], board_uid: str) -> Vec<watch.RuleView> {
+    [view.clone() for view in rules if view.rule.annotations.get(alerting.DASHBOARD_UID) == .Some(board_uid.clone())]
+}
+
+priv fn rules_of_panel(rules: [watch.RuleView], id: u64) -> Vec<watch.RuleView> {
+    [view.clone() for view in rules if view.rule.annotations.get(alerting.PANEL_ID) == .Some("$id")]
+}
+
+priv fn fire_line(visit: Visit, scene: dashboard.Scene, site: Spot) -> html.Html {
+    let firing = [view.clone() for view in site.rules if is_firing(view)]
+    if firing.is_empty() { return html.Html.empty() }
+    let view = firing[0]
+    let since = visit.now_ms
+    for instance in view.status.instances { if instance.state.is_firing() { since = std.num.min(since, instance.started_ms) } }
+    let is_fresh = visit.now_ms - since <= std.num.max(site.lens.refresh_ms, 10_000)
+    let others = if firing.len() > 1 { html"<a href='/alerts?state=Firing'>and ${firing.len() - 1} more</a>" } else { html.Html.empty() }
+    let silence = if visit.can(.Edit, .Alerting) { link_button("Silence", address("/alerts/silences", [("match", "alertname=${view.rule.name}")])) } else { html.Html.empty() }
+    html"""
+        <section class="fire ${if is_fresh { "fresh" } else { "" }}" role="status">${drop(true)}<strong>Firing: ${view.rule.name}</strong>
+        <span class="say">${measured_text(view, scene)}Firing since ${clock(since, site.lens.offset_minutes)[0..5].clone()}, ${length_text(visit.now_ms - since)}.</span>$others
+        <span class="actions">${go_to_panel(view, site)}$silence</span>${html.Html.raw_trusted(DRIPS.clone())}</section>
+        """
+}
+
+priv fn go_to_panel(view: watch.RuleView, site: Spot) -> html.Html {
+    let id = view.rule.annotations.get(alerting.PANEL_ID) ?? ""
+    let read: Option<u64> = try std.num.parse_u64(id)
+    if read.is_none() { return html.Html.empty() }
+    link_button("Go to panel", site.lens.address("${site.path}/panels/$id", []))
+}
+
+priv fn measured_text(view: watch.RuleView, scene: dashboard.Scene) -> str {
+    let .Some((input, limit)) = watched_limit(view.rule) else { return "" }
+    let id = view.rule.annotations.get(alerting.PANEL_ID) ?? ""
+    let panels = [tile.panel.clone() for tile in scene.tiles if "${tile.panel.id}" == id]
+    for instance in view.status.instances {
+        if !instance.state.is_firing() { continue }
+        for measure in instance.measures {
+            if measure.ref_id != input { continue }
+            if panels.is_empty() { return "${display.show_number(measure.value, .Some(2))}, limit ${display.show_number(limit, .None)}. " }
+            return "${shown_in(panels[0], measure.value)}, limit ${plain_text(panels[0], limit)}. "
+        }
+    }
+    ""
+}
+
+priv fn watched_limit(rule: alerting.Rule) -> Option<(str, f64)> {
+    for item in rule.queries {
+        if item.query.ref_id != rule.condition { continue }
+        if item.query.operation is .Some(.Threshold { input, condition }) {
+            return match condition {
+                .Above { limit } | .Below { limit } | .AtLeast { limit } | .AtMost { limit } | .EqualTo { limit } | .DifferentFrom { limit } => .Some((input.clone(), limit))
+                .Within { .. } | .Outside { .. } => .None
+            }
+        }
+    }
+    .None
+}
+
+priv fn length_text(length_ms: i64) -> str {
+    let units: Vec<(i64, str)> = [(window.DAY, "day"), (window.HOUR, "hour"), (window.MINUTE, "minute"), (window.SECOND, "second")]
+    for unit in units {
+        let count = length_ms / unit.0
+        if count >= 1 { return counted(count.to_u64(), unit.1) }
+    }
+    "just now"
+}
+
+priv fn alert_mark(visit: Visit, panel: dashboard.Panel, site: Spot) -> html.Html {
+    let rules = rules_of_panel(site.rules, panel.id)
+    if rules.is_empty() {
+        if !site.can_watch || panel.queries.is_empty() { return html.Html.empty() }
+        return html"<a class='tool' href='${alert_address(panel, site)}' aria-label='New alert rule on ${panel.title}' title='New alert rule'>${drop(false)}<span>New alert rule</span></a>"
+    }
+    let chosen = rules[rules.find_index({ view => is_firing(view) }) ?? 0]
+    let name = "${chosen.rule.name}: ${shown_state(chosen)}"
+    let target = if on_rule(visit, .Edit, chosen.rule) { "/alerts/rules/${segment(chosen.rule.uid)}" } else { "/alerts" }
+    html"<a class='tool on' href='$target' aria-label='$name' title='$name'>${drop(is_firing(chosen))}<span>${shown_state(chosen)}</span></a>"
+}
+
+priv const DRIPS: str = r#"<svg class='drips' aria-hidden='true'><g><rect x='1.2%' width='4' height='4'/></g><g><rect x='5.0%' width='4' height='4'/></g><g><rect x='11.4%' width='4' height='8'/><rect x='11.4%' y='8' width='8' height='6' transform='translate(-2)'/></g><g><rect x='13.0%' width='4' height='4'/></g><g><rect x='14.0%' width='4' height='4'/></g><g><rect x='20.4%' width='4' height='12'/><rect x='20.4%' y='12' width='8' height='6' transform='translate(-2)'/></g><g><rect x='24.2%' width='4' height='4'/></g><g><rect x='25.8%' width='4' height='12'/><rect x='25.8%' y='12' width='8' height='6' transform='translate(-2)'/></g><g><rect x='34.8%' width='4' height='6'/><rect x='34.8%' y='6' width='8' height='6' transform='translate(-2)'/></g><g><rect x='38.6%' width='4' height='4'/></g><g><rect x='39.6%' width='4' height='6'/><rect x='39.6%' y='6' width='8' height='6' transform='translate(-2)'/></g><g><rect x='41.2%' width='4' height='4'/></g><g><rect x='45.0%' width='4' height='6'/><rect x='45.0%' y='6' width='8' height='6' transform='translate(-2)'/></g><g><rect x='46.6%' width='4' height='4'/></g><g><rect x='50.4%' width='4' height='6'/><rect x='50.4%' y='6' width='8' height='6' transform='translate(-2)'/></g><g><rect x='54.2%' width='4' height='4'/></g><g><rect x='63.2%' width='4' height='6'/><rect x='63.2%' y='6' width='8' height='6' transform='translate(-2)'/></g><g><rect x='69.6%' width='4' height='12'/><rect x='69.6%' y='12' width='8' height='6' transform='translate(-2)'/></g><g><rect x='71.2%' width='4' height='4'/></g><g><rect x='72.8%' width='4' height='8'/><rect x='72.8%' y='8' width='8' height='6' transform='translate(-2)'/></g><g><rect x='76.6%' width='4' height='4'/></g><g><rect x='85.6%' width='4' height='6'/><rect x='85.6%' y='6' width='8' height='6' transform='translate(-2)'/></g><g><rect x='86.6%' width='4' height='6'/><rect x='86.6%' y='6' width='8' height='6' transform='translate(-2)'/></g><g><rect x='95.6%' width='4' height='22'/><rect x='95.6%' y='22' width='8' height='6' transform='translate(-2)'/></g></svg>"#

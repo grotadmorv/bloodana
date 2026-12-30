@@ -10,25 +10,25 @@ pub fn starter() -> dashboard.Dashboard {
     board.refresh_ms = 30_000
     let share = percent_style(70.0, 90.0)
     board.panels = [
-        gauge(1, "CPU", at(0, 0, 4, 6), "cpu_usage_percent{cpu=\"total\"}", share)
-        gauge(2, "Memory", at(4, 0, 4, 6), "memory_used_percent", share)
-        gauge(3, "Root disk", at(8, 0, 4, 6), "filesystem_used_percent{mount=\"/\"}", share)
-        value(4, "Load, 1 minute", at(12, 0, 4, 6), "load_average{window=\"1m\"}", "short")
-        value(5, "Processes", at(16, 0, 4, 6), "processes_total", "short")
-        value(6, "Uptime", at(20, 0, 4, 6), "uptime_seconds", "s")
-        plot(7, "CPU by core", at(0, 6, 12, 8), [("cpu_usage_percent{cpu!=\"total\"}", "core {{cpu}}")], "percent")
-        plot(8, "Memory", at(12, 6, 12, 8), [
+        vital(3, "Root disk", 0, "filesystem_used_percent{mount=\"/\"}", share, "peak")
+        vital(1, "CPU", 4, "cpu_usage_percent{cpu=\"total\"}", share, "peak")
+        vital(2, "Memory", 8, "memory_used_percent", share, "peak")
+        vital(4, "Load, 1 min", 12, "load_average{window=\"1m\"}", figure_style("short", .None), "peak")
+        vital(5, "Processes", 16, "processes_total", figure_style("short", .Some(0)), "range")
+        vital(6, "Uptime", 20, "uptime_seconds", figure_style("s", .Some(1)), "since")
+        plot(7, "CPU by core", at(0, 4, 12, 9), [("cpu_usage_percent{cpu!=\"total\"}", "core {{cpu}}")], "percent")
+        plot(8, "Memory", at(0, 21, 12, 8), [
             ("memory_used_bytes", "used"), ("memory_cached_bytes", "cached"), ("memory_free_bytes", "free")
         ], "bytes")
-        plot(9, "Network", at(0, 14, 12, 8), [
+        plot(9, "Network", at(0, 29, 12, 8), [
             ("network_received_bytes_per_second{interface!~\"lo|veth.*|br-.*|docker.*\"}", "{{interface}} received")
             ("network_sent_bytes_per_second{interface!~\"lo|veth.*|br-.*|docker.*\"}", "{{interface}} sent")
         ], "binBps")
-        plot(10, "Disks", at(12, 14, 12, 8), [
+        plot(10, "Disks", at(12, 13, 12, 8), [
             ("disk_read_bytes_per_second", "{{device}} read"), ("disk_written_bytes_per_second", "{{device}} written")
         ], "binBps")
-        plot(11, "Load", at(0, 22, 12, 8), [("load_average", "{{window}}")], "short")
-        plot(12, "Temperature", at(12, 22, 12, 8), [("temperature_celsius", "{{chip}} {{sensor}}")], "celsius")
+        plot(11, "Load", at(12, 29, 12, 8), [("load_average", "{{window}}")], "short")
+        plot(12, "Temperature", at(12, 21, 12, 8), [("temperature_celsius", "{{chip}} {{sensor}}")], "celsius")
         filesystems()
         processes()
     ]
@@ -41,7 +41,7 @@ priv fn percent_style(warning: f64, critical: f64) -> display.Style {
     let steps: Vec<display.Step> = [display.Step { start: warning, color: .Orange }, display.Step { start: critical, color: .Red }]
     display.Style {
         unit: "percent", decimals: .Some(1), low: .Some(0.0), high: .Some(100.0)
-        thresholds: display.Thresholds { mode: .Absolute, base: .Green, steps }
+        thresholds: display.Thresholds { mode: .Absolute, base: .White, steps }
     }
 }
 
@@ -49,13 +49,14 @@ priv fn query(ref_id: str, text: str, legend: str) -> source.Query {
     source.Query { legend: legend.clone(), ..source.Query.new(ref_id, "host", text) }
 }
 
-priv fn gauge(id: u64, title: str, place: dashboard.Place, text: str, style: display.Style) -> dashboard.Panel {
-    dashboard.Panel { queries: [query("A", text, title)], style: style.clone(), ..dashboard.Panel.new(id, title, .Gauge, place) }
+priv fn figure_style(unit: str, decimals: Option<u8>) -> display.Style {
+    display.Style { unit: unit.clone(), decimals, thresholds: display.Thresholds { mode: .Absolute, base: .White, steps: [] } }
 }
 
-priv fn value(id: u64, title: str, place: dashboard.Place, text: str, unit: str) -> dashboard.Panel {
-    let style = display.Style { unit: unit.clone(), ..display.Style.plain() }
-    dashboard.Panel { queries: [query("A", text, title)], style, ..dashboard.Panel.new(id, title, .Stat, place) }
+priv fn vital(id: u64, title: str, x: i64, text: str, style: display.Style, context: str) -> dashboard.Panel {
+    let panel = dashboard.Panel { queries: [query("A", text, title)], style: style.clone(), ..dashboard.Panel.new(id, title, .Stat, at(x, 0, 4, 4)) }
+    panel.options.insert("vital", context.clone())
+    panel
 }
 
 priv fn plot(id: u64, title: str, place: dashboard.Place, lines: [(str, str)], unit: str) -> dashboard.Panel {
@@ -63,12 +64,15 @@ priv fn plot(id: u64, title: str, place: dashboard.Place, lines: [(str, str)], u
     let queries: Vec<source.Query> = []
     for i in 0..std.num.min(lines.len(), names.len()) { queries.push(query(names[i], lines[i].0, lines[i].1)) }
     let style = display.Style { unit: unit.clone(), ..display.Style.plain() }
-    dashboard.Panel { queries, style, ..dashboard.Panel.new(id, title, .TimeSeries, place) }
+    let panel = dashboard.Panel { queries, style, ..dashboard.Panel.new(id, title, .TimeSeries, place) }
+    panel.options.insert("legend_values", "lastNotNull")
+    panel
 }
 
 priv fn filesystems() -> dashboard.Panel {
-    let panel = gauge(13, "File systems", at(0, 30, 12, 8), "filesystem_used_percent", percent_style(80.0, 90.0))
-    panel.visual = .BarGauge
+    let panel = dashboard.Panel { style: percent_style(80.0, 90.0), ..dashboard.Panel.new(13, "File systems", .BarGauge, at(0, 13, 12, 8)) }
+    panel.queries = [query("A", "filesystem_used_percent", "")]
+    panel.options.insert("vital", "tank")
     panel.queries[0].legend = "{{mount}}"
     panel
 }
@@ -77,7 +81,7 @@ priv fn processes() -> dashboard.Panel {
     let listed = query("A", host.PROCESSES, "")
     listed.format = .Table
     let overrides: Vec<dashboard.Override> = [unit_of("CPU", "percent"), unit_of("Memory", "bytes"), unit_of("PID", "none")]
-    dashboard.Panel { queries: [listed], overrides, ..dashboard.Panel.new(14, "Busiest processes", .Table, at(12, 30, 12, 8)) }
+    dashboard.Panel { queries: [listed], overrides, ..dashboard.Panel.new(14, "Busiest processes", .Table, at(12, 4, 12, 9)) }
 }
 
 priv fn unit_of(name: str, unit: str) -> dashboard.Override {

@@ -13,6 +13,12 @@ priv fn board_minutes(visit: Visit, board: dashboard.Dashboard) -> i64 needs { w
     if board.offset_minutes != 0 { board.offset_minutes } else { visit.offset_minutes }
 }
 
+priv fn place_name(label: str) -> str {
+    let name = label.split(",")[0].clone()
+    let parts = name.split("/")
+    parts[parts.len() - 1].replace("_", " ")
+}
+
 priv fn zone_label(visit: Visit, zone: str, offset_minutes: i64) -> str {
     let sign = if offset_minutes < 0 { "-" } else { "+" }
     let size = std.num.max(offset_minutes, -offset_minutes)

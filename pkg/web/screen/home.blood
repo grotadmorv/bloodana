@@ -30,8 +30,8 @@ priv const HOME_REFRESH_SECONDS: u64 = 30
 
 priv fn home_board(visit: Visit, board: dashboard.Dashboard) -> html.Html needs { Reach } {
     let scene = open_scene(visit, board)
-    let site = Spot { path: "/d/${board.uid}", lens: Lens.read(visit, scene), can_edit: false, live: true }
-    html"<section class='section'><div class='block-head'><h2>${board.title}</h2><a class='quiet' href='/d/${board.uid}'>Open</a></div>${grid(visit, scene, site, [])}</section>"
+    let site = Spot { path: "/d/${board.uid}", lens: Lens.read(visit, scene), can_edit: false, live: true, can_watch: may_make_rules(visit), rules: rules_on(visible_rules(visit), board.uid) }
+    html"<section class='section'><div class='block-head'><h2>${board.title}</h2><a class='quiet' href='/d/${board.uid}'>Open</a></div>${fire_line(visit, scene, site)}${grid(visit, scene, site, [])}</section>"
 }
 
 priv fn first_steps(visit: Visit) -> html.Html {

@@ -5,12 +5,14 @@ pub struct Spot {
     lens: Lens
     can_edit: bool
     live: bool
+    can_watch: bool = false
+    rules: Vec<watch.RuleView> = []
 }
 
 priv fn panel_card(visit: Visit, drawn: Drawn, scene: dashboard.Scene, site: Spot, key: str, mark: str, body: html.Html) -> html.Html {
     let panel = drawn.panel
-    let look = if panel.transparent { "clear" } else { "" }
-    let low = if panel.place.h <= 5 { "low" } else { "" }
+    let look = looks(panel, rules_of_panel(site.rules, panel.id).any({ view => is_firing(view) }))
+    let mark_link = if site.live { alert_mark(visit, panel, site) } else { html.Html.empty() }
     let here = site.lens.address("${site.path}/panels/$key", [])
     let title = if site.live { html"<a href='$here'>${panel.title}</a>" } else { html"${panel.title}" }
     let about = if panel.description.is_empty() { html.Html.empty() } else { about_panel(panel.description) }
@@ -18,13 +20,23 @@ priv fn panel_card(visit: Visit, drawn: Drawn, scene: dashboard.Scene, site: Spo
     let time = if drawn.note.is_empty() { html.Html.empty() } else { badge(drawn.note, "") }
     let troubles = [html"<p class='panel-note' role='alert'>$reason</p>" for reason in drawn.troubles]
     html"""
-        <section class="panel $look $low" id="$mark" aria-label="${panel.title}">
-        <header><h2 title="${panel.title}">$title</h2>$time<span class="end">$about$menu</span></header>
+        <section class="panel $look" id="$mark" aria-label="${panel.title}">
+        <header><h2 title="${panel.title}">$title</h2>$time<span class="end">$mark_link$about$menu</span></header>
         $troubles
         <div class="panel-body">$body</div>
         ${panel_links(visit, panel, scene)}
         </section>
         """
+}
+
+priv fn looks(panel: dashboard.Panel, is_firing: bool) -> str {
+    let names: Vec<str> = []
+    if panel.transparent { names.push("clear") }
+    if panel.place.h <= 5 { names.push("low") }
+    if is_firing { names.push("firing") }
+    if is_vital(panel) && panel.visual == .Stat { names.push("vital") }
+    if has_tank(panel) { names.push("tanked") }
+    std.text.join(names, " ")
 }
 
 priv fn about_panel(text: str) -> html.Html {
@@ -37,7 +49,7 @@ priv fn about_panel(text: str) -> html.Html {
 priv fn panel_menu(visit: Visit, panel: dashboard.Panel, site: Spot, key: str) -> html.Html {
     let base = "${site.path}/panels/${panel.id}"
     let explore = if visit.can(.View, .Explore) { html"<li><a href='${explore_address(panel, site.lens)}'>Explore</a></li>" } else { html.Html.empty() }
-    let watch_it = if visit.can(.Edit, .Alerting) && !panel.queries.is_empty() { html"<li><a href='${alert_address(panel, site)}'>New alert</a></li>" } else { html.Html.empty() }
+    let watch_it = if site.can_watch && !panel.queries.is_empty() { html"<li><a href='${alert_address(panel, site)}'>New alert rule</a></li>" } else { html.Html.empty() }
     let edits = if site.can_edit {
         html"""
             <li><a href="$base/edit">Edit</a></li>

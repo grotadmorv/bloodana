@@ -26,6 +26,7 @@ a.badge:hover{background:var(--text);color:#000}
 .tags{display:flex;flex-wrap:wrap;gap:4px}
 .facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 24px}
 .facts dt{color:var(--muted)}
+.top .bar{margin:0;align-items:center}
 .bar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin-bottom:16px}
 .bar .field{min-width:128px;max-width:240px}
 .zone{color:var(--muted)}
@@ -47,6 +48,8 @@ a.badge:hover{background:var(--text);color:#000}
 .tool span{display:none}
 .panel:hover .tool span,.tool:focus-visible span,.tool.on span{display:inline}
 .tool:hover,.tool:focus-visible,.panel .menu>summary:hover,.panel .menu>summary:focus-visible{background:var(--text);color:#000}
+.panel .panel-body:has(.fig){overflow:hidden;display:flex;flex-direction:column;padding:0}
+.canvas:has(.fig){display:flex;flex-direction:column}
 .panel.firing .tool.on .px{color:var(--accent)}
 .panel .menu>summary::before{content:"\22ee" / "";font-size:18px;line-height:1}
 .panel .menu.about>summary::before{content:"?" / "";font:13px/1 var(--title)}
@@ -65,7 +68,6 @@ a.badge:hover{background:var(--text);color:#000}
 
 .vital{min-height:142px}
 .vital.tanked{padding-right:44px}
-.vital h2{display:flex;align-items:center;gap:4px;overflow:visible}
 .vital .tool{min-width:0;height:24px;padding:0 4px}
 .vital .tool span{display:none}
 .vital.firing .tool{color:var(--accent)}
@@ -84,6 +86,16 @@ a.badge:hover{background:var(--text);color:#000}
 .vial .full{fill:var(--accent)}
 .vial .surface{stroke:var(--text);stroke-width:2;vector-effect:non-scaling-stroke}
 .vial .mark{stroke:var(--text);stroke-width:1;vector-effect:non-scaling-stroke}
+
+.tanks li{display:grid;grid-template-columns:minmax(60px,96px) minmax(0,1fr) 72px;gap:8px;align-items:center;height:31px}
+.tank{width:100%;height:22px;overflow:visible}
+.tank .wall{fill:none;stroke:var(--edge);vector-effect:non-scaling-stroke}
+.tank .level{fill:var(--blood)}
+.tank .full{fill:var(--accent)}
+.tank .surface{stroke:var(--text);stroke-width:2;vector-effect:non-scaling-stroke}
+.tank .mark{stroke:var(--text);vector-effect:non-scaling-stroke}
+.tank-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tank-value{font:14px/20px var(--title);text-align:right}
 
 .pages{display:flex;flex-wrap:wrap;gap:4px;padding-top:8px}
 .pages a{min-width:28px;padding:2px 8px;text-align:center;text-decoration:none;color:var(--muted);border-bottom:2px solid transparent}

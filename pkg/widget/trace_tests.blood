@@ -81,7 +81,7 @@ test "traces survive missing and hostile data" {
     for name in ["tags", "logs", "status", "traceID", "statusMessage"] {
         let all = table.clone()
         for text in [HOSTILE, "[{\"timestamp\":1e400,\"fields\":[{\"key\":\"<script>\",\"value\":null}]}]", "[[[[", "{\"a\":{\"b\":1}}"] {
-            all.fields.push(texts(name, [text, text, text]))
+            all.fields.push(texts(name, [text.clone(), text.clone(), text.clone()]))
             assert is_harmless(drawn(test_panel(.Traces, [("critical_path", "true"), ("state.search", HOSTILE)]), [all.clone()]))
             let _ = all.fields.pop()?
         }

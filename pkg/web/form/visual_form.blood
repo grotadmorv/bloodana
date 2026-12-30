@@ -52,7 +52,7 @@ priv fn knob_word(item: str) -> str {
     match item {
         "true" => "Yes"
         "false" => "No"
-        _ => sentence(item.replace("_", " "))
+        _ => plain_words(item)
     }
 }
 
@@ -67,4 +67,17 @@ priv fn read_options(form: [(str, str)], kept: dashboard.Panel) -> Map<str, str>
         if pair.1.is_empty() { let _ = options.remove(name) } else { options.insert(name, pair.1.clone()) }
     }
     options
+}
+
+priv fn plain_words(name: str) -> str {
+    let words = ""
+    for at in 0..name.len() {
+        let letter = name.byte(at)
+        let is_capital = letter >= 65 && letter <= 90
+        if is_capital && at > 0 && !(name.byte(at - 1) >= 65 && name.byte(at - 1) <= 90) { words.push(" ") }
+        if letter == 95 { words.push(" ") } else if letter < 128 {
+            words.push(if at == 0 { std.text.ascii_upper_str(name[0..1].clone()) } else { std.text.ascii_lower_str(name[at..at + 1].clone()) })
+        }
+    }
+    words
 }

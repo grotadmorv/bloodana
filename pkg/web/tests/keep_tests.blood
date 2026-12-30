@@ -170,3 +170,10 @@ priv fn pairs_map(pairs: [(str, str)]) -> Map<str, str> {
     for pair in pairs { map.insert(pair.0.clone(), pair.1.clone()) }
     map
 }
+
+test "a choice reads as plain words" {
+    assert plain_words("LastNotNull") == "Last not null"
+    assert plain_words("table_right") == "Table right"
+    assert plain_words("arc") == "Arc"
+    assert plain_words("") == ""
+}

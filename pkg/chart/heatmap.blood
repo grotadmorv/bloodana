@@ -30,6 +30,7 @@ priv fn draw_heatmap(panel: dashboard.Panel, tables: [frame.Table], annotations:
     open(mut out, "defs", [])
     if shading.mode != "opacity" { write_blends(mut out, [.Blend { stops: shading.stops.clone() }]) }
     close(mut out, "defs")
+    write_clock(mut out, dashboard.View { now_ms: std.i64.MIN, ..view }, area)
     write_time_axis(mut out, area, view.range, across, zones, false)
     write_heat_axis(mut out, area, axis, heat, options)
     let hits = write_heat_cells(mut out, panel, view, area, across, axis, heat, shading)

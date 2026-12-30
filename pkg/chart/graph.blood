@@ -20,23 +20,27 @@ priv fn draw_graph(graph: Graph, candles: Option<Candles>) -> html.Html {
     write_blends(mut out, [line.paint.clone() for line in graph.lines])
     close(mut out, "defs")
     for axis in scene.axes { write_threshold_areas(mut out, scene.area, axis) }
+    if graph.across == .Time { write_clock(mut out, graph.view, scene.area) } else { write_ruler(mut out, scene.across, scene.area) }
+    let anchors = anchors_for(scene)
+    let readouts = readouts_for(scene, anchors, options)
+    write_moments(mut out, graph, anchors)
     write_grid(mut out, scene.area, scene.axes)
     write_across(mut out, graph, scene)
-    open_clip(mut out, scene.area)
+    open_glide(mut out, scene.area)
     if candles is .Some(known) { write_candles(mut out, scene, known) }
     for i in 0..scene.tracks.len() {
         let track = scene.tracks[i]
+        open_track(mut out, scene.lines[track.line], readouts[i])
         write_track(mut out, Brush {
             id: "ch${graph.panel.id}-$i", area: scene.area, across: scene.across, axis: scene.axes[scene.axis_of[track.line]].clone()
             line: scene.lines[track.line].clone(), track: track.clone()
         })
+        close(mut out, "g")
     }
-    close(mut out, "svg")
+    close_glide(mut out)
     for axis in scene.axes { write_threshold_lines(mut out, scene.area, axis) }
     write_axes(mut out, scene.area, scene.axes)
     write_notes(mut out, scene, graph.notes, options, graph.view.offset_minutes)
-    let anchors = anchors_for(scene)
-    write_bands(mut out, scene, [head_of(graph, anchor) for anchor in anchors], anchors, options)
     if graph.left_out > 0 { text_at(mut out, right_of(scene.area) - 4.0, scene.area.y + 12.0, "ch-end ch-halo", "${graph.left_out} more series not drawn") }
     sealed(move out, legend)
 }
@@ -47,13 +51,7 @@ priv fn summary_of(graph: Graph) -> str {
     "${counted(names.len(), "series", "series")}, ${shortened(std.text.join(first, ", "), 200)}"
 }
 
-priv fn head_of(graph: Graph, anchor: f64) -> str {
-    if graph.across == .Time {
-        let step = std.num.max(graph.view.range.to_ms / 2_000 - graph.view.range.from_ms / 2_000, 1)
-        return full_time(anchor.to_i64(), graph.view.offset_minutes, step)
-    }
-    display.Unit.find(choice(graph.panel.options, "x_unit", "none")).show(anchor, .None)
-}
+priv fn head_of(graph: Graph, anchor: f64) -> str { display.Unit.find(choice(graph.panel.options, "x_unit", "none")).show(anchor, .None) }
 
 priv fn scene_for(graph: Graph, room: Area) -> Scene {
     let across = across_scale(graph)
@@ -130,7 +128,7 @@ priv fn write_across(mut out: str, graph: Graph, scene: Scene) {
     if scene.room.h < 70.0 || !flag(graph.panel.options, "x_axis", true) { return }
     if graph.across == .Time {
         let zones = offsets_from(graph.panel.options, graph.view.offset_minutes)
-        write_time_axis(mut out, scene.area, graph.view.range, scene.across, zones, choice(graph.panel.options, "x_grid", "off") == "on")
+        write_gliding_axis(mut out, scene.room, scene.area, graph.view, scene.across, zones, choice(graph.panel.options, "x_grid", "off") == "on")
         return
     }
     let count = std.f64.min(std.f64.max(std.f64.floor(scene.area.w / 90.0), 2.0), 20.0).to_u64()

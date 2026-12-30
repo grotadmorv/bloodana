@@ -1,0 +1,98 @@
+namespace live
+
+priv const CHART_SCRIPT: str = r##"
+const SVG = "http://www.w3.org/2000/svg";
+const part = (name, kind, parent) => {
+  const made = document.createElementNS(SVG, name);
+  made.setAttribute("class", kind);
+  return parent.appendChild(made);
+};
+const put = (node, values) => { for (const name in values) node.setAttribute(name, values[name]); };
+let rolling;
+
+function readChart(mark) {
+  const svg = mark.closest(".ch-plot"), d = mark.dataset, data = svg.querySelector(".ch-data");
+  const [x, y, w, h] = d.area.split(" ").map(Number);
+  const chart = { svg, x, y, w, h, from: +d.from, to: +d.to, offset: d.offset, live: "now" in d, at: [], glides: all(".ch-glide", svg) };
+  if (data) {
+    const s = data.dataset;
+    let at = chart.from, step = 0;
+    chart.at = s.at ? s.at.split(",").map(Number) : s.steps.split(",").map(next => at += step = next ? +next : step);
+    chart.heads = s.heads?.split("\t");
+    chart.single = s.single;
+    chart.width = s.width;
+    svg.tabIndex = 0;
+  }
+  chart.lines = all(".ch-track", svg).map(node => ({ node, ...node.dataset }));
+  chart.over = part("g", "live-over", svg);
+  chart.band = part("rect", "live-band", chart.over);
+  chart.cross = part("line", "live-cross", chart.over);
+  put(chart.band, { y, height: h });
+  put(chart.cross, { y1: y, y2: y + h });
+  return chart;
+}
+
+function open(chart) {
+  if (chart.opened) return;
+  chart.opened = true;
+  for (const line of chart.lines) {
+    let last;
+    line.texts = line.text?.split("\t").map(text => last = text || last) ?? [];
+    line.places = line.y?.split(",").map(y => y ? +y : NaN);
+    line.runs = line.places ? [] : all(".ch-line", line.node).map(path => corners(path.getAttribute("d")));
+    line.dot = part("circle", "live-dot " + line.tint, chart.over);
+    put(line.dot, { r: 4, fill: line.ink || "currentColor" });
+  }
+}
+
+function corners(path) {
+  const spots = [];
+  let x = 0, y = 0;
+  for (const [, kind, rest] of path.matchAll(/([MLlHVC])([^MLlHVC]*)/g)) {
+    const n = (rest.match(/-?(\d+\.?\d*|\.\d+)/g) ?? []).map(Number);
+    if (kind == "H") x = n[0];
+    else if (kind == "V") y = n[0];
+    else if (kind == "l") for (let i = 0; i < n.length; i += 2) spots.push([x += n[i], y += n[i + 1]]);
+    else [x, y] = n.slice(-2);
+    if (kind != "l") spots.push([x, y]);
+  }
+  return spots;
+}
+
+function heightAt(line, i, x) {
+  if (line.places) return line.places[i];
+  for (const spots of line.runs) {
+    const next = spots.findIndex(spot => spot[0] >= x - .1);
+    if (next < 0 || !next && spots[0][0] > x + 1) continue;
+    const b = spots[next], a = spots[next - 1] ?? b;
+    return b[0] - x < .2 || b[0] == a[0] ? b[1] : a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]);
+  }
+  return NaN;
+}
+
+const shift = chart => chart.live && every && !calm.matches ? Math.min(now() - chart.to, 3 * every) / (chart.to - chart.from) * chart.w : 0;
+const placeOf = (chart, at) => chart.x + (at - chart.from) / (chart.to - chart.from) * chart.w - shift(chart);
+const timeAt = (chart, x) => chart.from + (x + shift(chart) - chart.x) / chart.w * (chart.to - chart.from);
+
+function glide() {
+  for (const chart of charts) {
+    const by = shift(chart);
+    if (by) for (const node of chart.glides) node.setAttribute("transform", `translate(${-by.toFixed(2)})`);
+  }
+  point();
+}
+
+function roll() {
+  clearTimeout(rolling);
+  root.classList.toggle("live-glide", !!every && !calm.matches);
+  const fastest = Math.max(0, ...charts.map(chart => chart.live ? chart.w / (chart.to - chart.from) : 0));
+  if (every && fastest && !document.hidden && !calm.matches) rolling = setTimeout(() => requestAnimationFrame(() => { glide(); roll(); }), Math.max(.25 / fastest, 16));
+}
+
+function dress() {
+  all(".live-over").forEach(node => node.remove());
+  charts = all(".ch-time,.ch-ruler").map(readChart);
+  choose();
+  glide();
+}
+"##

@@ -47,6 +47,7 @@ priv fn draw_states(panel: dashboard.Panel, tables: [frame.Table], annotations: 
     open(mut out, "defs", [])
     write_blends(mut out, [lane.paint.clone() for lane in lanes])
     close(mut out, "defs")
+    write_clock(mut out, dashboard.View { now_ms: std.i64.MIN, ..view }, area)
     write_time_axis(mut out, area, view.range, across, zones, false)
     let hits: Vec<Hit> = []
     let step = area.h / lanes.len().to_f64()

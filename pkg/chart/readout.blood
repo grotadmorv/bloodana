@@ -1,0 +1,98 @@
+namespace chart
+
+priv const MOST_READOUTS: f64 = 4_000.0
+priv const MISSING: str = " "
+priv const RANK_START: u32 = 93
+priv const RANK_JUMP: u32 = 34
+
+priv struct Readout {
+    texts: Vec<str>
+    ranks: str
+    places: Vec<str>
+    is_empty: bool
+}
+
+priv fn readouts_for(scene: Scene, anchors: [f64], options: Map<str, str>) -> Vec<Readout> {
+    let readouts = [Readout { texts: [], ranks: "", places: [], is_empty: true } for _ in scene.tracks]
+    if tip_mode(options) == "hidden" { return readouts }
+    let cursors = Vec.filled<u64>(scene.tracks.len(), 0)
+    let last = Vec.filled<str>(scene.tracks.len(), MISSING.clone())
+    for i in 0..anchors.len() {
+        let (left, right) = reach_of(scene, anchors, i)
+        let near = nearest_rows(scene, mut cursors, anchors[i], left, right)
+        for at in 0..readouts.len() {
+            let text = MISSING.clone()
+            let place = ""
+            let rank: u32 = 0
+            for one in near {
+                if one.track != at { continue }
+                let value = value_of(scene, one)
+                if value == 0.0 && choice(options, "tooltip_zeros", "show") == "hide" { continue }
+                let line = scene.lines[scene.tracks[at].line]
+                text = shortened(shown_value(line, line.values[one.row]), 80)
+                place = if one.y < scene.area.y - 1.0 || one.y > bottom_of(scene.area) + 1.0 { "" } else { "${std.f64.round(one.y).to_i64()}" }
+                rank = rank_of(scene, near, one, options)
+                readouts[at].is_empty = false
+            }
+            readouts[at].texts.push(if text == last[at] && text != MISSING { "" } else { text.clone() })
+            last[at] = text
+            readouts[at].places.push(place)
+            std.text.push_scalar(mut readouts[at].ranks, if rank < RANK_JUMP { RANK_START + rank } else { RANK_START + RANK_JUMP + RANK_JUMP + rank })
+        }
+    }
+    readouts
+}
+
+priv fn value_of(scene: Scene, near: Near) -> f64 { scene.lines[scene.tracks[near.track].line].values[near.row] ?? 0.0 }
+
+priv fn rank_of(scene: Scene, near: [Near], one: Near, options: Map<str, str>) -> u32 {
+    let order = choice(options, "tooltip_sort", "descending")
+    if order == "none" { return one.track.to_u32() }
+    let own = value_of(scene, one)
+    let rank: u32 = 0
+    for other in near {
+        let value = value_of(scene, other)
+        if if order == "ascending" { value < own } else { value > own } { rank += 1 }
+    }
+    rank
+}
+
+priv fn write_moments(mut out: str, graph: Graph, anchors: [f64]) {
+    let mode = tip_mode(graph.panel.options)
+    if mode == "hidden" { return }
+    let single = if mode == "single" { "1" } else { "" }
+    let width = choice(graph.panel.options, "tooltip_width", "")
+    if graph.across == .Number {
+        let heads = [head_of(graph, anchor) for anchor in anchors]
+        let places = ["$anchor" for anchor in anchors]
+        open(mut out, "g", [("class", "ch-data"), ("data-at", std.text.join(places, ",")), ("data-heads", std.text.join(heads, "\t")), ("data-single", single), ("data-width", width)])
+    } else {
+        open(mut out, "g", [("class", "ch-data"), ("data-steps", steps_text(anchors, graph.view.range.from_ms)), ("data-single", single), ("data-width", width)])
+    }
+    close(mut out, "g")
+}
+
+priv fn steps_text(anchors: [f64], from_ms: i64) -> str {
+    let steps: Vec<str> = []
+    let before = from_ms
+    let last: Option<i64> = .None
+    for anchor in anchors {
+        let step = anchor.to_i64() - before
+        steps.push(if last == .Some(step) { "" } else { "$step" })
+        last = .Some(step)
+        before = anchor.to_i64()
+    }
+    std.text.join(steps, ",")
+}
+
+priv fn open_track(mut out: str, line: Line, readout: Readout) {
+    let is_drawn = choice(line.settings, "draw", "lines")
+    let has_path = is_drawn == "lines" && number_in(line.settings, "line_width", 1.5, 0.0, 10.0) > 0.0
+    let has_places = !has_path && is_drawn != "nothing" && !readout.is_empty
+    open(mut out, "g", [
+        ("class", "ch-track"), ("data-name", line.title.clone()), ("data-tint", line.tint.class.clone())
+        ("data-ink", if line.tint.ink == "currentColor" { "" } else { line.tint.ink.clone() }), ("data-again", if line.tint.again { "1" } else { "" })
+        ("data-text", if readout.is_empty { "" } else { std.text.join(readout.texts, "\t") }), ("data-rank", if readout.is_empty { "" } else { readout.ranks.clone() })
+        ("data-y", if has_places { std.text.join(readout.places, ",") } else { "" })
+    ])
+}

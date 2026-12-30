@@ -52,8 +52,9 @@ priv fn write_curves(mut out: str, brush: Brush) {
             ])
         }
         if width > 0.0 {
+            let shown = if joint == .Linear && fill == 0.0 { thinned(top) } else { top.clone() }
             leaf(mut out, "path", [
-                ("d", line_path(top, joint)), ("class", "ch-line ${brush.line.tint.class}"), ("stroke", stroke.clone())
+                ("d", line_path(shown, joint)), ("class", "ch-line ${brush.line.tint.class}"), ("stroke", stroke.clone())
                 ("stroke-width", px(width)), ("stroke-dasharray", dash_of(settings, brush.line.tint.again))
             ])
         }

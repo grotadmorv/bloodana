@@ -45,22 +45,40 @@ priv fn clustered(notes: [Note], area: Area, across: Scale) -> Vec<Note> {
 
 priv fn write_notes(mut out: str, scene: Scene, notes: [Note], options: Map<str, str>, offset: i64) {
     let chosen = if flag(options, "annotation_clusters", false) { clustered(notes, scene.area, scene.across) } else { notes.to_vec() }
-    let lines = flag(options, "annotation_lines", true)
-    for note in chosen { write_note(mut out, scene, note, lines, options, offset) }
+    if chosen.is_empty() { return }
+    if flag(options, "annotation_lines", true) {
+        open_glide(mut out, scene.area)
+        for note in chosen { write_note_lines(mut out, scene, note) }
+        close_glide(mut out)
+    }
+    open(mut out, "g", [("class", "ch-glide")])
+    for note in chosen { write_note(mut out, scene, note, options, offset) }
+    close(mut out, "g")
 }
 
-priv fn write_note(mut out: str, scene: Scene, note: Note, lines: bool, options: Map<str, str>, offset: i64) {
+priv fn note_edges(scene: Scene, note: Note) -> (f64, f64) {
     let area = scene.area
     let start = std.f64.min(std.f64.max(x_in(area, scene.across, note.start), area.x), right_of(area))
-    let end = std.f64.min(std.f64.max(x_in(area, scene.across, note.end), start), right_of(area))
+    (start, std.f64.min(std.f64.max(x_in(area, scene.across, note.end), start), right_of(area)))
+}
+
+priv fn write_note_lines(mut out: str, scene: Scene, note: Note) {
+    let area = scene.area
+    let (start, end) = note_edges(scene, note)
+    let is_region = note.end > note.start
+    open(mut out, "g", [("class", "ch-note")])
+    if is_region { rect_at(mut out, Area { x: start, w: end - start, ..area }, "ch-note-area") }
+    line_at(mut out, start, area.y, start, bottom_of(area), "ch-note-line")
+    if is_region { line_at(mut out, end, area.y, end, bottom_of(area), "ch-note-line") }
+    close(mut out, "g")
+}
+
+priv fn write_note(mut out: str, scene: Scene, note: Note, options: Map<str, str>, offset: i64) {
+    let area = scene.area
+    let (start, end) = note_edges(scene, note)
     let foot = bottom_of(area)
     let is_region = note.end > note.start
     open(mut out, "g", [("class", "ch-note")])
-    if lines {
-        if is_region { rect_at(mut out, Area { x: start, w: end - start, ..area }, "ch-note-area") }
-        line_at(mut out, start, area.y, start, foot, "ch-note-line")
-        if is_region { line_at(mut out, end, area.y, end, foot, "ch-note-line") }
-    }
     open(mut out, "g", [("class", "ch-hit")])
     if is_region {
         rect_at(mut out, Area { x: start, y: foot, w: std.f64.max(end - start, 2.0), h: 4.0 }, "ch-note-mark")

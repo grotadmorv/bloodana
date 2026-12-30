@@ -139,7 +139,7 @@ priv fn spark(mut out: str, area: Area, reading: Reading, fill: str) {
     open(mut out, "g", [("class", "ch-spark ${reading.tint.class}"), ("fill", reading.tint.ink.clone())])
     for segment in segments_of(reading.xs, reading.values, Joining { over_nulls: std.f64.INFINITY, apart: std.f64.INFINITY }) {
         let rows = sampled(segment, reading.xs, reading.values, across, area.w / 2.0)
-        let top = [Spot { x: x_in(area, across, reading.xs[row]), y: y_in(area, scale, reading.values[row] ?? 0.0) } for row in rows]
+        let top = thinned([Spot { x: x_in(area, across, reading.xs[row]), y: y_in(area, scale, reading.values[row] ?? 0.0) } for row in rows])
         let base = [Spot { x: spot.x, y: bottom_of(area) } for spot in top]
         leaf(mut out, "path", [("d", area_path(top, base, .Linear)), ("fill-opacity", fill.clone())])
         leaf(mut out, "path", [("d", line_path(top, .Linear)), ("class", "ch-line"), ("stroke", reading.tint.ink.clone()), ("stroke-width", "1.5")])

@@ -1,0 +1,24 @@
+namespace live
+
+priv const START_SCRIPT: str = r##"
+document.body.append(tip);
+setClock(pulse, performance.getEntriesByType("navigation")[0]?.responseStart ?? performance.now());
+dress();
+roll();
+plan(every);
+const on = (name, run, target = document) => target.addEventListener(name, run);
+on("pointermove", pull);
+on("pointerdown", press);
+on("pointerup", release);
+on("pointercancel", () => { drag = undefined; showBand(); leave(); });
+on("pointerleave", () => { if (spot?.time == null && !spot?.touch) leave(); }, root);
+on("dblclick", widen);
+on("click", pick);
+on("keydown", event => { pick(event); step(event); });
+on("focusout", () => { if (spot?.time != null) leave(); });
+on("input", event => { const region = event.target.closest("[data-live]"); if (region) touched.add(region); });
+on("visibilitychange", () => { clearTimeout(timer); if (!document.hidden) update(); roll(); });
+on("online", update, window);
+addEventListener("scroll", () => spot && point(), { capture: true, passive: true });
+calm.addEventListener("change", () => { all(".ch-glide").forEach(node => node.removeAttribute("transform")); glide(); roll(); });
+"##

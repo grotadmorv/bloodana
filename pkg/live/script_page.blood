@@ -1,0 +1,95 @@
+namespace live
+
+priv const PAGE_SCRIPT: str = r##"
+const all = (query, root = document) => [...root.querySelectorAll(query)];
+const root = document.documentElement;
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const pulse = document.querySelector("[data-live-every]");
+const every = Number(pulse?.dataset.liveEvery) || 0;
+const touched = new WeakSet();
+const seen = new Map();
+let charts = [], drag, skew, timer, loading, failures = 0, updated = pulse?.dataset.liveTime;
+
+const now = () => performance.now() + skew;
+function setClock(source, at) {
+  const next = Number(source?.dataset.liveNow) - at;
+  if (!(Math.abs(next - skew) < 1500)) skew = next;
+}
+
+function isBusy(region) {
+  const field = document.activeElement, picked = getSelection();
+  return touched.has(region) || region.contains(drag?.svg)
+    || region.querySelector("details[open]:not(.ch-more),dialog[open]")
+    || region.contains(field) && field.matches("input,select,textarea,[contenteditable]")
+    || !picked.isCollapsed && picked.containsNode(region, true);
+}
+
+function morph(old, next) {
+  if (old.nodeType != 1) {
+    if (old.data == next.data) return;
+    old.data = next.data;
+    const figure = old.parentElement?.closest(".ch-value,[data-live-figure]");
+    if (figure && !calm.matches) figure.animate([{ opacity: .3 }, { opacity: 1 }], 300);
+    return;
+  }
+  for (const { name } of [...old.attributes]) if (!next.hasAttribute(name) && !["open", "tabindex"].includes(name)) old.removeAttribute(name);
+  for (const { name, value } of next.attributes) if (old.getAttribute(name) != value) old.setAttribute(name, value);
+  const were = [...old.childNodes], will = [...next.childNodes];
+  will.forEach((node, i) => {
+    const own = were[i];
+    if (!own) old.append(node);
+    else if (own.nodeName == node.nodeName) morph(own, node);
+    else own.replaceWith(node);
+  });
+  were.slice(will.length).forEach(node => node.remove());
+}
+
+function swap(page) {
+  const fresh = new Map(all("[data-live]", page).map(region => [region.dataset.live, region]));
+  const mine = all("[data-live]");
+  const address = from => from.querySelector("script[data-live-script]")?.getAttribute("src");
+  if (mine.length != fresh.size || mine.some(region => !fresh.has(region.dataset.live)) || address(page) != address(document)) {
+    if (!mine.some(isBusy)) return location.reload();
+  }
+  for (const region of mine) {
+    const next = fresh.get(region.dataset.live);
+    if (!next || isBusy(region)) continue;
+    const text = next.outerHTML;
+    if (seen.get(region) == text) continue;
+    seen.set(region, text);
+    morph(region, next);
+  }
+}
+
+async function update() {
+  if (loading || !every) return;
+  loading = true;
+  clearTimeout(timer);
+  const began = performance.now();
+  try {
+    const answer = await fetch(location.href, { cache: "no-store", signal: AbortSignal.timeout(30000) });
+    const at = performance.now();
+    if (answer.redirected && new URL(answer.url).pathname == "/login") return location.reload();
+    const page = new DOMParser().parseFromString(await answer.text(), "text/html");
+    const beat = page.querySelector("[data-live-every]");
+    if (!answer.ok || !beat) throw answer;
+    setClock(beat, at);
+    swap(page);
+    dress();
+    updated = beat.dataset.liveTime;
+    failures = 0;
+    pulse.hidden = true;
+  } catch (reason) {
+    failures++;
+    pulse.textContent = (reason instanceof Response ? "Not updated" : "Offline") + ", last update " + updated;
+    pulse.hidden = false;
+  }
+  loading = false;
+  plan(failures ? Math.min(every * 2 ** failures, Math.max(every, 60000)) : Math.max(every - performance.now() + began, every / 4));
+}
+
+function plan(wait) {
+  clearTimeout(timer);
+  if (every && !document.hidden) timer = setTimeout(update, wait);
+}
+"##

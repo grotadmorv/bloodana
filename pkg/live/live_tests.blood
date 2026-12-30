@@ -1,0 +1,38 @@
+namespace live
+
+test "the script is one small file that asks nothing special of the page" {
+    let text = script()
+    assert text.len() < 17_000
+    assert text.starts_with("(() => {") && text.ends_with("})();\n")
+    for forbidden in ["innerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "https:"] { assert !text.contains(forbidden) }
+}
+
+test "the address changes with the script" {
+    assert script_address().starts_with("/live.js?v=") && script_address().len() == 23
+    assert script_tag().as_str().contains("defer data-live-script></script>")
+}
+
+test "the pulse holds the interval and escapes its text" {
+    assert pulse(5_000, 12, "14:00:05").as_str().contains("data-live-every='5000' data-live-now='12' data-live-time='14:00:05' hidden")
+    assert pulse(-1, 12, "").as_str().contains("data-live-every='0'")
+    assert pulse(5, 12, "").as_str().contains("data-live-every='1000'")
+    assert !pulse(0, 0, "'><script>").as_str().contains("<script>")
+}
+
+test "marks are attributes" {
+    let made = html"<div ${part("p'1")}><b ${figure()}></b><i ${level()}></i></div>"
+    assert made.as_str().contains("data-live=") && !made.as_str().contains("p'1")
+    assert made.as_str().contains("data-live-figure") && made.as_str().contains("data-live-level")
+}
+
+test "without the script the page refreshes itself" {
+    let head = without_script(5_000, "/d/a?from=1&to=2")
+    assert head.as_str() == "<noscript><meta http-equiv=\"refresh\" content=\"5;url=/d/a?from=1&amp;to=2\"></noscript>"
+    assert !without_script(5_000, "\"><script>").as_str().contains("<script>")
+    assert without_script(0, "/").is_empty()
+}
+
+test "the style keeps to the palette" {
+    assert !stylesheet().contains("ff2a1a")
+    assert stylesheet().contains(".live-tip") && stylesheet().contains("prefers-reduced-motion")
+}

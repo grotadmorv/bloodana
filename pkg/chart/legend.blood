@@ -41,8 +41,8 @@ priv fn right_share(options: Map<str, str>, entries: [Entry], room: Area) -> f64
     }
     if parse_number(wanted) is .Some(pixels) { return std.f64.min(std.f64.max(pixels / room.w, 0.05), 0.8) }
     let widest: f64 = 0.0
-    for entry in entries { widest = std.f64.max(widest, entry_width(entry)) }
-    std.f64.min(std.f64.max(widest / room.w, 0.1), 0.4)
+    for entry in entries { widest = std.f64.max(widest, entry_width(entry) + entry.values.len().to_f64() * 14.0) }
+    std.f64.min(std.f64.max(widest / room.w, 0.1), 0.45)
 }
 
 priv fn bottom_share(entries: [Entry], room: Area, mode: str, limit: u64) -> f64 {

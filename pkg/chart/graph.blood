@@ -9,7 +9,7 @@ priv struct Graph {
     notes: Vec<Note>
 }
 
-priv fn draw_graph(graph: Graph, under: str) -> html.Html {
+priv fn draw_graph(graph: Graph, candles: Option<Candles>) -> html.Html {
     let options = graph.panel.options
     let whole = view_area(graph.view)
     let legend = legend_for(options, line_entries(graph.lines, options), legend_headings(options), whole, "list")
@@ -23,7 +23,7 @@ priv fn draw_graph(graph: Graph, under: str) -> html.Html {
     write_grid(mut out, scene.area, scene.axes)
     write_across(mut out, graph, scene)
     open_clip(mut out, scene.area)
-    out.push(under)
+    if candles is .Some(known) { write_candles(mut out, scene, known) }
     for i in 0..scene.tracks.len() {
         let track = scene.tracks[i]
         write_track(mut out, Brush {
@@ -34,9 +34,9 @@ priv fn draw_graph(graph: Graph, under: str) -> html.Html {
     close(mut out, "svg")
     for axis in scene.axes { write_threshold_lines(mut out, scene.area, axis) }
     write_axes(mut out, scene.area, scene.axes)
+    write_notes(mut out, scene, graph.notes, options, graph.view.offset_minutes)
     let anchors = anchors_for(scene)
     write_bands(mut out, scene, [head_of(graph, anchor) for anchor in anchors], anchors, options)
-    write_notes(mut out, scene, graph.notes, options, graph.view.offset_minutes)
     if graph.left_out > 0 { text_at(mut out, right_of(scene.area) - 4.0, scene.area.y + 12.0, "ch-end ch-halo", "${graph.left_out} more series not drawn") }
     sealed(move out, legend)
 }

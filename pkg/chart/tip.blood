@@ -45,11 +45,3 @@ priv fn ordered(rows: [TipRow], options: Map<str, str>) -> Vec<TipRow> {
     }
     sorted
 }
-
-priv fn write_hit(mut out: str, target: Area, room: Area, tip_x: f64, head: str, rows: [TipRow], options: Map<str, str>) {
-    if tip_mode(options) == "hidden" { return }
-    open(mut out, "g", [("class", "ch-hit")])
-    rect_at(mut out, target, "ch-target")
-    write_tip(mut out, room, tip_x, head, rows, options)
-    close(mut out, "g")
-}

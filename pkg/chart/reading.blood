@@ -1,0 +1,150 @@
+namespace chart
+
+priv const MOST_READINGS: f64 = 5_000.0
+
+priv struct Reading {
+    title: str
+    named: bool
+    text: str
+    value: Option<f64>
+    change: Option<f64>
+    settings: Map<str, str>
+    style: display.Style
+    paint: Paint
+    tint: Tint
+    extent: Extent
+    xs: Vec<f64>
+    values: Vec<Option<f64>>
+}
+
+priv fn read_values(panel: dashboard.Panel, tables: [frame.Table], scheme: str) -> Vec<Reading> {
+    let readings: Vec<Reading> = []
+    let shared = no_extent()
+    for table in tables { for field in table.fields { if field.kind == .Number { shared = joined(shared, extent_of(field.numbers())) } } }
+    let every_row = choice(panel.options, "show", "calculate") == "all"
+    let most = if every_row { number_in(panel.options, "limit", 25.0, 1.0, MOST_READINGS) } else { MOST_READINGS }
+    for table in tables {
+        let times = table.first_of(.Time)
+        let chosen = [field.clone() for field in table.fields if is_wanted(panel, table, field)]
+        for field in chosen {
+            let settings = settings_for(panel, table, field)
+            let own = if flag(settings, "field_range", false) { extent_of(field.numbers()) } else { shared }
+            if every_row {
+                for row in 0..field.cells.len() {
+                    if readings.len().to_f64() >= most { return readings }
+                    let title = row_title(table, field, title_for(field, settings), row, chosen.len() > 1)
+                    readings.push(reading_from(panel, field, settings, title, field.cells[row], own, readings.len(), scheme))
+                }
+                continue
+            }
+            if readings.len().to_f64() >= most { return readings }
+            let reading = reading_from(panel, field, settings, title_for(field, settings), reduced(field, settings), own, readings.len(), scheme)
+            if times is .Some(axis) { attach_trend(mut reading, axis, field) }
+            reading.change = change_of(field.numbers())
+            readings.push(reading)
+        }
+    }
+    readings
+}
+
+priv fn is_wanted(panel: dashboard.Panel, table: frame.Table, field: frame.Field) -> bool {
+    if hidden_in(settings_for(panel, table, field), "viz") { return false }
+    let wanted = choice(panel.options, "fields", "numeric")
+    if wanted == "numeric" { return field.kind == .Number }
+    if wanted == "all" { return true }
+    if wanted.len() > 1 && wanted.starts_with("/") && wanted.ends_with("/") {
+        return matches_pattern(wanted, field.name) || matches_pattern(wanted, field.title())
+    }
+    field.name == wanted || field.title() == wanted
+}
+
+priv fn row_title(table: frame.Table, field: frame.Field, title: str, row: u64, many: bool) -> str {
+    let .Some(names) = table.first_of(.Text) else { return title.clone() }
+    if names.name == field.name { return title.clone() }
+    let .Text { value } = names.cell(row) else { return title.clone() }
+    if many { "$value $title" } else { value.clone() }
+}
+
+priv fn reduced(field: frame.Field, settings: Map<str, str>) -> frame.Cell {
+    if field.kind == .Text {
+        for i in 0..field.cells.len() {
+            let cell = field.cells[field.cells.len() - 1 - i]
+            if cell != .Null { return cell.clone() }
+        }
+        return .Null
+    }
+    let calculation = frame.Calculation.from_name(choice(settings, "calculation", "lastNotNull")) ?? .LastNotNull
+    let value = calculation.apply(field.numbers())
+    if field.kind == .Time { if value is .Some(ms) { return .Time { ms: ms.to_i64() } } }
+    frame.Cell.of(value)
+}
+
+priv fn reading_from(panel: dashboard.Panel, field: frame.Field, settings: Map<str, str>, title: str, cell: frame.Cell, own: Extent, at: u64, scheme: str) -> Reading {
+    let style = style_for(panel.style, settings)
+    match choice(settings, "calculation", "") {
+        "count" | "changeCount" | "distinctCount" | "allIsZero" | "allIsNull" => style.unit = "none"
+        "diffperc" => style.unit = "percentunit"
+        _ => {}
+    }
+    let paint = paint_for(settings, title, at, scheme)
+    let value = finite(cell.as_number())
+    let extent = gauge_extent(own, style, value)
+    let shown = style.show(cell, extent.low, extent.high)
+    let tint = if paint == .ByThreshold { color_tint(shown.color) } else { mapped_tint(value_tint(paint, style, value, extent), style, cell) }
+    Reading {
+        title: title.clone(), named: !choice(settings, "display_name", "").is_empty(), text: shown.text, value, change: .None
+        settings: settings.clone(), style, paint, tint, extent, xs: [], values: []
+    }
+}
+
+priv fn gauge_extent(own: Extent, style: display.Style, value: Option<f64>) -> Extent {
+    let extent = own
+    if is_nothing(extent) || extent.low == extent.high {
+        let known = value ?? 0.0
+        extent = Extent { low: std.f64.min(0.0, known), high: std.f64.max(if style.unit == "percentunit" { 1.0 } else { 100.0 }, known) }
+    }
+    let low = style.low ?? extent.low
+    let high = style.high ?? extent.high
+    if low < high { Extent { low, high } } else { Extent { low, high: held(low + std.f64.max(std.f64.abs(low), 1.0)) } }
+}
+
+priv fn attach_trend(mut reading: Reading, axis: frame.Field, field: frame.Field) {
+    let points = points_of(axis, field)
+    if !is_ascending(points) { points.sort_by({ (a: Point, b: Point) -> std.Ordering => compare(a.x, b.x) }) }
+    reading.xs = [point.x for point in points]
+    reading.values = [point.y for point in points]
+}
+
+priv fn change_of(values: [Option<f64>]) -> Option<f64> {
+    let first = finite(frame.Calculation.FirstNotNull.apply(values)) ?? 0.0
+    let last = finite(frame.Calculation.LastNotNull.apply(values)) ?? 0.0
+    if first == 0.0 { return .None }
+    finite(.Some((last - first) / std.f64.abs(first)))
+}
+
+priv fn readings_summary(readings: [Reading]) -> str {
+    let first = ["${reading.title} ${reading.text}" for reading in readings]
+    shortened(std.text.join(first.slice(0, std.num.min(first.len(), 8)), ", "), 300)
+}
+
+priv fn reading_entries(readings: [Reading]) -> Vec<Entry> {
+    [Entry { tint: one.tint.clone(), mark: .Block, name: one.title.clone(), values: [] } for one in readings]
+}
+
+priv fn spark(mut out: str, area: Area, reading: Reading, fill: str) {
+    let extent = extent_of(reading.values)
+    if is_nothing(extent) || reading.xs.len() < 2 { return }
+    let across = Scale { curve: .Linear, low: reading.xs[0], high: reading.xs[reading.xs.len() - 1] }
+    if across.high <= across.low { return }
+    let kept = spread(extent, .Linear)
+    let scale = Scale { curve: .Linear, low: kept.low, high: kept.high }
+    open(mut out, "g", [("class", "ch-spark ${reading.tint.class}"), ("fill", reading.tint.ink.clone())])
+    for segment in segments_of(reading.xs, reading.values, Joining { over_nulls: std.f64.INFINITY, apart: std.f64.INFINITY }) {
+        let rows = sampled(segment, reading.xs, reading.values, across, area.w / 2.0)
+        let top = [Spot { x: x_in(area, across, reading.xs[row]), y: y_in(area, scale, reading.values[row] ?? 0.0) } for row in rows]
+        let base = [Spot { x: spot.x, y: bottom_of(area) } for spot in top]
+        leaf(mut out, "path", [("d", area_path(top, base, .Linear)), ("fill-opacity", fill.clone())])
+        leaf(mut out, "path", [("d", line_path(top, .Linear)), ("class", "ch-line"), ("stroke", reading.tint.ink.clone()), ("stroke-width", "1.5")])
+    }
+    close(mut out, "g")
+}

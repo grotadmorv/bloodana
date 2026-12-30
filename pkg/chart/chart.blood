@@ -8,6 +8,17 @@ pub fn draw_with(panel: dashboard.Panel, tables: [frame.Table], annotations: [da
     match panel.visual {
         .TimeSeries => .Some(draw_time_series(panel, tables, annotations, view))
         .Trend => .Some(draw_trend(panel, tables, view))
+        .Stat => .Some(draw_stat(panel, tables, view))
+        .Gauge => .Some(draw_gauge(panel, tables, view))
+        .BarGauge => .Some(draw_bar_gauge(panel, tables, view))
+        .PieChart => .Some(draw_pie(panel, tables, view))
+        .BarChart => .Some(draw_bar_chart(panel, tables, view))
+        .Histogram => .Some(draw_histogram(panel, tables, view))
+        .StateTimeline => .Some(draw_states(panel, tables, annotations, view, true))
+        .StatusHistory => .Some(draw_states(panel, tables, annotations, view, false))
+        .Heatmap => .Some(draw_heatmap(panel, tables, annotations, view))
+        .Candlestick => .Some(draw_candlestick(panel, tables, annotations, view))
+        .XyChart => .Some(draw_xy(panel, tables, view))
         _ => .None
     }
 }

@@ -1,0 +1,160 @@
+namespace chart
+
+priv const MOST_COLUMNS: f64 = 400.0
+priv const MOST_ROWS: f64 = 200.0
+
+@derive(Copy)
+priv struct HeatCell {
+    left: f64
+    right: f64
+    low: f64
+    high: f64
+    count: f64
+}
+
+priv struct Heat {
+    cells: Vec<HeatCell>
+    names: Vec<str>
+    data: Extent
+}
+
+priv fn no_heat() -> Heat { Heat { cells: [], names: [], data: no_extent() } }
+
+priv fn heat_from(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View, room: Area) -> Heat {
+    let options = panel.options
+    let mode = choice(options, "calculate", "auto")
+    if mode != "on" {
+        let cells = heat_cells(tables, view)
+        if !cells.cells.is_empty() { return cells }
+        let wide = heat_buckets(panel, tables, view, mode == "off")
+        if !wide.cells.is_empty() || mode == "off" { return wide }
+    }
+    heat_counts(panel, tables, view, room)
+}
+
+priv fn heat_cells(tables: [frame.Table], view: dashboard.View) -> Heat {
+    let heat = no_heat()
+    for table in tables {
+        let .Some(times) = table.first_of(.Time) else { continue }
+        let .Some(lows) = table.field("yMin") else { continue }
+        let .Some(highs) = table.field("yMax") else { continue }
+        let .Some(counts) = either(table.field("count"), table.field("Count")) else { continue }
+        let step = common_step([finite(value) for value in times.numbers()], view)
+        for row in 0..std.num.min(table.rows(), 100_000) {
+            let .Some(at) = finite(times.cell(row).as_number()) else { continue }
+            let .Some(low) = finite(lows.cell(row).as_number()) else { continue }
+            let .Some(high) = finite(highs.cell(row).as_number()) else { continue }
+            let .Some(count) = finite(counts.cell(row).as_number()) else { continue }
+            if high <= low { continue }
+            heat.data = joined(heat.data, Extent { low, high })
+            heat.cells.push(HeatCell { left: at, right: at + step, low, high, count })
+        }
+    }
+    heat
+}
+
+priv fn common_step(times: [Option<f64>], view: dashboard.View) -> f64 {
+    let step = std.f64.max(view.range.to_ms.to_f64() - view.range.from_ms.to_f64(), 1.0)
+    for i in 1..times.len() {
+        let gap = (times[i] ?? 0.0) - (times[i - 1] ?? 0.0)
+        if gap > 0.0 { step = std.f64.min(step, gap) }
+    }
+    step
+}
+
+priv fn bucket_bound(name: str) -> Option<f64> {
+    if name == "+Inf" || name == "Inf" { return .Some(std.f64.INFINITY) }
+    parse_number(name)
+}
+
+priv fn bound_name(field: frame.Field) -> str { field.labels.get("le") ?? field.name.clone() }
+
+priv fn heat_buckets(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View, forced: bool) -> Heat {
+    let heat = no_heat()
+    let fields: Vec<(frame.Field, frame.Field)> = []
+    for table in tables {
+        let .Some(times) = table.first_of(.Time) else { continue }
+        for field in table.fields {
+            if field.kind != .Number || fields.len() >= MOST_ROWS.to_u64() || hidden_in(settings_for(panel, table, field), "viz") { continue }
+            fields.push((times.clone(), field.clone()))
+        }
+    }
+    let numbered = fields.len() > 1
+    for pair in fields { if bucket_bound(bound_name(pair.1)).is_none() { numbered = false } }
+    if !numbered && !forced { return heat }
+    if numbered { fields.sort_by({ (a: (frame.Field, frame.Field), b: (frame.Field, frame.Field)) -> std.Ordering => compare(bucket_bound(bound_name(a.1)) ?? 0.0, bucket_bound(bound_name(b.1)) ?? 0.0) }) }
+    for i in 0..fields.len() {
+        let times = [finite(value) for value in fields[i].0.numbers()]
+        let step = common_step(times, view)
+        heat.names.push(shortened(if numbered { bound_name(fields[i].1) } else { title_for(fields[i].1, panel.options) }, 40))
+        for row in 0..std.num.min(times.len(), 4_000) {
+            let .Some(at) = times[row] else { continue }
+            let .Some(count) = finite(fields[i].1.cell(row).as_number()) else { continue }
+            heat.cells.push(HeatCell { left: at, right: at + step, low: i.to_f64(), high: i.to_f64() + 1.0, count })
+        }
+    }
+    heat.data = Extent { low: 0.0, high: std.num.max(fields.len(), 1).to_f64() }
+    heat
+}
+
+priv fn heat_counts(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View, room: Area) -> Heat {
+    let options = panel.options
+    let heat = no_heat()
+    let curve = bucket_curve(options)
+    let from = view.range.from_ms.to_f64()
+    let to = view.range.to_ms.to_f64()
+    let samples: Vec<(f64, f64)> = []
+    for line in read_lines(panel, tables, .Time, "", []).all {
+        for i in 0..line.xs.len() {
+            let .Some(value) = line.values[i] else { continue }
+            if line.xs[i] < from || line.xs[i] > to || !accepts(curve, value) { continue }
+            samples.push((line.xs[i], value))
+            heat.data = widened(heat.data, value)
+        }
+    }
+    if samples.is_empty() { return heat }
+    let columns = number_in(options, "x_buckets", std.f64.max(room.w / 20.0, 2.0), 1.0, MOST_COLUMNS)
+    let wide = length_of(choice(options, "x_bucket", "")) ?? time_step(((to - from) / columns).to_i64(), 1).to_f64()
+    let step = std.f64.max(wide, (to - from) / MOST_COLUMNS)
+    let first = std.f64.floor(from / step)
+    let across = (std.f64.floor(to / step) - first).to_u64() + 1
+    let kept = spread(heat.data, curve)
+    let low = forward(curve, kept.low)
+    let high = forward(curve, kept.high)
+    let rows = number_in(options, "y_buckets", std.f64.max(room.h / 24.0, 2.0), 1.0, MOST_ROWS)
+    let tall = bucket_height(options, curve, low, high, rows)
+    let base = std.f64.floor(low / tall + 0.000001)
+    let upright = std.f64.min(std.f64.floor(high / tall) - base, MOST_ROWS).to_u64() + 1
+    let counts = Vec.filled<f64>(across * upright, 0.0)
+    for sample in samples {
+        let column = std.num.min((std.f64.floor(sample.0 / step) - first).to_u64(), across - 1)
+        let row = std.num.min(std.f64.max(std.f64.floor(forward(curve, sample.1) / tall + 0.000000001) - base, 0.0).to_u64(), upright - 1)
+        counts[column * upright + row] = counts[column * upright + row] + 1.0
+    }
+    for at in 0..counts.len() {
+        if counts[at] == 0.0 { continue }
+        let left = (first + (at / upright).to_f64()) * step
+        let row = base + (at % upright).to_f64()
+        heat.cells.push(HeatCell { left, right: left + step, low: held(backward(curve, row * tall)), high: held(backward(curve, (row + 1.0) * tall)), count: counts[at] })
+    }
+    heat.data = Extent { low: held(backward(curve, base * tall)), high: held(backward(curve, (base + upright.to_f64()) * tall)) }
+    heat
+}
+
+priv fn bucket_curve(options: Map<str, str>) -> Curve {
+    let settings = options.clone()
+    let own = choice(options, "y_bucket_scale", "")
+    if !own.is_empty() { settings.insert("scale", own) }
+    curve_from(settings)
+}
+
+priv fn bucket_height(options: Map<str, str>, curve: Curve, low: f64, high: f64, rows: f64) -> f64 {
+    let least = (high - low) / MOST_ROWS
+    if curve is .Linear {
+        if number(options, "y_bucket") is .Some(size) { if size > 0.0 { return std.f64.max(size / 4.0, least) } }
+        return std.f64.max(nice_step(low * 4.0, high * 4.0, rows.to_u64(), false) / 4.0, least)
+    }
+    let split = number_in(options, "y_bucket", 0.0, 0.0, 100.0)
+    if split > 0.0 { return std.f64.max(1.0 / split, least) }
+    std.f64.max(nice_step(low, high, rows.to_u64(), false), least)
+}

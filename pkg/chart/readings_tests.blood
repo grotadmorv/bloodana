@@ -1,0 +1,63 @@
+namespace chart
+
+priv fn every_reading() -> Vec<dashboard.Visual> { [.Stat, .Gauge, .BarGauge, .PieChart] }
+
+priv fn odd_samples() -> Vec<Vec<f64>> {
+    [
+        [], [4.0], [4.0, 4.0, 4.0], [-3.0, -9.0], [std.f64.NAN, std.f64.INFINITY, -std.f64.INFINITY, 1.0], [std.f64.MAX, -std.f64.MAX, 0.0], [1.0e-320, 0.0]
+    ]
+}
+
+priv fn is_sound(page: str) -> bool {
+    page.starts_with("<div class=\"ch") && !page.contains("<script") && !page.contains("=\"NaN") && !page.contains("inf\"")
+}
+
+test "readings survive empty, null, odd, equal and negative values" {
+    let evil = "\"><script>alert(1)</script>"
+    for visual in every_reading() {
+        assert drawn(visual, [], []).contains("No data")
+        for values in odd_samples() {
+            let table = time_table([evil.clone(), "other"], values)
+            assert is_sound(page_of(visual, [("text", "value_and_name"), ("show", "all"), ("percent_change", "on"), ("threshold_steps", "1:red")], table))
+            assert is_sound(page_of(visual, [], table))
+        }
+        let nothing = time_table(["a"], [1.0, 2.0])
+        nothing.fields[1].cells = [.Null, .Null]
+        assert is_sound(page_of(visual, [], nothing))
+    }
+}
+
+test "all values are limited" {
+    let table = frame.Table.new("A", [number_field("a", [i.to_f64() for i in 0..20_000u64])])
+    for visual in every_reading() { assert page_of(visual, [("show", "all"), ("limit", "20000")], table).len() < 8_000_000 }
+}
+
+test "a stat shows its calculation, sparkline and change" {
+    let table = time_table(["cpu"], [10.0, 20.0, 15.0])
+    let page = page_of(.Stat, [("percent_change", "on")], table)
+    assert page.contains(">15<") && page.contains("ch-line") && page.contains("50.0%")
+    assert page_of(.Stat, [("calculation", "max")], table).contains(">20<")
+    assert !page_of(.Stat, [("graph", "none")], table).contains("ch-line")
+    assert page_of(.Stat, [("color_mode", "background"), ("threshold_steps", "green,12:red")], table).contains("c-red")
+}
+
+test "a gauge places its thresholds" {
+    let table = time_table(["cpu"], [70.0])
+    let page = page_of(.Gauge, [("min", "0"), ("max", "100"), ("threshold_steps", "green,60:orange"), ("threshold_labels", "on")], table)
+    assert page.contains("c-orange") && page.contains("c-green") && page.contains(">60<")
+}
+
+test "a bar gauge has three displays" {
+    let table = time_table(["cpu"], [70.0])
+    assert page_of(.BarGauge, [("display", "lcd")], table).contains("ch-unlit")
+    assert page_of(.BarGauge, [("display", "gradient")], table).contains("linearGradient")
+    assert !page_of(.BarGauge, [("display", "basic")], table).contains("linearGradient")
+}
+
+test "a pie shares the whole and a lone slice closes" {
+    let table = frame.Table.new("A", [number_field("a", [1.0]), number_field("b", [3.0])])
+    let page = page_of(.PieChart, [("labels", "percent"), ("legend_values", "percent")], table)
+    assert page.contains("75%") && page.contains("25%")
+    assert count_of(page, "ch-slice") == 2
+    assert count_of(page_of(.PieChart, [], frame.Table.new("A", [number_field("a", [1.0])])), "ch-slice") == 1
+}

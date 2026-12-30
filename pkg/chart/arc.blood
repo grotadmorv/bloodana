@@ -1,0 +1,28 @@
+namespace chart
+
+@derive(Copy)
+priv struct Ring {
+    x: f64
+    y: f64
+    inner: f64
+    outer: f64
+}
+
+priv fn spot_on(ring: Ring, radius: f64, turn: f64) -> Spot {
+    let angle = turn * std.f64.TAU
+    Spot { x: ring.x + radius * std.f64.sin(angle), y: ring.y - radius * std.f64.cos(angle) }
+}
+
+priv fn ring_path(ring: Ring, start: f64, end: f64) -> str {
+    let last = std.f64.min(end, start + 0.9999)
+    if last <= start { return "" }
+    let large = if last - start > 0.5 { "1" } else { "0" }
+    let a = spot_on(ring, ring.outer, start)
+    let b = spot_on(ring, ring.outer, last)
+    let outer = px(ring.outer)
+    if ring.inner <= 0.0 { return "M${px(ring.x)} ${px(ring.y)}L${px(a.x)} ${px(a.y)}A$outer $outer 0 $large 1 ${px(b.x)} ${px(b.y)}Z" }
+    let c = spot_on(ring, ring.inner, last)
+    let d = spot_on(ring, ring.inner, start)
+    let inner = px(ring.inner)
+    "M${px(a.x)} ${px(a.y)}A$outer $outer 0 $large 1 ${px(b.x)} ${px(b.y)}L${px(c.x)} ${px(c.y)}A$inner $inner 0 $large 0 ${px(d.x)} ${px(d.y)}Z"
+}

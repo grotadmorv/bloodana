@@ -13,6 +13,7 @@ priv struct Line {
     xs: Vec<f64>
     values: Vec<Option<f64>>
     drawn: Vec<Option<f64>>
+    shades: Vec<Option<f64>>
 }
 
 @derive(Copy, Eq, Show)
@@ -97,8 +98,19 @@ priv fn line_from(panel: dashboard.Panel, field: frame.Field, settings: Map<str,
     Line {
         tint: value_tint(paint, style, calculated(choice(settings, "color_by", "last"), values), extent)
         title, unit_key: style.unit.clone(), settings: settings.clone(), style, paint, extent
-        xs: [point.x for point in points], drawn: transformed(values, choice(settings, "transform", "")), values
+        xs: [point.x for point in points], drawn: transformed(values, choice(settings, "transform", "")), values, shades: []
     }
+}
+
+priv fn either(first: Option<frame.Field>, second: Option<frame.Field>) -> Option<frame.Field> {
+    if first.is_some() { first.clone() } else { second.clone() }
+}
+
+priv fn row_tint(line: Line, row: u64) -> Tint {
+    let value: Option<f64> = if row < line.values.len() { line.values[row] } else { .None }
+    if !line.shades.is_empty() { return value_tint(line.paint, unmapped(line.style), if row < line.shades.len() { line.shades[row] } else { .None }, line.extent) }
+    if line.paint is .ByThreshold | .Blend { .. } { return value_tint(line.paint, line.style, value, line.extent) }
+    mapped_tint(line.tint, line.style, frame.Cell.of(value))
 }
 
 priv fn calculated(name: str, values: [Option<f64>]) -> Option<f64> {

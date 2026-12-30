@@ -12,6 +12,7 @@ priv struct Brush {
 priv fn write_track(mut out: str, brush: Brush) {
     match choice(brush.line.settings, "draw", "lines") {
         "bars" => write_bars(mut out, brush)
+        "nothing" => return
         "points" => write_points(mut out, brush, visible_rows(brush))
         _ => write_curves(mut out, brush)
     }

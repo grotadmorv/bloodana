@@ -1,0 +1,117 @@
+namespace transform
+
+priv const MOST_RESOLUTION: u64 = 1_000
+
+@derive(Copy)
+priv struct Shape {
+    roughness: f64
+    kurtosis: f64
+}
+
+priv fn smooth(table: frame.Table, resolution: u64) -> frame.Table fails { Invalid } {
+    if resolution == 0 || resolution > MOST_RESOLUTION { fail Invalid { reason: "the resolution goes from 1 to $MOST_RESOLUTION" } }
+    let .Some(time) = first_index(table, .Time) else { return table.clone() }
+    let sorted = sort_by(table, SortKey { field: table.fields[time].name.clone(), descending: false })
+    let xs = [cell.as_number() ?? 0.0 for cell in sorted.fields[time].cells]
+    let fields = sorted.fields.clone()
+    for field in mut fields {
+        if field.kind != .Number { continue }
+        field.cells = smooth_cells(xs, field.numbers(), resolution)
+        field.name = "${field.name} (smoothed)"
+    }
+    with_fields(sorted, fields)
+}
+
+priv fn smooth_cells(xs: [f64], values: [Option<f64>], resolution: u64) -> Vec<frame.Cell> {
+    let places: Vec<f64> = []
+    let known: Vec<f64> = []
+    for i in 0..std.num.min(xs.len(), values.len()) {
+        if values[i] is .Some(value) {
+            if std.f64.is_finite(value) {
+                places.push(xs[i])
+                known.push(value)
+            }
+        }
+    }
+    if known.is_empty() { return Vec.filled<frame.Cell>(xs.len(), .Null) }
+    let group = (known.len() + resolution - 1) / resolution
+    let coarse_places = grouped_means(places, group)
+    let coarse = grouped_means(known, group)
+    let window = best_window(coarse)
+    interpolated(moving_means(coarse_places, window), moving_means(coarse, window), xs)
+}
+
+priv fn grouped_means(values: [f64], size: u64) -> Vec<f64> {
+    let means: Vec<f64> = []
+    let start: u64 = 0
+    while start < values.len() {
+        let end = std.num.min(start + size, values.len())
+        means.push(mean_of(values[start..end]))
+        start = end
+    }
+    means
+}
+
+priv fn best_window(values: [f64]) -> u64 {
+    let original = shape_of(values)
+    let best: u64 = 1
+    let least = original.roughness
+    for window in 2..values.len() / 10 + 1 {
+        let shape = shape_of(moving_means(values, window))
+        if shape.kurtosis >= original.kurtosis && shape.roughness < least {
+            best = window
+            least = shape.roughness
+        }
+    }
+    best
+}
+
+priv fn moving_means(values: [f64], window: u64) -> Vec<f64> {
+    if window <= 1 { return values.to_vec() }
+    let means: Vec<f64> = []
+    for end in window..values.len() + 1 { means.push(mean_of(values[end - window..end])) }
+    means
+}
+
+priv fn mean_of(values: [f64]) -> f64 {
+    let base = values[0]
+    let sum: f64 = 0.0
+    for value in values { sum = sum + (value - base) }
+    base + sum / values.len().to_f64()
+}
+
+priv fn shape_of(values: [f64]) -> Shape {
+    if values.len() < 3 { return Shape { roughness: 0.0, kurtosis: 0.0 } }
+    let steps = [values[i] - values[i - 1] for i in 1..values.len()]
+    let center = mean_of(values)
+    let second: f64 = 0.0
+    let fourth: f64 = 0.0
+    for value in values {
+        let square = (value - center) * (value - center)
+        second = second + square
+        fourth = fourth + square * square
+    }
+    let kurtosis = if second > 0.0 { values.len().to_f64() * fourth / (second * second) } else { 0.0 }
+    Shape { roughness: deviation(steps), kurtosis }
+}
+
+priv fn deviation(values: [f64]) -> f64 {
+    let center = mean_of(values)
+    let sum: f64 = 0.0
+    for value in values { sum = sum + (value - center) * (value - center) }
+    std.f64.sqrt(sum / values.len().to_f64())
+}
+
+priv fn interpolated(places: [f64], values: [f64], xs: [f64]) -> Vec<frame.Cell> {
+    let cells: Vec<frame.Cell> = []
+    let at: u64 = 0
+    for x in xs {
+        while at + 1 < places.len() && places[at + 1] <= x { at += 1 }
+        let last = at + 1 >= places.len()
+        let value = if last || x <= places[at] { values[at] } else {
+            values[at] + (values[at + 1] - values[at]) * (x - places[at]) / (places[at + 1] - places[at])
+        }
+        cells.push(number_of(value))
+    }
+    cells
+}

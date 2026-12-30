@@ -23,6 +23,8 @@ priv fn Unit.from_name(name: str) -> Option<Unit> {
     }
 }
 
+pub fn is_in_calendar(ms: i64) -> bool { ms >= EARLIEST && ms <= FARTHEST }
+
 pub fn parse_instant(text: str, now_ms: i64, edge: Edge) -> i64 fails { std.Malformed } {
     let trimmed = text.trim()
     if !trimmed.starts_with("now") { return parse_absolute(trimmed)? }

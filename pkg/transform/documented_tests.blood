@@ -1,0 +1,173 @@
+namespace transform
+
+priv fn from(source: str, move fields: Vec<frame.Field>) -> frame.Table { frame.Table.new(source, fields) }
+
+priv fn number_fields(name: str, low: i64, high: i64) -> frame.Field {
+    numbers_field(name, [value.to_f64() for value in low..high + 1])
+}
+
+test "documented histogram of two series" {
+    let first = from("A", [number_fields("A", 1, 5), number_fields("B", 3, 7), number_fields("C", 5, 9)])
+    let second = from("B", [number_fields("C", 5, 9)])
+    let chosen = Transform.Histogram { size: .Some(1.0), offset: 0.0, combine: false }
+    let rows = ["1|2|1|0|0|0", "2|3|1|0|0|0", "3|4|1|1|0|0", "4|5|1|1|0|0", "5|6|1|1|1|1", "6|7|0|1|1|1", "7|8|0|1|1|1"
+        "8|9|0|0|1|1", "9|10|0|0|1|1"]
+    assert run_one(chosen, [first, second])? == "xMin|xMax|A|B|C|C\n${std.text.join(rows.to_vec(), "\n")}"
+}
+
+priv fn jobs() -> frame.Table {
+    from("A", [times_field([30, 20, 10]), texts_field("Job", ["node", "postgre", "postgre"]), numbers_field("Uptime", [25.0, 12.0, 34.0])])
+}
+
+priv fn errors() -> frame.Table {
+    from("B", [times_field([30, 20, 5]), texts_field("Server", ["server 1", "server 2", "server 3"]), numbers_field("Errors", [15.0, 5.0, 10.0])])
+}
+
+test "documented joins on time" {
+    let inner = Transform.JoinByField { field: "Time", mode: .Inner }
+    assert run_one(inner, [jobs(), errors()])? == "Time|Job|Uptime|Server|Errors\n30|node|25|server 1|15\n20|postgre|12|server 2|5"
+    let outer = Transform.JoinByField { field: "Time", mode: .Outer }
+    let rows = "5|||server 3|10\n10|postgre|34||\n20|postgre|12|server 2|5\n30|node|25|server 1|15"
+    assert run_one(outer, [jobs(), errors()])? == "Time|Job|Uptime|Server|Errors\n$rows"
+    assert outer.apply([jobs(), errors()])?[0].source == "joinByField-A-B"
+}
+
+priv fn students() -> frame.Table {
+    from("A", [texts_field("StudentID", ["1", "2", "3", "4"]), texts_field("Name", ["John", "Emily", "Michael", "Jennifer"])])
+}
+
+priv fn enrollments() -> frame.Table {
+    from("B", [
+        texts_field("StudentID", ["1", "1", "2", "3", "5"])
+        texts_field("CourseID", ["CS101", "CS102", "MATH201", "PHYS101", "HIST101"])
+    ])
+}
+
+test "documented joins of tables keep every matching pair" {
+    let shared = "1|John|CS101\n1|John|CS102\n2|Emily|MATH201\n3|Michael|PHYS101"
+    let inner = Transform.JoinByField { field: "StudentID", mode: .Inner }
+    assert run_one(inner, [students(), enrollments()])? == "StudentID|Name|CourseID\n$shared"
+    let outer = Transform.JoinByField { field: "StudentID", mode: .OuterTabular }
+    assert run_one(outer, [students(), enrollments()])? == "StudentID|Name|CourseID\n$shared\n4|Jennifer|\n5||HIST101"
+}
+
+test "documented chained join keeps the unjoined query" {
+    let a = from("A", [texts_field("GroupID", ["g1"]), texts_field("ProductID", ["p1"]), numbers_field("Value", [1.0])])
+    let b = from("B", [texts_field("GroupID", ["g1"]), texts_field("GroupName", ["Alpha"])])
+    let c = from("C", [texts_field("ProductID", ["p1"]), texts_field("ProductName", ["Widget"])])
+    let first = Transform.JoinByField { field: "GroupID", mode: .Outer, keep_unjoined: true }
+    let second = Transform.JoinByField { field: "ProductID", mode: .Outer }
+    let made = apply_all([first, second], [a.clone(), b.clone(), c.clone()])?
+    assert show(made[0]) == "ProductID|GroupID|Value|GroupName|ProductName\np1|g1|1|Alpha|Widget"
+    let strict = Transform.JoinByField { field: "GroupID", mode: .Inner }
+    assert strict.apply([a, b, c])?[0].rows() == 0
+}
+
+test "null keys never join" {
+    let left = from("A", [frame.Field.new("k", .Text, [.Null, text_of("a")]), numbers_field("x", [1.0, 2.0])])
+    let right = from("B", [frame.Field.new("k", .Text, [.Null, text_of("a")]), numbers_field("y", [3.0, 4.0])])
+    assert run_one(.JoinByField { field: "k", mode: .Inner }, [left.clone(), right.clone()])? == "k|x|y\na|2|4"
+    assert run_one(.JoinByField { field: "k", mode: .OuterTabular }, [left, right])? == "k|x|y\n|1|\na|2|4\n||3"
+}
+
+priv fn labelled_series(name: str, what: str, cluster: str, values: [f64]) -> frame.Table {
+    let labels = frame.Labels.from_pairs([("what", what.clone()), ("cluster", cluster.clone()), ("job", "J1")])
+    let points = [frame.Point { at_ms: i.to_i64(), value: .Some(values[i]) } for i in 0..values.len()]
+    frame.Table.from_series(name, frame.Series.new("", labels, points))
+}
+
+test "documented join by labels" {
+    let all = [labelled_series("A", "Temp", "A", [10.0, 200.0]), labelled_series("B", "Temp", "B", [10.0, 200.0])
+        labelled_series("C", "Speed", "B", [22.0, 77.0])]
+    let rows = "A|J1|10|\nA|J1|200|\nB|J1|10|22\nB|J1|200|77"
+    assert run_one(.JoinByLabels { value: "what" }, all)? == "cluster|job|Temp|Speed\n$rows"
+    let made = Transform.JoinByLabels { value: "what", labels: ["job"] }.apply(all)?
+    assert made[0].fields.len() == 3 && made[0].rows() == 4
+    assert (try Transform.JoinByLabels { value: "nope" }.apply(all)).is_err()
+}
+
+test "documented labels to fields without shared labels" {
+    let one = frame.Series.new("", frame.Labels.from_pairs([("Server", "ServerA")]), [frame.Point { at_ms: 1, value: .Some(10.0) }])
+    let two = frame.Series.new("", frame.Labels.from_pairs([("Datacenter", "EU")]), [frame.Point { at_ms: 1, value: .Some(20.0) }])
+    let tables = [frame.Table.from_series("A", one), frame.Table.from_series("B", two)]
+    let chosen = Transform.LabelsToFields { mode: .Columns, value_label: "" }
+    assert run_one(chosen, tables)? == "Time|Server|Value|Datacenter\n1|ServerA|10|\n1||20|EU"
+}
+
+priv fn metrics() -> frame.Table {
+    from("A", [numbers_field("n", [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])])
+}
+
+test "documented limit from both ends" {
+    assert run_one(.Limit { rows: 3 }, [metrics()])? == "n\n1\n2\n3"
+    assert run_one(.Limit { rows: 3, from_end: true }, [metrics()])? == "n\n4\n5\n6"
+    assert run_one(.Limit { rows: 99, from_end: true }, [metrics()])? == run_one(.Limit { rows: 99 }, [metrics()])?
+}
+
+test "documented filter of fields by name" {
+    let source = from("A", [times_field([1]), numbers_field("dev-eu-west", [23.5]), numbers_field("prod-eu-west", [22.2]), numbers_field("prod-eu-north", [20.2])])
+    let expected = "Time|prod-eu-west|prod-eu-north\n1|22.2|20.2"
+    assert run_one(.FilterFields { pattern: "prod.*", names: [] }, [source.clone()])? == expected
+    assert run_one(.FilterFields { pattern: "/PROD.*/i", names: [] }, [source.clone()])? == expected
+    assert run_one(.FilterFields { pattern: "prod.*", names: ["dev-eu-west"] }, [source.clone()])? == "dev-eu-west|prod-eu-west|prod-eu-north\n23.5|22.2|20.2"
+    let scope = variable.Scope.empty()
+    scope.bind(variable.Binding { name: "shown", values: ["prod-eu-west", "dev-eu-west"], text: "" })
+    scope.bind(variable.Binding.one("env", "prod"))
+    let context = Context { scope, ..Context.plain() }
+    let chosen = apply_all_in([.FilterFields { pattern: "", names: [], variable: "shown" }], [source.clone()], context)?
+    assert show(chosen[0]) == "Time|dev-eu-west|prod-eu-west\n1|23.5|22.2"
+    assert show(apply_all_in([.FilterFields { pattern: "$${env}.*", names: [] }], [source], context)?[0]) == expected
+}
+
+test "documented rename by regex" {
+    let source = from("A", [numbers_field("web-01.example.com", [1.0]), numbers_field("A-A-x", [2.0])])
+    assert Transform.RenameByRegex { pattern: "/^([^.]+).*/", template: "$$1" }.apply([source.clone()])?[0].fields[0].name == "web-01"
+    assert Transform.RenameByRegex { pattern: "/A-/", template: "" }.apply([source.clone()])?[0].fields[1].name == "A-x"
+    assert Transform.RenameByRegex { pattern: "/A-/g", template: "" }.apply([source.clone()])?[0].fields[1].name == "x"
+    assert Transform.RenameByRegex { pattern: "A-", template: "" }.apply([source])?[0].fields[1].name == "x"
+}
+
+test "matrix, transpose and empty cells" {
+    let source = from("A", [texts_field("Server", ["1", "2"]), numbers_field("Temp", [82.0, 59.6]), texts_field("Status", ["OK", "Off"])])
+    let matrix = Transform.GroupToMatrix { column: "Status", row: "Server", cell: "Temp", empty: .False }
+    assert run_one(matrix, [source.clone()])? == "Server\\Status|OK|Off\n1|82|false\n2|false|59.6"
+    let turned = Transform.Transpose { empty: .Empty }.apply([source])?
+    assert turned[0].fields[1].kind == .Text && turned[0].fields[1].cells == [text_of("82"), text_of("OK")]
+}
+
+test "organize sorts fields by labels, then names" {
+    let made = Transform.Organize {
+        order: [], hidden: [], renames: [], sort: [FieldOrder { label: "", descending: true }]
+    }
+    let source = from("A", [numbers_field("a", [1.0]), numbers_field("c", [3.0]), numbers_field("b", [2.0])])
+    assert run_one(made, [source])? == "c|b|a\n3|2|1"
+}
+
+test "all number fields on the left make one field each" {
+    let source = from("A", [times_field([1]), numbers_field("a", [1.0]), numbers_field("b", [2.0])])
+    let mode = CalculatedMode.Binary { left: .EveryNumber, operation: .Multiply, right: .Constant { value: 1_000.0 } }
+    let chosen = Transform.Calculate { calculation: Calculated { mode, alias: "", replace: true } }
+    assert run_one(chosen, [source])? == "Time|a * 1000|b * 1000\n1|1000|2000"
+}
+
+test "partitions tell their series apart" {
+    let source = from("A", [times_field([2, 2]), texts_field("Region", ["US", "EU"]), numbers_field("Value", [1520.0, 2936.0])])
+    let made = Transform.PartitionByValues { keys: ["Region"] }.apply([source])?
+    assert made[1].to_series()[0].labels.get("Region") == .Some("EU")
+    assert made[0].field("Value").is_some()
+}
+
+test "a step can be off, limited to a query, or named" {
+    let tables = [jobs(), errors()]
+    let limit = Transform.Limit { rows: 1 }
+    assert Transform.Configured { step: limit.clone(), disabled: true }.apply(tables)? == tables
+    let one = Transform.Configured { step: limit.clone(), only: "B" }.apply(tables)?
+    assert [table.rows() for table in one] == [1, 3]
+    let merged = Transform.Configured { step: .Merge, name: "all" }
+    assert merged.apply(tables)?[0].source == "all" && Transform.Merge.apply(tables)?[0].source == "merge-A-B"
+    assert (try check_names([merged.clone()], ["A", "B"])).is_ok()
+    assert (try check_names([merged.clone(), merged.clone()], ["A"])).is_err()
+    assert (try check_names([merged], ["all"])).is_err()
+    assert (try check_names([.Configured { step: .Merge, name: "$${x}" }], [])).is_err()
+    assert (try check_names([.Configured { step: limit, name: "x" }], [])).is_err()
+}

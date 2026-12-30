@@ -1,0 +1,41 @@
+namespace transform
+
+@derive(Eq, Show)
+pub struct TrendCalculation {
+    pub source: str
+    pub calculation: frame.Calculation
+}
+
+priv fn series_to_table(tables: [frame.Table], calculations: [TrendCalculation]) -> Vec<frame.Table> {
+    let made: Vec<frame.Table> = []
+    for source in sources_of(tables) {
+        let all: Vec<frame.Series> = []
+        for table in tables { if table.source == source { all.append_move(table.to_series()) } }
+        if all.is_empty() { continue }
+        let calculation = frame.Calculation.LastNotNull
+        for chosen in calculations { if chosen.source == source { calculation = chosen.calculation } }
+        made.push(frame.Table.new(source, trend_fields(source, all, calculation)))
+    }
+    made
+}
+
+priv fn trend_fields(source: str, all: [frame.Series], calculation: frame.Calculation) -> Vec<frame.Field> {
+    let names: Vec<str> = []
+    for series in all {
+        for label in series.labels.all() { if !names.contains(label.name) { names.push(label.name.clone()) } }
+    }
+    let fields: Vec<frame.Field> = []
+    for name in names {
+        fields.push(frame.Field.new(name, .Text, [label_cell(series.labels, name) for series in all]))
+    }
+    let trends: Vec<frame.Cell> = []
+    for series in all {
+        trends.push(.Sparkline { points: series.points.clone(), value: calculation.apply(series.values()) })
+    }
+    fields.push(frame.Field.new("Trend #$source", .Number, trends))
+    fields
+}
+
+priv fn label_cell(labels: frame.Labels, name: str) -> frame.Cell {
+    if labels.get(name) is .Some(value) { text_of(value) } else { .Null }
+}

@@ -1,0 +1,83 @@
+namespace transform
+
+test "documented long to wide" {
+    let source = from("A", [
+        frame.Field { name: "Timestamp", ..times_field([0, 0, 60, 60]) }
+        texts_field("Variable", ["Value1", "Value2", "Value1", "Value2"]), numbers_field("Value", [10.0, 20.0, 15.0, 25.0])
+    ])
+    assert run_one(.PrepareSeries { shape: .Wide }, [source.clone()])? == "Timestamp|Value1|Value2\n0|10|20\n60|15|25"
+    let many = Transform.PrepareSeries { shape: .Multi }.apply([source])?
+    assert many.len() == 2 && many[1].fields.len() == 2 && many[1].fields[1].labels.get("Variable") == .Some("Value2")
+    assert Transform.PrepareSeries { shape: .Wide }.apply(many)?[0].fields.len() == 3
+}
+
+test "documented wide to long" {
+    let source = from("A", [
+        numbers_field("Value1", [10.0, 30.0, 50.0, 70.0]), numbers_field("Value2", [20.0, 40.0, 60.0, 80.0])
+        frame.Field { name: "Timestamp", ..times_field([3, 2, 1, 1]) }
+    ])
+    assert run_one(.PrepareSeries { shape: .Long }, [source])? == "Timestamp|Value1|Value2\n1|70|80\n1|50|60\n2|30|40\n3|10|20"
+}
+
+test "labels become text fields in a long series" {
+    let made = Transform.PrepareSeries { shape: .Long }.apply([labelled("a", 1.0), labelled("b", 2.0)])?
+    assert show(made[0]) == "Time|Datacenter|Server|up\n10|EU|a|1\n10|EU|b|2"
+}
+
+priv fn heat() -> frame.Table {
+    from("A", [times_field([0, 900_000, 1_800_000, 2_700_000]), numbers_field("Value", [5.0, 10.0, 15.0, 8.0])])
+}
+
+test "documented heatmap buckets" {
+    let linear = Transform.CreateHeatmap { x: .Size { text: "15m" }, y: .Linear { size: .Some(5.0) } }
+    let rows = "0|900000|5|10|1\n900000|1800000|10|15|1\n1800000|2700000|15|20|1\n2700000|3600000|5|10|1"
+    assert run_one(linear, [heat()])? == "xMin|xMax|yMin|yMax|Count\n$rows"
+    let log = Transform.CreateHeatmap { x: .Count { elements: 2 }, y: .Log { base: .Ten } }
+    let counted = "0|900000|1|10|1\n0|900000|10|100|1\n1800000|2700000|1|10|1\n1800000|2700000|10|100|1"
+    assert run_one(log, [heat()])? == "xMin|xMax|yMin|yMax|Count\n$counted"
+    assert Transform.CreateHeatmap { x: .Auto, y: .Linear {} }.apply([heat()])?[0].rows() == 4
+    for broken in [BucketsX.Size { text: "0" }, .Size { text: "x" }, .Count { elements: 0 }] {
+        assert (try Transform.CreateHeatmap { x: broken.clone(), y: .Linear {} }.apply([heat()])).is_err()
+    }
+}
+
+test "logarithmic buckets hold their value" {
+    assert bucket_up(8.0, .Log { base: .Two }, 1.0) == .Some((8.0, 16.0)) && bucket_up(1_000.0, .Log { base: .Ten }, 1.0) == .Some((1_000.0, 10_000.0))
+    assert bucket_up(0.0, .Log { base: .Two }, 1.0) == .None
+    assert bucket_up(0.0, .SymLog { base: .Two }, 1.0) == .Some((0.0, 1.0))
+    assert bucket_up(-5.0, .SymLog { base: .Two }, 1.0) == .Some((-7.0, -3.0))
+}
+
+priv fn noisy(count: u64) -> frame.Table {
+    let times: Vec<i64> = []
+    let values: Vec<f64> = []
+    for i in 0..count {
+        times.push(i.to_i64() * 1_000)
+        values.push(std.f64.sin(i.to_f64() / 200.0) * 10.0 + (if i % 2 == 0 { 1.0 } else { -1.0 }))
+    }
+    from("A", [times_field(times), numbers_field("Temperature", values)])
+}
+
+test "smoothing keeps every time and lowers the noise" {
+    let source = noisy(3_000)
+    let made = Transform.Smooth { resolution: 100 }.apply([source.clone()])?[0].clone()
+    assert made.fields[1].name == "Temperature (smoothed)" && made.fields[0] == source.fields[0]
+    let values = [value ?? std.f64.NAN for value in made.fields[1].numbers()]
+    let before = [value ?? 0.0 for value in source.fields[1].numbers()]
+    assert values.len() == 3_000 && shape_of(values).roughness < shape_of(before).roughness / 20.0
+    let worst: f64 = 0.0
+    for i in 100..2_900 { worst = std.f64.max(worst, std.f64.abs(values[i] - std.f64.sin(i.to_f64() / 200.0) * 10.0)) }
+    assert worst < 1.0
+    for size in [0u64, 1, 2, 11] {
+        for resolution in [1u64, 1_000] { assert Transform.Smooth { resolution }.apply([noisy(size)])?[0].rows() == size }
+    }
+    assert (try Transform.Smooth { resolution: 0 }.apply([source.clone()])).is_err()
+    assert (try Transform.Smooth { resolution: 1_001 }.apply([source])).is_err()
+}
+
+test "the window keeps the outliers the reader should see" {
+    let flat = [if i == 50 { 100.0f64 } else if i % 2 == 0 { 1.0 } else { -1.0 } for i in 0..100]
+    assert best_window(flat) == 1
+    let waves = [std.f64.pow(std.f64.sin(i.to_f64() / 60.0), 9.0) * 10.0 + (if i % 2 == 0 { 1.0 } else { -1.0 }) for i in 0..400]
+    assert best_window(waves) > 1
+}

@@ -10,7 +10,7 @@ pub enum UnaryOperation { Abs, Exp, Ln, Floor, Ceil }
 pub enum Alignment { Trailing, Centered }
 
 @derive(Eq, Show)
-pub enum Operand { Field { name: str }, Constant { value: f64 } }
+pub enum Operand { Field { name: str }, Constant { value: f64 }, EveryNumber }
 
 @derive(Eq, Show)
 pub enum CalculatedMode {
@@ -30,15 +30,31 @@ pub struct Calculated {
 }
 
 priv fn calculate(table: frame.Table, calculation: Calculated) -> frame.Table fails { Invalid } {
-    let (name, values) = compute(table, calculation.mode)?
-    let title = if calculation.alias.is_empty() { name } else { calculation.alias.clone() }
-    let added = frame.Field.new(title, .Number, [frame.Cell.of(value) for value in values])
+    let modes = modes_of(table, calculation.mode)
     let fields: Vec<frame.Field> = []
     for field in table.fields {
         if !calculation.replace || field.kind == .Time { fields.push(field.clone()) }
     }
-    fields.push(added)
+    for mode in modes {
+        let (name, values) = compute(table, mode)?
+        let title = if calculation.alias.is_empty() || modes.len() > 1 { name } else { calculation.alias }
+        let added = frame.Field.new(title, .Number, [frame.Cell.of(value) for value in values])
+        if mode is .RowIndex { percentile: true } { added.config.insert("unit", "percentunit") }
+        fields.push(added)
+    }
     with_fields(table, fields)
+}
+
+priv fn modes_of(table: frame.Table, mode: CalculatedMode) -> Vec<CalculatedMode> {
+    if mode is .Binary { left: .EveryNumber, operation, right } {
+        let modes: Vec<CalculatedMode> = []
+        for field in table.fields {
+            if field.kind != .Number { continue }
+            modes.push(.Binary { left: .Field { name: field.title() }, operation, right: right.clone() })
+        }
+        return modes
+    }
+    [mode.clone()]
 }
 
 priv fn compute(table: frame.Table, mode: CalculatedMode) -> (str, Vec<Option<f64>>) fails { Invalid } {
@@ -125,6 +141,7 @@ priv fn operand(table: frame.Table, chosen: Operand) -> Vec<Option<f64>> fails {
     match chosen {
         .Field { name } => numbers(table, name)?
         .Constant { value } => Vec.filled<Option<f64>>(table.rows(), .Some(value))
+        .EveryNumber => fail Invalid { reason: "all number fields can only be on the left side" }
     }
 }
 
@@ -132,6 +149,7 @@ priv fn operand_name(chosen: Operand) -> str {
     match chosen {
         .Field { name } => name.clone()
         .Constant { value } => number_text(value)
+        .EveryNumber => ""
     }
 }
 

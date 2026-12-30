@@ -40,7 +40,7 @@ priv fn summarize(cells: [frame.Cell], calculation: frame.Calculation) -> frame.
     }
 }
 
-priv fn to_matrix(table: frame.Table, column: str, row: str, cell: str) -> frame.Table {
+priv fn to_matrix(table: frame.Table, column: str, row: str, cell: str, empty: EmptyValue) -> frame.Table fails { Invalid } {
     let .Some(columns) = index_of(table, column) else { return table.clone() }
     let .Some(rows) = index_of(table, row) else { return table.clone() }
     let .Some(values) = index_of(table, cell) else { return table.clone() }
@@ -49,8 +49,10 @@ priv fn to_matrix(table: frame.Table, column: str, row: str, cell: str) -> frame
     for i in 0..row_groups.len() { for at in row_groups[i] { place.insert(at, i) } }
     let heads = [table.fields[rows].cell(group[0]) for group in row_groups]
     let fields: Vec<frame.Field> = [frame.Field.new("$row\\$column", table.fields[rows].kind, heads)]
-    for group in group_rows(table, [columns]) {
-        let cells = Vec.filled<frame.Cell>(row_groups.len(), .Null)
+    let column_groups = group_rows(table, [columns])
+    check_size(row_groups.len(), column_groups.len())?
+    for group in column_groups {
+        let cells = Vec.filled<frame.Cell>(row_groups.len(), empty_cell(empty))
         for at in group { cells[place.lookup(at) ?? 0] = table.fields[values].cell(at) }
         fields.push(frame.Field.new(cell_text(table.fields[columns].cell(group[0])), table.fields[values].kind, cells))
     }
@@ -68,6 +70,12 @@ priv fn partition(tables: [frame.Table], keys: [str]) -> Vec<frame.Table> {
         for rows in group_rows(table, columns) {
             let part = table.pick_rows(rows)
             part.name = std.text.join([cell_text(table.fields[column].cell(rows[0])) for column in columns], " ")
+            for i in 0..part.fields.len() {
+                if columns.contains(i) || part.fields[i].kind == .Time { continue }
+                for column in columns {
+                    part.fields[i].labels.set(table.fields[column].name, cell_text(table.fields[column].cell(rows[0])))
+                }
+            }
             parts.push(part)
         }
     }
@@ -92,7 +100,7 @@ priv fn reduce(tables: [frame.Table], calculations: [frame.Calculation], keep_sh
     for i in 0..calculations.len() {
         fields.push(frame.Field.new(calculations[i].title(), kind_of(columns[i]), columns[i]))
     }
-    [frame.Table.new(if tables.is_empty() { "" } else { tables[0].source }, fields)]
+    [frame.Table.new(joined_source("reduce", tables), fields)]
 }
 
 priv fn reduce_fields(table: frame.Table, calculation: frame.Calculation) -> frame.Table {

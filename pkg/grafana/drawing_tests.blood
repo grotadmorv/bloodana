@@ -46,7 +46,7 @@ priv const PROBES: [(str, str, str); 139] = [
     ("legend_overflow", "wrap", "")
     ("legend_limit", "1", "")
     ("tooltip", "hidden", "")
-    ("tooltip_sort", "descending", "")
+    ("tooltip_sort", "ascending", "")
     ("tooltip_zeros", "hide", "")
     ("tooltip_width", "90", "")
     ("tooltip_height", "60", "")

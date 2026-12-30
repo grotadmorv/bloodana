@@ -70,7 +70,7 @@ function tell(chart, i) {
     tip.replaceChildren();
     tip.style.maxWidth = chart.width ? chart.width + "px" : "";
     add(tip, "p", "live-head", headOf(chart, i));
-    const most = Math.min(Math.max(Math.floor((innerHeight - 70) / 20), 3), 20);
+    const most = Math.max(Math.floor(Math.min((innerHeight - 70) / 20, chart.rows)), 1);
     const rows = lines.slice(0, most);
     if (closest && !rows.includes(closest)) rows[most - 1] = closest;
     for (const line of rows) {

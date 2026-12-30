@@ -2,7 +2,7 @@ namespace live
 
 test "the script is one small file that asks nothing special of the page" {
     let text = script()
-    assert text.len() < 17_000
+    assert text.len() < 18_000
     assert text.starts_with("(() => {") && text.ends_with("})();\n")
     for forbidden in ["innerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "https:"] { assert !text.contains(forbidden) }
 }

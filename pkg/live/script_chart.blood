@@ -20,7 +20,8 @@ function readChart(mark) {
     chart.at = s.at ? s.at.split(",").map(Number) : s.steps.split(",").map(next => at += step = next ? +next : step);
     chart.heads = s.heads?.split("\t");
     chart.single = s.single;
-    chart.width = s.width;
+    chart.width = +s.width || 0;
+    chart.rows = (s.height - 34) / 20 || 20;
     svg.tabIndex = 0;
   }
   chart.lines = all(".ch-track", svg).map(node => ({ node, ...node.dataset }));

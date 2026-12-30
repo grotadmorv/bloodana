@@ -58,17 +58,16 @@ priv fn rank_of(scene: Scene, near: [Near], one: Near, options: Map<str, str>) -
 }
 
 priv fn write_moments(mut out: str, graph: Graph, anchors: [f64]) {
-    let mode = tip_mode(graph.panel.options)
+    let options = graph.panel.options
+    let mode = tip_mode(options)
     if mode == "hidden" { return }
-    let single = if mode == "single" { "1" } else { "" }
-    let width = choice(graph.panel.options, "tooltip_width", "")
-    if graph.across == .Number {
-        let heads = [head_of(graph, anchor) for anchor in anchors]
-        let places = ["$anchor" for anchor in anchors]
-        open(mut out, "g", [("class", "ch-data"), ("data-at", std.text.join(places, ",")), ("data-heads", std.text.join(heads, "\t")), ("data-single", single), ("data-width", width)])
-    } else {
-        open(mut out, "g", [("class", "ch-data"), ("data-steps", steps_text(anchors, graph.view.range.from_ms)), ("data-single", single), ("data-width", width)])
-    }
+    let is_time = graph.across == .Time
+    let places = if is_time { "" } else { std.text.join(["$anchor" for anchor in anchors], ",") }
+    let heads = if is_time { "" } else { std.text.join([head_of(graph, anchor) for anchor in anchors], "\t") }
+    open(mut out, "g", [
+        ("class", "ch-data"), ("data-steps", if is_time { steps_text(anchors, graph.view.range.from_ms) } else { "" }), ("data-at", places), ("data-heads", heads)
+        ("data-single", if mode == "single" { "1" } else { "" }), ("data-width", choice(options, "tooltip_width", "")), ("data-height", choice(options, "tooltip_height", ""))
+    ])
     close(mut out, "g")
 }
 

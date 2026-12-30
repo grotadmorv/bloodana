@@ -10,11 +10,12 @@ pub struct Frame {
     actions: html.Html
     head: html.Html
     note: str
+    pulse: html.Html
     bare: bool
 }
 
 pub fn Frame.of(section: Section, title: str) -> Frame {
-    Frame { section, title: title.clone(), trail: [], actions: html.Html.empty(), head: html.Html.empty(), note: "", bare: false }
+    Frame { section, title: title.clone(), trail: [], actions: html.Html.empty(), head: html.Html.empty(), note: "", pulse: html.Html.empty(), bare: false }
 }
 
 pub struct Entry {
@@ -56,6 +57,7 @@ priv fn page_with(visit: Visit, status: u16, frame: Frame, body: html.Html) -> h
         $around
         <main id="content" tabindex="-1">
         ${heading(frame)}
+        ${frame.pulse}
         ${notice_box(visit)}
         $body
         </main>
@@ -68,7 +70,7 @@ priv fn heading(frame: Frame) -> html.Html {
     if frame.bare { return html.Html.empty() }
     let crumbs = [html"<li><a href='${step.1}'>${step.0}</a></li>" for step in frame.trail]
     let trail = if crumbs.is_empty() { html.Html.empty() } else { html"<nav class='trail' aria-label='Breadcrumb'><ol>$crumbs</ol></nav>" }
-    let note = if frame.note.is_empty() { html.Html.empty() } else { html"<span class='freshness'>${frame.note}</span>" }
+    let note = if frame.note.is_empty() { html.Html.empty() } else { html"<span class='freshness' ${live.part("note")}>${frame.note}</span>" }
     html"""
         <header class="top">
         <div class="top-title">$trail<h1>${frame.title}</h1>$note</div>
@@ -87,7 +89,7 @@ priv fn navigation(visit: Visit, current: Section) -> html.Html {
     }
     let name = if visit.person.login.is_empty() { "Visitor" } else { visit.person.name.clone() }
     html"""
-        <nav class="nav" aria-label="Main">
+        <nav class="nav" aria-label="Main" ${live.part("nav")}>
         <a class="brand" href="/">${drop(true)}<span>Bloodana</span></a>
         <ul>$entries</ul>
         <details class="menu"><summary><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/></svg><span class="more">More</span><span class="name">$name</span></summary>

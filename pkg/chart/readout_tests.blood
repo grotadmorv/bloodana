@@ -1,0 +1,66 @@
+namespace chart
+
+priv const SPAN: window.TimeRange = window.TimeRange { from_ms: NOW, to_ms: NOW + window.HOUR }
+
+test "a time chart sends its instants once and each value as shown" {
+    let page = page_of(.TimeSeries, [("unit", "percent")], time_table(["web", "api"], [10.0, 10.0, 30.0]))
+    assert page.contains("data-steps=\"0,60000,\"")
+    assert page.contains("data-name=\"web\" data-tint=\"s0\" data-text=\"10%\t\t30%\"")
+    assert count_of(page, "class=\"ch-track\"") == 2
+    assert count_of(page, "<circle") == 6
+}
+
+test "the clock tells the range, the plot area and whether time still runs" {
+    let page = page_of(.TimeSeries, [], time_table(["web"], [1.0, 2.0]))
+    assert page.contains("class=\"ch-time\" data-from=\"$NOW\" data-to=\"${NOW + window.HOUR}\" data-area=\"")
+    assert !page.contains("data-now")
+    let view = dashboard.View { now_ms: NOW + window.HOUR, ..sample_view() }
+    let .Some(live) = draw(sample_panel(.TimeSeries, []), [time_table(["web"], [1.0, 2.0])], view) else { assert false; return }
+    assert live.as_str().contains("data-now=\"1\"") && live.as_str().contains("ch-spare")
+    assert page_of(.StateTimeline, [], time_table(["web"], [1.0, 2.0])).contains("class=\"ch-time\"")
+}
+
+test "values are ranked, also beyond the short codes" {
+    let names = ["n$i" for i in 0..40u64]
+    let fields: Vec<frame.Field> = [frame.Field.new("Time", .Time, [frame.Cell.Time { ms: NOW + 60_000 }])]
+    for i in 0..names.len() { fields.push(number_field(names[i], [i.to_f64()])) }
+    let table = frame.Table.new("A", fields)
+    let page = page_of(.TimeSeries, [], table)
+    assert page.contains("data-name=\"n39\" data-tint=\"s9\" data-again=\"1\" data-text=\"39\" data-rank=\"]\"")
+    assert page.contains("data-text=\"0\" data-rank=\"È\"")
+    assert page_of(.TimeSeries, [("tooltip_sort", "ascending")], table).contains("data-text=\"0\" data-rank=\"]\"")
+}
+
+test "hidden, single and empty values" {
+    let table = time_table(["web"], [0.0, 5.0])
+    assert !page_of(.TimeSeries, [("tooltip", "hidden")], table).contains("data-steps")
+    assert page_of(.TimeSeries, [("tooltip", "single")], table).contains("data-single=\"1\"")
+    assert page_of(.TimeSeries, [("tooltip_zeros", "hide")], table).contains("data-text=\" \t5\"")
+    assert page_of(.TimeSeries, [("hide_in", "tooltip")], table).contains("data-text") == false
+    assert page_of(.TimeSeries, [("draw", "bars")], table).contains("data-y=\"")
+}
+
+test "a trend sends the words of its own axis" {
+    let page = page_of(.Trend, [("x_unit", "percent")], frame.Table.new("A", [number_field("rpm", [1.0, 2.0]), number_field("torque", [5.0, 9.0])]))
+    assert page.contains("class=\"ch-ruler\"") && !page.contains("class=\"ch-time\"")
+    assert page.contains("data-heads=\"1%\t2%\"")
+}
+
+test "ticks around a range keep the step of the range" {
+    let inside = [tick.at_ms for tick in time_ticks(SPAN, 0, 6)]
+    let around = [tick.at_ms for tick in ticks_around(SPAN, 0, 6, true)]
+    assert around.len() > inside.len()
+    for at in inside { assert around.contains(at) }
+    assert ticks_around(window.TimeRange { from_ms: std.i64.MIN, to_ms: std.i64.MAX }, std.i64.MAX, 5, true).len() <= MOST_TICKS + 2
+}
+
+test "an even base takes two points" {
+    let top: Vec<Spot> = [Spot { x: 0.0, y: 0.0 }, Spot { x: 10.04, y: 5.0 }, Spot { x: 20.0, y: 0.5 }]
+    let base = [Spot { x: spot.x, y: 9.0 } for spot in top]
+    assert area_path(top, base, .Linear) == "M0 0l10 5 10-4.5L20 9l-20 0Z"
+}
+
+test "steps are written short and still read apart" {
+    let spots: Vec<Spot> = [Spot { x: 0.0, y: 0.0 }, Spot { x: 2.4, y: 0.7 }, Spot { x: 4.8, y: 0.2 }, Spot { x: 6.8, y: 0.5 }, Spot { x: 7.1, y: 0.5 }]
+    assert line_path(spots, .Linear) == "M0 0l2.4.7 2.4-.5 2 .3.3 0"
+}

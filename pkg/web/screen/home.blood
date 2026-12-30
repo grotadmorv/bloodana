@@ -19,17 +19,18 @@ priv fn home(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
     let boards_body = if recent.is_empty() { first_steps(visit) } else { html"<ul class='list'>$recent</ul>" }
     let action = if visit.in_folder(.Create, "") { link_button("New dashboard", "/dashboards/new", "main") } else { html.Html.empty() }
     let picture = if boards.find({ board => board.uid == HOME_BOARD }) is .Some(board) { home_board(visit, board) } else { html.Html.empty() }
-    let head = if picture.is_empty() { html.Html.empty() } else { html"<meta http-equiv='refresh' content='$HOME_REFRESH_SECONDS'>" }
-    page(visit, Frame { actions: action, head, ..Frame.of(.Home, "Home") }, html"""
+    let frame = Frame { actions: action, ..Frame.of(.Home, "Home") }
+    let shown = if picture.is_empty() { frame } else { pulsing(frame, HOME_REFRESH_MS, "/", visit.now_ms, visit.offset_minutes) }
+    page(visit, shown, html"""
         $picture
-        <div class="columns">
+        <div class="columns" ${live.part("lists")}>
         <section class="section"><div class="block-head"><h2>Dashboards</h2><a class="quiet" href="/dashboards">See all</a></div>$boards_body</section>
         <section class="section"><div class="block-head"><h2>Alerts</h2><a class="quiet" href="/alerts">See all</a></div>$alerts</section>
         </div>
         """)
 }
 
-priv const HOME_REFRESH_SECONDS: u64 = 30
+priv const HOME_REFRESH_MS: i64 = 30_000
 
 priv fn home_board(visit: Visit, board: dashboard.Dashboard) -> html.Html needs { Reach } {
     let scene = open_scene(visit, board)

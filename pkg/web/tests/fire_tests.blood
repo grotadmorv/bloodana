@@ -9,7 +9,7 @@ test "a firing rule of a dashboard is announced there, with its value and limit,
         let waiting = body_of(see(boss, "/"))
         assert waiting.contains("1 not checked yet")
         assert !body_of(see(boss, "/d/one")).contains("class=\"fire")
-        watch.tick(std.sys.Clock.wall().ns / 1_000_000 + 60_000)
+        watch.tick("")
         let page = body_of(see(boss, "/d/one"))
         assert page.contains("Firing: Too hot")
         assert page.contains("limit 0")

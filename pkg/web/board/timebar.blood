@@ -47,7 +47,11 @@ priv fn refresh_choices(lens: Lens) -> Vec<Choice> {
     choices
 }
 
-priv fn refresh_head(lens: Lens, path: str) -> html.Html {
-    if lens.refresh_ms <= 0 { return html.Html.empty() }
-    html"<meta http-equiv='refresh' content='${lens.refresh_ms / 1_000};url=${lens.address(path, [])}'>"
+priv fn live_frame(move frame: Frame, lens: Lens, path: str, now_ms: i64) -> Frame {
+    pulsing(move frame, lens.refresh_ms, lens.address(path, []), now_ms, lens.offset_minutes)
+}
+
+priv fn pulsing(move frame: Frame, every_ms: i64, address: str, now_ms: i64, offset_minutes: i64) -> Frame {
+    let head = html"${live.without_script(every_ms, address)}${live.script_tag()}"
+    Frame { head, pulse: live.pulse(every_ms, now_ms, clock(now_ms, offset_minutes)), ..frame }
 }

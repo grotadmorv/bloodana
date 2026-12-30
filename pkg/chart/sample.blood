@@ -25,3 +25,34 @@ priv fn push_extremes(mut kept: Vec<u64>, rows: [u64], ys: [Option<f64>]) {
     let wanted: Vec<u64> = [rows[0], std.num.min(lowest, highest), std.num.max(lowest, highest), rows[rows.len() - 1]]
     for row in wanted { if kept.is_empty() || kept[kept.len() - 1] < row { kept.push(row) } }
 }
+
+priv const UNSEEN: f64 = 0.35
+
+priv fn thinned(spots: [Spot]) -> Vec<Spot> {
+    if spots.len() < 3 { return spots.to_vec() }
+    let kept: Vec<Spot> = [spots[0]]
+    let low = std.f64.NEG_INFINITY
+    let high = std.f64.INFINITY
+    for i in 1..spots.len() {
+        let from = kept[kept.len() - 1]
+        let run = spots[i].x - from.x
+        let slope = if run > 0.0 { (spots[i].y - from.y) / run } else { std.f64.INFINITY }
+        if !(slope >= low && slope <= high) {
+            let last = spots[i - 1]
+            if last != from { kept.push(last) }
+            low = std.f64.NEG_INFINITY
+            high = std.f64.INFINITY
+        }
+        let start = kept[kept.len() - 1]
+        let width = spots[i].x - start.x
+        if width > 0.0 {
+            low = std.f64.max(low, (spots[i].y - UNSEEN - start.y) / width)
+            high = std.f64.min(high, (spots[i].y + UNSEEN - start.y) / width)
+        } else {
+            low = std.f64.INFINITY
+            high = std.f64.NEG_INFINITY
+        }
+    }
+    kept.push(spots[spots.len() - 1])
+    kept
+}

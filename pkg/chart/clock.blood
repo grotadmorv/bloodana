@@ -1,0 +1,69 @@
+namespace chart
+
+priv const NEAR_NOW_MS: f64 = 1_000.0
+priv const SPARE_SHARE: i64 = 12
+
+priv fn write_clock(mut out: str, view: dashboard.View, area: Area) {
+    open(mut out, "g", [
+        ("class", "ch-time"), ("data-from", "${view.range.from_ms}"), ("data-to", "${view.range.to_ms}")
+        ("data-area", area_text(area)), ("data-offset", "${view.offset_minutes}"), ("data-now", if ends_now(view) { "1" } else { "" })
+    ])
+    close(mut out, "g")
+}
+
+priv fn write_ruler(mut out: str, scale: Scale, area: Area) {
+    open(mut out, "g", [("class", "ch-ruler"), ("data-from", "${scale.low}"), ("data-to", "${scale.high}"), ("data-area", area_text(area))])
+    close(mut out, "g")
+}
+
+priv fn area_text(area: Area) -> str { "${px(area.x)} ${px(area.y)} ${px(area.w)} ${px(area.h)}" }
+
+priv fn ends_now(view: dashboard.View) -> bool { std.f64.abs(view.range.to_ms.to_f64() - view.now_ms.to_f64()) <= NEAR_NOW_MS }
+
+priv fn open_glide(mut out: str, area: Area) {
+    open_clip(mut out, area)
+    open(mut out, "g", [("class", "ch-glide")])
+}
+
+priv fn close_glide(mut out: str) {
+    close(mut out, "g")
+    close(mut out, "svg")
+}
+
+priv fn write_gliding_axis(mut out: str, room: Area, area: Area, view: dashboard.View, scale: Scale, offsets: [i64], grid: bool) {
+    let rows = [ticks_around(view.range, offset, tick_count(area), ends_now(view)) for offset in offsets]
+    if grid {
+        open_glide(mut out, area)
+        for tick in rows[0] {
+            let x = x_in(area, scale, tick.at_ms.to_f64())
+            line_at(mut out, x, area.y, x, bottom_of(area), spare_class("ch-grid", area, x))
+        }
+        close_glide(mut out)
+    }
+    open(mut out, "g", [("class", "ch-axis")])
+    open_glide(mut out, Area { x: room.x, y: bottom_of(area), w: right_of(area) + 26.0 - room.x, h: std.f64.max(bottom_of(room) - bottom_of(area), 1.0) })
+    for row in 0..rows.len() {
+        for tick in rows[row] {
+            let x = x_in(area, scale, tick.at_ms.to_f64())
+            let class = spare_class("ch-middle", area, x)
+            if class == "ch-middle" && x - text_width(tick.text, TICK_SIZE) / 2.0 < 0.0 { continue }
+            text_at(mut out, x, bottom_of(area) + 15.0 + row.to_f64() * 14.0, class, tick.text)
+        }
+    }
+    close_glide(mut out)
+    close(mut out, "g")
+}
+
+priv fn spare_class(class: str, area: Area, x: f64) -> str {
+    if x < area.x - 1.0 || x > right_of(area) + 1.0 { "$class ch-spare" } else { class.clone() }
+}
+
+priv fn tick_count(area: Area) -> u64 { std.f64.min(std.f64.max(std.f64.floor(area.w / 80.0), 1.0), 40.0).to_u64() }
+
+priv fn ticks_around(range: window.TimeRange, offset_minutes: i64, count: u64, wider: bool) -> Vec<TimeTick> {
+    let start = std.num.clamp(range.from_ms, EARLIEST, LATEST)
+    let end = std.num.clamp(range.to_ms, start, LATEST)
+    let step = time_step(end - start, count)
+    let spare = if wider { (end - start) / SPARE_SHARE } else { 0 }
+    ticks_between(std.num.max(start - spare, EARLIEST), std.num.min(end + spare, LATEST), offset_minutes, step)
+}

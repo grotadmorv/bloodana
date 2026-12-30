@@ -20,7 +20,7 @@ priv fn panel_card(visit: Visit, drawn: Drawn, scene: dashboard.Scene, site: Spo
     let time = if drawn.note.is_empty() { html.Html.empty() } else { badge(drawn.note, "") }
     let troubles = [html"<p class='panel-note' role='alert'>$reason</p>" for reason in drawn.troubles]
     html"""
-        <section class="panel $look" id="$mark" aria-label="${panel.title}">
+        <section class="panel $look" id="$mark" ${live.part(mark)} aria-label="${panel.title}">
         <header><h2 title="${panel.title}">$title</h2>$time<span class="end">$mark_link$about$menu</span></header>
         $troubles
         <div class="panel-body">$body</div>

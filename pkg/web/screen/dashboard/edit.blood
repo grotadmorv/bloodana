@@ -58,7 +58,7 @@ priv fn editor_page(visit: Visit, status: u16, board: dashboard.Dashboard, panel
         </div>
         """
     let actions = html"${link_button("Cancel", "/d/${board.uid}")}<button class='button' form='workbench' name='step' value='preview'>Preview</button><button class='button main' form='workbench' name='step' value='save'>Save</button>"
-    let frame = Frame { actions, ..board_frame(board, "Edit ${if panel.title.is_empty() { "panel" } else { panel.title }}") }
+    let frame = Frame { actions, head: live.script_tag(), ..board_frame(board, "Edit ${if panel.title.is_empty() { "panel" } else { panel.title }}") }
     page_with(visit, status, frame, html"${error_box(reason)}<form id='workbench' class='workbench' method='post' action='$path'>$form</form>")
 }
 

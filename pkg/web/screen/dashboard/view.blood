@@ -14,12 +14,13 @@ priv fn view_dashboard(visit: Visit) -> http.Response needs { Reach } fails { Pr
     let above = if is_short { bar } else { html.Html.empty() }
     let below = if is_short { html.Html.empty() } else { bar }
     let frame = Frame {
-        trail: if board.folder_uid.is_empty() { [] } else { board_trail(board) }, actions: html"$above${board_actions(visit, board, site)}", head: if visit.asked("annotate") == "1" { html.Html.empty() } else { refresh_head(lens, path) }, note: freshness(lens, visit.now_ms)
+        trail: if board.folder_uid.is_empty() { [] } else { board_trail(board) }, actions: html"$above${board_actions(visit, board, site)}", note: freshness(lens, visit.now_ms)
         bare: lens.kiosk, ..Frame.of(.Dashboards, board.title)
     }
     let notes = notes_of(visit, board, scene)
     let body = if board.panels.is_empty() { empty_board(site) } else { grid(visit, scene, site, notes) }
-    page(visit, frame, html"$below${fire_line(visit, scene, site)}$body${note_list(visit, board, lens, notes, can_edit)}")
+    let pace = if visit.asked("annotate") == "1" { Lens { refresh_ms: 0, ..lens.clone() } } else { lens.clone() }
+    page(visit, live_frame(frame, pace, path, visit.now_ms), html"$below${fire_line(visit, scene, site)}$body${note_list(visit, board, lens, notes, can_edit)}")
 }
 
 priv fn empty_board(site: Spot) -> html.Html {
@@ -84,6 +85,6 @@ priv fn view_panel(visit: Visit) -> http.Response needs { Reach } fails { Proble
     let notes = dashboard.annotations_on(notes_of(visit, board, scene), tile.panel.id)
     let card = panel_card(visit, drawn, scene, site, tile.key, "panel", draw(visit, drawn, notes, Placing { path: visit.path.clone(), serial: 0, width: wide(visit), height: 560.0 }))
     let actions = html"${link_button("Inspect data", lens.address("$path/inspect", []))}${link_button("Back to dashboard", lens.address("/d/${board.uid}", []))}"
-    let frame = Frame { actions, head: refresh_head(lens, path), bare: lens.kiosk, ..board_frame(board, drawn.panel.title) }
-    page(visit, frame, html"${control_bar(lens, path, scene.variables, [])}<div class='stage'>$card</div>")
+    let frame = Frame { actions, bare: lens.kiosk, ..board_frame(board, drawn.panel.title) }
+    page(visit, live_frame(frame, lens, path, visit.now_ms), html"${control_bar(lens, path, scene.variables, [])}<div class='stage'>$card</div>")
 }

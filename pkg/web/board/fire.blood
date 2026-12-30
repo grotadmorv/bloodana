@@ -9,6 +9,10 @@ priv fn rules_of_panel(rules: [watch.RuleView], id: u64) -> Vec<watch.RuleView> 
 }
 
 priv fn fire_line(visit: Visit, scene: dashboard.Scene, site: Spot) -> html.Html {
+    html"<div ${live.part("fire")}>${fire_strip(visit, scene, site)}</div>"
+}
+
+priv fn fire_strip(visit: Visit, scene: dashboard.Scene, site: Spot) -> html.Html {
     let firing = [view.clone() for view in site.rules if is_firing(view)]
     if firing.is_empty() { return html.Html.empty() }
     let view = firing[0]

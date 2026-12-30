@@ -1,0 +1,89 @@
+namespace live
+
+priv const CHOICE_SCRIPT: str = r##"
+const memory = "live " + location.pathname;
+const only = (() => { try { return JSON.parse(sessionStorage.getItem(memory)) ?? {}; } catch { return {}; } })();
+const keyOf = chart => chart.svg.closest("[data-live]")?.dataset.live ?? "";
+const entriesOf = chart => all(".ch-legend [title]", chart.svg.closest(".ch"));
+
+function choose() {
+  for (const chart of charts) {
+    const names = only[keyOf(chart)], known = names && chart.lines.some(line => names.includes(line.name));
+    const isOff = name => !!known && !names.includes(name);
+    for (const line of chart.lines) line.node.classList.toggle("live-off", line.off = isOff(line.name));
+    if (chart.lines.length) for (const entry of entriesOf(chart)) {
+      const button = entry.querySelector(".ch-name");
+      entry.classList.toggle("live-off", isOff(entry.title));
+      entry.classList.add("live-entry");
+      put(button, { role: "button", tabindex: 0, "aria-pressed": !isOff(entry.title) });
+    }
+  }
+}
+
+function pick(event) {
+  const entry = event.target.closest?.(".live-entry");
+  if (!entry || event.type == "keydown" && event.key != "Enter" && event.key != " ") return;
+  event.preventDefault();
+  const chart = charts.find(chart => chart.svg.closest(".ch") == entry.closest(".ch"));
+  const names = [...new Set(chart.lines.map(line => line.name))], key = keyOf(chart), name = entry.title;
+  const before = names.filter(one => (only[key] ?? names).includes(one));
+  let after = [name];
+  if (event.ctrlKey || event.metaKey) after = before.includes(name) ? before.filter(one => one != name) : [...before, name];
+  else if (before.length == 1 && before[0] == name) after = [];
+  if (after.length && after.length < names.length) only[key] = after; else delete only[key];
+  try { sessionStorage.setItem(memory, JSON.stringify(only)); } catch {}
+  choose();
+  point();
+}
+
+function visit(from, to) {
+  const next = new URL(location);
+  next.searchParams.set("from", from);
+  next.searchParams.set("to", to);
+  location.assign(next);
+}
+
+function showBand() {
+  const moved = drag && Math.abs(drag.x - drag.startX) > 5;
+  for (const chart of charts) chart.band.toggleAttribute("hidden", !(moved && chart == held()));
+  if (moved) put(held().band, { x: Math.min(drag.x, drag.startX), width: Math.abs(drag.x - drag.startX) });
+  return moved;
+}
+
+function press(event) {
+  if (event.pointerType == "touch") return follow(event);
+  const chart = chartOf(event.target);
+  if (event.button || !pulse || !chart?.offset) return;
+  const p = inChart(chart, event);
+  if (!isInside(chart, p)) return;
+  drag = { svg: chart.svg, startX: p.x, x: p.x, start: timeAt(chart, p.x) };
+  chart.svg.setPointerCapture(event.pointerId);
+}
+
+function pull(event) {
+  if (drag) {
+    const chart = held();
+    drag.x = Math.max(chart.x, Math.min(inChart(chart, event).x, chart.x + chart.w));
+    drag.end = timeAt(chart, drag.x);
+    showBand();
+  }
+  follow(event);
+}
+
+function release() {
+  if (showBand()) {
+    const from = Math.round(Math.min(drag.start, drag.end));
+    visit(from, Math.max(Math.round(Math.max(drag.start, drag.end)), from + 1000));
+  }
+  drag = undefined;
+  showBand();
+}
+
+function widen(event) {
+  const chart = chartOf(event.target);
+  if (!pulse || !chart?.offset || !isInside(chart, inChart(chart, event))) return;
+  const span = chart.to - chart.from, to = Math.round(chart.to + span / 2);
+  if (chart.live || to >= now()) visit(`now-${Math.round(span / 500)}s`, "now");
+  else visit(Math.max(Math.round(chart.from - span / 2), 0), to);
+}
+"##

@@ -1,0 +1,42 @@
+namespace live
+
+pub const SCRIPT_PATH: str = "/live.js"
+
+priv const LEAST_MS: i64 = 1_000
+priv const MOST_MS: i64 = 86_400_000
+
+pub fn script() -> str {
+    let parts: Vec<str> = [PAGE_SCRIPT.clone(), CHART_SCRIPT.clone(), HOVER_SCRIPT.clone(), CHOICE_SCRIPT.clone(), START_SCRIPT.clone()]
+    "(() => {\n\"use strict\";${compact(std.text.join(parts, ""))}})();\n"
+}
+
+pub fn stylesheet() -> str { STYLE.clone() }
+
+pub fn script_address() -> str {
+    let hash = std.enc.hex_32(std.hash.blake3(std.bytes.of_str(script())))
+    "$SCRIPT_PATH?v=${hash[0..12]}"
+}
+
+pub fn script_tag() -> html.Html { html"<script src='${script_address()}' defer data-live-script></script>" }
+
+pub fn pulse(every_ms: i64, now_ms: i64, shown_time: str) -> html.Html {
+    html"<p class='live-state' role='status' data-live-every='${held(every_ms)}' data-live-now='$now_ms' data-live-time='$shown_time' hidden></p>"
+}
+
+pub fn part(name: str) -> html.Attr { html.attr("data-live", name) }
+
+pub fn figure() -> html.Attr { html.attr("data-live-figure", "") }
+
+pub fn level() -> html.Attr { html.attr("data-live-level", "") }
+
+pub fn without_script(every_ms: i64, address: str) -> html.Html {
+    if held(every_ms) == 0 { return html.Html.empty() }
+    html.Html.raw_trusted("<noscript><meta http-equiv=\"refresh\" content=\"${held(every_ms) / 1_000};url=${html.escape_attr(address)}\"></noscript>")
+}
+
+priv fn held(every_ms: i64) -> i64 { if every_ms <= 0 { 0 } else { std.num.clamp(every_ms, LEAST_MS, MOST_MS) } }
+
+priv fn compact(text: str) -> str {
+    let lines = [line.trim() for line in text.split("\n") if !line.trim().is_empty()]
+    std.text.join(lines, "\n")
+}

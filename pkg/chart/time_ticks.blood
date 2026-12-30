@@ -30,7 +30,10 @@ priv fn time_step(length: i64, count: u64) -> i64 {
 priv fn time_ticks(range: window.TimeRange, offset_minutes: i64, count: u64) -> Vec<TimeTick> {
     let start = std.num.clamp(range.from_ms, EARLIEST, LATEST)
     let end = std.num.clamp(range.to_ms, start, LATEST)
-    let step = time_step(end - start, count)
+    ticks_between(start, end, offset_minutes, time_step(end - start, count))
+}
+
+priv fn ticks_between(start: i64, end: i64, offset_minutes: i64, step: i64) -> Vec<TimeTick> {
     if step >= MONTH { return month_ticks(start, end, offset_minutes, step) }
     let shift = shift_of(start, offset_minutes)
     let ticks: Vec<TimeTick> = []

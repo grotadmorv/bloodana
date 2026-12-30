@@ -24,6 +24,7 @@ priv const RULES: str = r#"
 .ch-dot{stroke:var(--surface);stroke-width:2}
 .ch-limit{stroke:currentColor;stroke-width:1.5}
 .ch-region{fill:currentColor;opacity:.1}
+.ch-spare{visibility:hidden}
 .ch-target{fill:transparent}
 .ch-cross{stroke:var(--muted);stroke-width:1;opacity:.8}
 .ch-hit .ch-cross,.ch-hit .ch-dot,.ch-hit .ch-tip{visibility:hidden;pointer-events:none}

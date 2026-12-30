@@ -5,12 +5,12 @@ test "a time series draws one path for each series" {
     assert page.starts_with("<div class=\"ch\">")
     assert count_of(page, "class=\"ch-line s") == 2
     assert page.contains("aria-label=\"load: 2 series, web, api\"")
-    assert page.contains("ch-tip-head")
+    assert !page.contains("foreignObject") && !page.contains("ch-hit")
 }
 
 test "options change the drawing" {
     let table = time_table(["web"], [10.0, 50.0, 30.0])
-    assert page_of(.TimeSeries, [("tooltip", "hidden")], table).contains("ch-tip") == false
+    assert page_of(.TimeSeries, [("tooltip", "hidden")], table).contains("data-text") == false
     assert page_of(.TimeSeries, [("legend", "hidden")], table).contains("ch-legend") == false
     assert page_of(.TimeSeries, [("legend", "table"), ("legend_values", "max")], table).contains("<th scope=\"col\">Max</th>")
     assert page_of(.TimeSeries, [("draw", "bars")], table).contains("ch-line") == false

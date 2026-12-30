@@ -37,10 +37,10 @@ test "stacking adds up, apart for each sign" {
 
 test "smooth and stepped paths" {
     let spots: Vec<Spot> = [Spot { x: 0.0, y: 0.0 }, Spot { x: 10.0, y: 5.0 }, Spot { x: 20.0, y: 0.0 }]
-    assert line_path(spots, .Linear) == "M0 0L10 5L20 0"
+    assert line_path(spots, .Linear) == "M0 0l10 5 10-5"
     assert line_path(spots, .StepAfter) == "M0 0H10V5H20V0"
     assert line_path(spots, .StepBefore) == "M0 0V5H10V0H20"
-    assert line_path(spots, .Smooth).starts_with("M0 0C3.33 1.67 6.67 5 10 5")
+    assert line_path(spots, .Smooth).starts_with("M0 0C3.3 1.7 6.7 5 10 5")
 }
 
 test "overrides change one field" {
@@ -57,4 +57,20 @@ test "overrides change one field" {
     assert lines[1].style.thresholds.steps[0].start == 80.0
     assert choice(lines[1].settings, "fill", "") == "10"
     assert sides_for(lines) == ["left", "right"]
+}
+
+test "thinning moves no point of the line by more than the eye sees" {
+    let spots = [Spot { x: i.to_f64() * 0.7, y: 50.0 + 30.0 * std.f64.sin(i.to_f64() / 9.0) + (i * 37 % 11).to_f64() / 8.0 } for i in 0..900u64]
+    let kept = thinned(spots)
+    assert kept.len() < spots.len() && kept[0] == spots[0] && kept[kept.len() - 1] == spots[spots.len() - 1]
+    let at: u64 = 1
+    for spot in spots {
+        while kept[at].x < spot.x { at += 1 }
+        let share = (spot.x - kept[at - 1].x) / (kept[at].x - kept[at - 1].x)
+        assert std.f64.abs(kept[at - 1].y + (kept[at].y - kept[at - 1].y) * share - spot.y) <= 0.351
+    }
+    let level: Vec<Spot> = [Spot { x: 0.0, y: 1.0 }, Spot { x: 1.0, y: 1.0 }, Spot { x: 2.0, y: 1.0 }]
+    assert thinned(level).len() == 2
+    let upright: Vec<Spot> = [Spot { x: 0.0, y: 1.0 }, Spot { x: 0.0, y: 9.0 }, Spot { x: 0.0, y: 4.0 }, Spot { x: 3.0, y: 4.0 }]
+    assert thinned(upright) == upright
 }

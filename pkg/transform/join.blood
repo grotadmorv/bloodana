@@ -1,162 +1,103 @@
 namespace transform
 
-priv fn merge(tables: [frame.Table]) -> Vec<frame.Table> {
-    let present: Vec<frame.Table> = [table.clone() for table in tables if !table.fields.is_empty()]
-    if present.is_empty() { return [] }
-    let names: Vec<str> = []
-    let templates: Vec<frame.Field> = []
-    for table in present {
-        for field in table.fields {
-            if names.contains(field.name) { continue }
-            names.push(field.name.clone())
-            templates.push(frame.Field.new(field.name, field.kind, []))
-        }
-    }
-    let shared = [name.clone() for name in names if in_every(present, name)]
-    let rows: Vec<Vec<frame.Cell>> = []
-    let places: Map<str, Vec<u64>> = Map.new()
-    for table in present {
-        let columns = columns_of(table, shared)
-        for row in 0..table.rows() {
-            let cells: Vec<frame.Cell> = []
-            for name in names {
-                cells.push(if index_of_name(table, name) is .Some(at) { table.fields[at].cell(row) } else { .Null })
-            }
-            let key = key_of(table, columns, row)
-            let candidates = places.lookup(key) ?? []
-            let target: Option<u64> = .None
-            for at in candidates {
-                if target.is_none() && fits(rows[at], cells) { target = .Some(at) }
-            }
-            if target is .Some(at) {
-                for i in 0..cells.len() { if cells[i] != .Null { rows[at][i] = cells[i].clone() } }
-            } else {
-                candidates.push(rows.len())
-                places.insert(move key, move candidates)
-                rows.push(cells)
-            }
-        }
-    }
-    for i in 0..templates.len() { templates[i].cells = [row[i].clone() for row in rows] }
-    [with_fields(present[0], templates)]
+priv struct Side {
+    table: frame.Table
+    column: u64
 }
 
-priv fn index_of_name(table: frame.Table, name: str) -> Option<u64> {
-    table.fields.find_index({ field => field.name == name })
+priv struct Match {
+    key: frame.Cell
+    rows: Vec<Option<u64>>
 }
 
-priv fn in_every(tables: [frame.Table], name: str) -> bool {
-    for table in tables { if index_of_name(table, name).is_none() { return false } }
-    true
-}
-
-priv fn fits(known: [frame.Cell], added: [frame.Cell]) -> bool {
-    for i in 0..known.len() {
-        if known[i] != .Null && added[i] != .Null && known[i] != added[i] { return false }
-    }
-    true
-}
-
-priv fn join_by_field(tables: [frame.Table], name: str, mode: JoinMode) -> Vec<frame.Table> {
-    let joined: Vec<(frame.Table, u64)> = []
-    for table in tables { if join_index(table, name) is .Some(at) { joined.push((table.clone(), at)) } }
-    if joined.is_empty() { return [] }
-    let keys: Vec<frame.Cell> = []
-    let places: Map<str, u64> = Map.new()
-    let seen: Vec<u64> = []
-    for i in 0..joined.len() {
-        let field = joined[i].0.fields[joined[i].1].clone()
-        for cell in field.cells {
-            let key = cell_text(cell)
-            if places.lookup(key) is .Some(at) {
-                if seen[at] == i { seen[at] = i + 1 }
-            } else {
-                places.insert(move key, keys.len())
-                keys.push(cell.clone())
-                seen.push(if i == 0 { 1 } else { 0 })
-            }
+priv fn join_by_field(tables: [frame.Table], name: str, mode: JoinMode, keep: bool) -> Vec<frame.Table> fails { Invalid } {
+    let sides: Vec<Side> = []
+    let others: Vec<frame.Table> = []
+    for table in tables {
+        if join_index(table, name) is .Some(column) {
+            sides.push(Side { table: table.clone(), column })
+        } else {
+            others.push(table.clone())
         }
     }
-    let kept = [at for at in 0..keys.len() if mode == .Outer || seen[at] == joined.len()]
-    kept.sort_by({ (a: u64, b: u64) -> std.Ordering => compare(keys[a], keys[b]) })
-    let first = joined[0].0.fields[joined[0].1].clone()
-    let fields: Vec<frame.Field> = [frame.Field.new(first.name, first.kind, [keys[at].clone() for at in kept])]
-    for pair in joined {
-        let rows: Map<str, u64> = Map.new()
-        let own = pair.0.fields[pair.1].clone()
-        for row in 0..own.cells.len() {
-            let key = cell_text(own.cells[row])
-            if !rows.contains(key) { rows.insert(move key, row) }
-        }
-        for i in 0..pair.0.fields.len() {
-            if i == pair.1 { continue }
-            let field = pair.0.fields[i].clone()
-            let cells: Vec<frame.Cell> = []
-            for at in kept {
-                cells.push(if rows.lookup(cell_text(keys[at])) is .Some(row) { field.cell(row) } else { .Null })
-            }
-            field.cells = cells
-            fields.push(field)
-        }
+    if sides.is_empty() { return if keep { others } else { [] } }
+    let hopeless = mode == .Inner && !keep && !others.is_empty()
+    let matches = if hopeless { [] } else { match_sides(sides, mode)? }
+    if mode == .Outer {
+        matches.sort_by({ (a: Match, b: Match) -> std.Ordering => compare(a.key, b.key) })
     }
-    [with_fields(joined[0].0, fields)]
+    let used = [side.table.clone() for side in sides]
+    let made: Vec<frame.Table> = [frame.Table.new(joined_source("joinByField", used), joined_fields(sides, matches))]
+    if keep { made.append_move(others) }
+    made
 }
 
 priv fn join_index(table: frame.Table, name: str) -> Option<u64> {
     if name.is_empty() { first_index(table, .Time) } else { index_of(table, name) }
 }
 
-priv fn labels_to_fields(tables: [frame.Table], mode: LabelsMode, value_label: str) -> Vec<frame.Table> {
-    let extracted: Vec<frame.Table> = []
-    for table in tables {
-        for field in table.fields {
-            if field.kind == .Time || field.labels.is_empty() { continue }
-            let made = if mode == .Rows { label_rows(table, field) } else { label_columns(table, field, value_label) }
-            extracted.push(made)
+priv fn match_sides(sides: [Side], mode: JoinMode) -> Vec<Match> fails { Invalid } {
+    let columns: u64 = 0
+    for side in sides { columns += side.table.fields.len() }
+    let matches: Vec<Match> = []
+    for s in 0..sides.len() {
+        let field = sides[s].table.fields[sides[s].column].clone()
+        if s == 0 {
+            for row in 0..field.cells.len() { matches.push(Match { key: field.cell(row), rows: [.Some(row)] }) }
+            check_size(matches.len(), columns)?
+            continue
         }
-    }
-    if extracted.is_empty() { return tables.to_vec() }
-    if mode == .Rows { extracted } else { merge(extracted) }
-}
-
-priv fn label_rows(table: frame.Table, field: frame.Field) -> frame.Table {
-    let names = [text_of(label.name) for label in field.labels.all()]
-    let values = [text_of(label.value) for label in field.labels.all()]
-    with_fields(table, [frame.Field.new("label", .Text, names), frame.Field.new("value", .Text, values)])
-}
-
-priv fn label_columns(table: frame.Table, field: frame.Field, value_label: str) -> frame.Table {
-    let fields: Vec<frame.Field> = []
-    if table.first_of(.Time) is .Some(times) { fields.push(times.clone()) }
-    for label in field.labels.all() {
-        if label.name == value_label { continue }
-        fields.push(frame.Field.new(label.name, .Text, Vec.filled(field.cells.len(), text_of(label.value))))
-    }
-    let name = field.labels.get(value_label) ?? field.name.clone()
-    fields.push(frame.Field.new(name, field.kind, field.cells))
-    with_fields(table, fields)
-}
-
-priv fn series_to_rows(tables: [frame.Table]) -> Vec<frame.Table> {
-    let times: Vec<frame.Cell> = []
-    let metrics: Vec<frame.Cell> = []
-    let values: Vec<frame.Cell> = []
-    for table in tables {
-        let .Some(time) = table.first_of(.Time) else { continue }
-        for field in table.fields {
-            if field.kind != .Number { continue }
-            for row in 0..time.cells.len() {
-                times.push(time.cells[row].clone())
-                metrics.push(text_of(field.title()))
-                values.push(field.cell(row))
+        let places = rows_by_key(field)
+        let next: Vec<Match> = []
+        let seen: Set<str> = Set.new()
+        for known in matches {
+            let key = cell_text(known.key)
+            let found: Vec<u64> = if known.key == .Null { [] } else { places.lookup(key) ?? [] }
+            let _ = seen.insert(key)
+            check_size(next.len() + found.len() + 1, columns)?
+            for row in found { next.push(extended(known, .Some(row))) }
+            if found.is_empty() && mode != .Inner { next.push(extended(known, .None)) }
+        }
+        if mode != .Inner {
+            for row in 0..field.cells.len() {
+                let key = field.cell(row)
+                if key != .Null && seen.contains(cell_text(key)) { continue }
+                check_size(next.len() + 1, columns)?
+                next.push(extended(Match { key, rows: Vec.filled<Option<u64>>(s, .None) }, .Some(row)))
             }
         }
+        matches = next
     }
-    let source = if tables.is_empty() { "" } else { tables[0].source.clone() }
-    let table = frame.Table.new(source, [
-        frame.Field.new(frame.TIME, .Time, times)
-        frame.Field.new("Metric", .Text, metrics)
-        frame.Field.new(frame.VALUE, .Number, values)
-    ])
-    [sort_by(table, SortKey { field: frame.TIME, descending: true })]
+    matches
+}
+
+priv fn extended(known: Match, row: Option<u64>) -> Match {
+    let rows = known.rows.clone()
+    rows.push(row)
+    Match { key: known.key.clone(), rows }
+}
+
+priv fn rows_by_key(field: frame.Field) -> Map<str, Vec<u64>> {
+    let places: Map<str, Vec<u64>> = Map.new()
+    for row in 0..field.cells.len() {
+        if field.cells[row] != .Null { places.push_entry(cell_text(field.cells[row]), row) }
+    }
+    places
+}
+
+priv fn joined_fields(sides: [Side], matches: [Match]) -> Vec<frame.Field> {
+    let keys = sides[0].table.fields[sides[0].column].clone()
+    keys.cells = [known.key.clone() for known in matches]
+    let fields: Vec<frame.Field> = [keys]
+    for s in 0..sides.len() {
+        for i in 0..sides[s].table.fields.len() {
+            if i == sides[s].column { continue }
+            let field = sides[s].table.fields[i].clone()
+            let cells: Vec<frame.Cell> = []
+            for known in matches { cells.push(if known.rows[s] is .Some(row) { field.cell(row) } else { .Null }) }
+            field.cells = cells
+            fields.push(field)
+        }
+    }
+    fields
 }

@@ -1,5 +1,8 @@
 namespace transform
 
+@derive(Copy, Eq, Show)
+pub enum Comparison { Greater, GreaterOrEqual, Lower, LowerOrEqual }
+
 @derive(Eq, Show)
 pub enum Test {
     IsNull
@@ -14,6 +17,8 @@ pub enum Test {
     Lower { value: f64 }
     LowerOrEqual { value: f64 }
     Between { low: f64, high: f64 }
+    Compared { comparison: Comparison, text: str }
+    Within { low: str, high: str }
 }
 
 @derive(Eq, Show)
@@ -22,50 +27,96 @@ pub struct RowCondition {
     pub test_is: Test
 }
 
+priv struct Ready {
+    column: u64
+    test_is: Test
+    matcher: Option<pattern.Pattern>
+}
+
 priv fn filter_by_source(tables: [frame.Table], text: str) -> Vec<frame.Table> fails { Invalid } {
     let wanted = compile("^(?:$text)$$")?
     [table.clone() for table in tables if wanted.is_match(table.source)]
 }
 
-priv fn filter_fields(tables: [frame.Table], text: str, names: Vec<str>) -> Vec<frame.Table> fails { Invalid } {
+priv fn filter_fields(
+    tables: [frame.Table], text: str, names: [str], name: str, scope: variable.Scope,
+) -> Vec<frame.Table> fails { Invalid } {
     let wanted = compile(text)?
+    let listed = names.to_vec()
+    if scope.find(name) is .Some(binding) { listed.append_move(binding.values.clone()) }
+    let keeps_time = names.is_empty() && !(text.is_empty() && listed.is_empty())
     let kept: Vec<frame.Table> = []
     for table in tables {
         let fields: Vec<frame.Field> = []
+        let matched = false
         for field in table.fields {
-            let matches = !text.is_empty() && wanted.is_match(field.title())
-            if matches || names.contains(field.name) || names.contains(field.title()) { fields.push(field.clone()) }
+            let found = !text.is_empty() && wanted.is_match(field.title())
+            let chosen = found || listed.contains(field.name) || listed.contains(field.title())
+            if chosen { matched = true }
+            if chosen || (keeps_time && field.kind == .Time) { fields.push(field.clone()) }
         }
-        if !fields.is_empty() { kept.push(with_fields(table, fields)) }
+        if matched { kept.push(with_fields(table, fields)) }
     }
     kept
 }
 
-priv fn filter_by_value(table: frame.Table, conditions: [RowCondition], all: bool, exclude: bool) -> frame.Table
-    fails { Invalid } {
-    let known: Vec<RowCondition> = [c.clone() for c in conditions if index_of(table, c.field).is_some()]
+priv fn filter_by_value(table: frame.Table, conditions: [RowCondition], all: bool, exclude: bool) -> frame.Table {
+    let known: Vec<Ready> = []
+    for condition in conditions {
+        let .Some(column) = index_of(table, condition.field) else { continue }
+        if prepared(condition.test_is, column, table.fields[column].kind) is .Some(ready) { known.push(ready) }
+    }
     if known.is_empty() { return table.clone() }
     let rows: Vec<u64> = []
     for row in 0..table.rows() {
         let held: u64 = 0
-        for condition in known {
-            let at = index_of(table, condition.field) ?? 0
-            if holds(condition.test_is, table.fields[at].cell(row))? { held += 1 }
-        }
+        for ready in known { if holds(ready, table.fields[ready.column].cell(row)) { held += 1 } }
         let matches = if all { held == known.len() } else { held > 0 }
         if matches != exclude { rows.push(row) }
     }
     table.pick_rows(rows)
 }
 
-priv fn holds(chosen: Test, cell: frame.Cell) -> bool fails { Invalid } {
+priv fn prepared(chosen: Test, column: u64, kind: frame.Kind) -> Option<Ready> {
+    let matcher: Option<pattern.Pattern> = .None
+    let test_is: Test = match chosen {
+        .Regex { pattern } => {
+            matcher = .Some(compile(pattern) catch { Invalid { .. } => return .None })
+            chosen.clone()
+        }
+        .Compared { comparison, text } => {
+            let .Some(value) = bound_of(text, kind) else { return .None }
+            match comparison {
+                .Greater => .Greater { value }
+                .GreaterOrEqual => .GreaterOrEqual { value }
+                .Lower => .Lower { value }
+                .LowerOrEqual => .LowerOrEqual { value }
+            }
+        }
+        .Within { low, high } => {
+            let .Some(least) = bound_of(low, kind) else { return .None }
+            let .Some(most) = bound_of(high, kind) else { return .None }
+            .Between { low: least, high: most }
+        }
+        _ => chosen.clone()
+    }
+    .Some(Ready { column, test_is, matcher })
+}
+
+priv fn bound_of(text: str, kind: frame.Kind) -> Option<f64> {
+    if kind == .Time { return to_time(text_of(text), "", window.Zone.utc()).as_number() }
+    let number = to_number(text_of(text)) ?? std.f64.NAN
+    if std.f64.is_nan(number) { .None } else { .Some(number) }
+}
+
+priv fn holds(ready: Ready, cell: frame.Cell) -> bool {
     let number = cell.as_number() ?? std.f64.NAN
-    match chosen {
+    match ready.test_is {
         .IsNull => cell == .Null
         .IsNotNull => cell != .Null
         .Equal { value } => equals(cell, value)
         .NotEqual { value } => !equals(cell, value)
-        .Regex { pattern } => compile(pattern)?.is_match(cell_text(cell))
+        .Regex { .. } => if ready.matcher is .Some(matcher) { matcher.is_match(cell_text(cell)) } else { false }
         .Contains { value } => contains(cell, value)
         .NotContains { value } => !contains(cell, value)
         .Greater { value } => number > value
@@ -73,12 +124,17 @@ priv fn holds(chosen: Test, cell: frame.Cell) -> bool fails { Invalid } {
         .Lower { value } => number < value
         .LowerOrEqual { value } => number <= value
         .Between { low, high } => number >= low && number <= high
+        .Compared { .. } | .Within { .. } => false
     }
 }
 
 priv fn equals(cell: frame.Cell, text: str) -> bool {
-    if cell is .Number { value } { return value == (std.num.parse_f64(text) ?? std.f64.NAN) }
-    cell != .Null && cell_text(cell) == text
+    match cell {
+        .Null => false
+        .Number { value } | .Sparkline { value: .Some(value), .. } => value == (std.num.parse_f64(text.trim()) ?? std.f64.NAN)
+        .Time { .. } => to_time(text_of(text), "", window.Zone.utc()) == cell
+        _ => cell_text(cell) == text
+    }
 }
 
 priv fn contains(cell: frame.Cell, text: str) -> bool {

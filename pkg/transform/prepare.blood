@@ -1,0 +1,123 @@
+namespace transform
+
+priv fn prepare_series(tables: [frame.Table], shape: SeriesShape) -> Vec<frame.Table> fails { Invalid } {
+    match shape {
+        .Wide => to_wide(tables)?
+        .Multi => {
+            let made: Vec<frame.Table> = []
+            for table in tables {
+                for series in split_series(table) { made.push(frame.Table.from_series(table.source, series)) }
+            }
+            made
+        }
+        .Long => to_long(tables)?
+    }
+}
+
+priv fn split_series(table: frame.Table) -> Vec<frame.Series> {
+    let .Some(time) = first_index(table, .Time) else { return [] }
+    let texts = [i for i in 0..table.fields.len() if table.fields[i].kind == .Text]
+    let all: Vec<frame.Series> = []
+    for rows in group_rows(table, texts) {
+        let part = sort_by(table.pick_rows(rows), SortKey { field: table.fields[time].name.clone(), descending: false })
+        let labels = frame.Labels.empty()
+        for i in texts { labels.set(table.fields[i].name, cell_text(table.fields[i].cell(rows[0]))) }
+        for series in move part.to_series() {
+            for label in labels.all() { series.labels.set(label.name, label.value) }
+            all.push(move series)
+        }
+    }
+    all
+}
+
+priv fn to_wide(tables: [frame.Table]) -> Vec<frame.Table> fails { Invalid } {
+    let columns: Vec<frame.Series> = []
+    let name = ""
+    for table in tables {
+        if name.is_empty() { if table.first_of(.Time) is .Some(time) { name = time.name.clone() } }
+        let numbers = table.fields.count({ field => field.kind == .Number })
+        let texts = [field.name.clone() for field in table.fields if field.kind == .Text]
+        for series in move split_series(table) {
+            if texts.len() == 1 && numbers == 1 {
+                series.name = series.labels.get(texts[0]) ?? ""
+                series.labels = series.labels.without(texts[0])
+            }
+            columns.push(move series)
+        }
+    }
+    if columns.is_empty() { return [] }
+    let places: Map<i64, u64> = Map.new()
+    let times: Vec<i64> = []
+    for series in columns {
+        for point in series.points { if !places.contains(point.at_ms) { places.insert(point.at_ms, 0); times.push(point.at_ms) } }
+    }
+    check_size(times.len(), columns.len() + 1)?
+    times.sort()
+    for i in 0..times.len() { places.insert(times[i], i) }
+    let fields: Vec<frame.Field> = [frame.Field.new(name, .Time, [frame.Cell.Time { ms } for ms in times])]
+    for series in columns {
+        let cells = Vec.filled<frame.Cell>(times.len(), .Null)
+        for point in series.points { cells[places.lookup(point.at_ms) ?? 0] = frame.Cell.of(point.value) }
+        let field = frame.Field.new(if series.name.is_empty() { frame.VALUE } else { series.name }, .Number, cells)
+        field.labels = series.labels.clone()
+        fields.push(field)
+    }
+    [frame.Table.new(tables[0].source, fields)]
+}
+
+priv fn to_long(tables: [frame.Table]) -> Vec<frame.Table> fails { Invalid } {
+    let parts: Vec<frame.Table> = []
+    for table in tables { parts.append_move(long_parts(table)) }
+    if parts.is_empty() { return [] }
+    let names: Vec<str> = []
+    let fields: Vec<frame.Field> = []
+    for kind in [frame.Kind.Time, .Text, .Truth, .Number] {
+        for part in parts {
+            for field in part.fields {
+                if field.kind != kind || names.contains(field.name) { continue }
+                names.push(field.name.clone())
+                fields.push(frame.Field.new(field.name, field.kind, []))
+            }
+        }
+    }
+    let total: u64 = 0
+    for part in parts {
+        let rows = part.rows()
+        total += rows
+        check_size(total, fields.len())?
+        for field in mut fields {
+            let at = part.fields.find_index({ own => own.name == field.name })
+            for row in 0..rows { field.cells.push(if at is .Some(own) { part.fields[own].cell(row) } else { .Null }) }
+        }
+    }
+    let whole = frame.Table.new(tables[0].source, fields)
+    if is_descending(whole.fields[0]) { whole = whole.pick_rows([whole.rows() - 1 - row for row in 0..whole.rows()]) }
+    [sort_by(whole, SortKey { field: names[0].clone(), descending: false })]
+}
+
+priv fn is_descending(field: frame.Field) -> bool {
+    if field.cells.is_empty() || field.cells[0] == field.cells[field.cells.len() - 1] { return false }
+    for row in 1..field.cells.len() { if compare(field.cells[row - 1], field.cells[row]) == .Less { return false } }
+    true
+}
+
+priv fn long_parts(table: frame.Table) -> Vec<frame.Table> {
+    let .Some(time) = table.first_of(.Time) else { return [] }
+    let parts: Vec<frame.Table> = []
+    let sets: Vec<frame.Labels> = []
+    for field in table.fields {
+        if field.kind != .Number { continue }
+        let at = sets.find_index({ known => known == field.labels }) ?? sets.len()
+        if at == sets.len() {
+            sets.push(field.labels.clone())
+            let fields: Vec<frame.Field> = [time.clone()]
+            for text in table.fields { if text.kind == .Text { fields.push(text.clone()) } }
+            for label in field.labels.all() {
+                fields.push(frame.Field.new(label.name, .Text, Vec.filled(time.cells.len(), text_of(label.value))))
+            }
+            parts.push(with_fields(table, fields))
+        }
+        parts[at].fields.push(frame.Field { labels: frame.Labels.empty(), ..field.clone() })
+    }
+    parts
+}

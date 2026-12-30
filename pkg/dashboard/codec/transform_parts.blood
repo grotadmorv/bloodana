@@ -1,0 +1,174 @@
+namespace dashboard
+
+impl Coded for transform.JoinMode {
+    fn blank() -> transform.JoinMode { .Inner }
+    fn code(x: transform.JoinMode, mut coder: Coder) -> transform.JoinMode fails { Unreadable } { coder.one_of(x, [.Inner, .Outer, .OuterTabular])? }
+}
+
+impl Coded for transform.LabelsMode {
+    fn blank() -> transform.LabelsMode { .Columns }
+    fn code(x: transform.LabelsMode, mut coder: Coder) -> transform.LabelsMode fails { Unreadable } { coder.one_of(x, [.Columns, .Rows])? }
+}
+
+impl Coded for transform.BinaryOperation {
+    fn blank() -> transform.BinaryOperation { .Add }
+    fn code(x: transform.BinaryOperation, mut coder: Coder) -> transform.BinaryOperation fails { Unreadable } { coder.one_of(x, [.Add, .Subtract, .Multiply, .Divide, .Remainder])? }
+}
+
+impl Coded for transform.UnaryOperation {
+    fn blank() -> transform.UnaryOperation { .Abs }
+    fn code(x: transform.UnaryOperation, mut coder: Coder) -> transform.UnaryOperation fails { Unreadable } { coder.one_of(x, [.Abs, .Exp, .Ln, .Floor, .Ceil])? }
+}
+
+impl Coded for transform.Alignment {
+    fn blank() -> transform.Alignment { .Trailing }
+    fn code(x: transform.Alignment, mut coder: Coder) -> transform.Alignment fails { Unreadable } { coder.one_of(x, [.Trailing, .Centered])? }
+}
+
+impl Coded for transform.SortKey {
+    fn blank() -> transform.SortKey { transform.SortKey { field: "", descending: false } }
+    fn code(x: transform.SortKey, mut coder: Coder) -> transform.SortKey fails { Unreadable } {
+        transform.SortKey {
+            field: coder.needed("field", x.field)?
+            descending: coder.field("descending", x.descending)?
+        }
+    }
+}
+
+impl Coded for transform.Rename {
+    fn blank() -> transform.Rename { transform.Rename { field: "", to: "" } }
+    fn code(x: transform.Rename, mut coder: Coder) -> transform.Rename fails { Unreadable } {
+        transform.Rename {
+            field: coder.needed("field", x.field)?
+            to: coder.needed("to", x.to)?
+        }
+    }
+}
+
+impl Coded for transform.Aggregate {
+    fn blank() -> transform.Aggregate { transform.Aggregate { field: "", calculations: [] } }
+    fn code(x: transform.Aggregate, mut coder: Coder) -> transform.Aggregate fails { Unreadable } {
+        transform.Aggregate {
+            field: coder.needed("field", x.field)?
+            calculations: coder.field("calculations", x.calculations)?
+        }
+    }
+}
+
+impl Coded for transform.Operand {
+    fn blank() -> transform.Operand { .Field { name: "" } }
+    fn code(x: transform.Operand, mut coder: Coder) -> transform.Operand fails { Unreadable } {
+        let all: Vec<transform.Operand> = [
+            .Field { name: "" }
+            .Constant { value: 0.0 }
+            .EveryNumber
+        ]
+        match coder.variant(x, all)? {
+            .Field { name } => .Field { name: coder.needed("name", name)? }
+            .Constant { value } => .Constant { value: coder.needed("value", value)? }
+            .EveryNumber => .EveryNumber
+        }
+    }
+}
+
+impl Coded for transform.CalculatedMode {
+    fn blank() -> transform.CalculatedMode { .ReduceRow { fields: [], calculation: .Total } }
+    fn code(x: transform.CalculatedMode, mut coder: Coder) -> transform.CalculatedMode fails { Unreadable } {
+        let all: Vec<transform.CalculatedMode> = [
+            .ReduceRow { fields: [], calculation: .Total }
+            .Binary { left: .Constant { value: 0.0 }, operation: .Add, right: .Constant { value: 0.0 } }
+            .Unary { field: "", operation: .Abs }
+            .Cumulative { field: "", calculation: .Total }
+            .Window { field: "", calculation: .Mean, size: 1, alignment: .Trailing }
+            .RowIndex { percentile: false }
+        ]
+        match coder.variant(x, all)? {
+            .ReduceRow { fields, calculation } => .ReduceRow {
+                fields: coder.needed("fields", fields)?
+                calculation: coder.needed("calculation", calculation)?
+            }
+            .Binary { left, operation, right } => .Binary {
+                left: coder.needed("left", left)?
+                operation: coder.needed("operation", operation)?
+                right: coder.needed("right", right)?
+            }
+            .Unary { field, operation } => .Unary {
+                field: coder.needed("field", field)?
+                operation: coder.needed("operation", operation)?
+            }
+            .Cumulative { field, calculation } => .Cumulative {
+                field: coder.needed("field", field)?
+                calculation: coder.needed("calculation", calculation)?
+            }
+            .Window { field, calculation, size, alignment } => .Window {
+                field: coder.needed("field", field)?
+                calculation: coder.needed("calculation", calculation)?
+                size: coder.needed("size", size)?
+                alignment: coder.needed("alignment", alignment)?
+            }
+            .RowIndex { percentile } => .RowIndex { percentile: coder.needed("percentile", percentile)? }
+        }
+    }
+}
+
+impl Coded for transform.Calculated {
+    fn blank() -> transform.Calculated { transform.Calculated { mode: .RowIndex { percentile: false }, alias: "", replace: false } }
+    fn code(x: transform.Calculated, mut coder: Coder) -> transform.Calculated fails { Unreadable } {
+        transform.Calculated {
+            mode: coder.needed("mode", x.mode)?
+            alias: coder.field("alias", x.alias)?
+            replace: coder.field("replace", x.replace)?
+        }
+    }
+}
+
+impl Coded for transform.Test {
+    fn blank() -> transform.Test { .IsNull }
+    fn code(x: transform.Test, mut coder: Coder) -> transform.Test fails { Unreadable } {
+        let all: Vec<transform.Test> = [
+            .IsNull
+            .IsNotNull
+            .Equal { value: "" }
+            .NotEqual { value: "" }
+            .Regex { pattern: "" }
+            .Contains { value: "" }
+            .NotContains { value: "" }
+            .Greater { value: 0.0 }
+            .GreaterOrEqual { value: 0.0 }
+            .Lower { value: 0.0 }
+            .LowerOrEqual { value: 0.0 }
+            .Between { low: 0.0, high: 0.0 }
+            .Compared { comparison: .Greater, text: "" }
+            .Within { low: "", high: "" }
+        ]
+        match coder.variant(x, all)? {
+            .IsNull => .IsNull
+            .IsNotNull => .IsNotNull
+            .Equal { value } => .Equal { value: coder.needed("value", value)? }
+            .NotEqual { value } => .NotEqual { value: coder.needed("value", value)? }
+            .Regex { pattern } => .Regex { pattern: coder.needed("pattern", pattern)? }
+            .Contains { value } => .Contains { value: coder.needed("value", value)? }
+            .NotContains { value } => .NotContains { value: coder.needed("value", value)? }
+            .Greater { value } => .Greater { value: coder.needed("value", value)? }
+            .GreaterOrEqual { value } => .GreaterOrEqual { value: coder.needed("value", value)? }
+            .Lower { value } => .Lower { value: coder.needed("value", value)? }
+            .LowerOrEqual { value } => .LowerOrEqual { value: coder.needed("value", value)? }
+            .Between { low, high } => .Between { low: coder.needed("low", low)?, high: coder.needed("high", high)? }
+            .Compared { comparison, text } => .Compared {
+                comparison: coder.needed("comparison", comparison)?
+                text: coder.needed("text", text)?
+            }
+            .Within { low, high } => .Within { low: coder.needed("low", low)?, high: coder.needed("high", high)? }
+        }
+    }
+}
+
+impl Coded for transform.RowCondition {
+    fn blank() -> transform.RowCondition { transform.RowCondition { field: "", test_is: .IsNotNull } }
+    fn code(x: transform.RowCondition, mut coder: Coder) -> transform.RowCondition fails { Unreadable } {
+        transform.RowCondition {
+            field: coder.needed("field", x.field)?
+            test_is: coder.needed("test_is", x.test_is)?
+        }
+    }
+}

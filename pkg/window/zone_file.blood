@@ -1,0 +1,79 @@
+namespace window
+
+priv const LARGEST_FILE: u64 = 1_048_576
+priv const HEADER: u64 = 44
+priv const MOST_KINDS: u64 = 256
+priv const LARGEST_OFFSET: i64 = 93_600
+
+@derive(Copy)
+priv struct Block {
+    times: u64
+    picks: u64
+    kinds: u64
+    names: u64
+    end: u64
+    changes: u64
+    kind_count: u64
+    name_bytes: u64
+}
+
+pub fn Zone.parse(name: str, bytes: [u8]) -> Zone fails { std.Malformed } {
+    if bytes.len() > LARGEST_FILE { fail std.Malformed { at: LARGEST_FILE } }
+    let first = read_block(bytes, 0, 4)?
+    if bytes[4] == 0 { return read_zone(name, bytes, first, 4)? }
+    let second = read_block(bytes, first.end, 8)?
+    let zone = read_zone(name, bytes, second, 8)?
+    zone.season = read_footer(bytes, second.end)?
+    zone
+}
+
+priv fn read_block(bytes: [u8], start: u64, time_size: u64) -> Block fails { std.Malformed } {
+    if bytes.len() < start + HEADER { fail std.Malformed { at: bytes.len() } }
+    if std.bytes.load_u32_be(bytes, start) != 0x545a_6966 { fail std.Malformed { at: start } }
+    let counts = [std.bytes.load_u32_be(bytes, start + 20 + i * 4).to_u64() for i in 0..6]
+    let (utc_flags, standard_flags, leaps) = (counts[0], counts[1], counts[2])
+    let (changes, kind_count, name_bytes) = (counts[3], counts[4], counts[5])
+    if leaps != 0 || kind_count == 0 || kind_count > MOST_KINDS || name_bytes == 0 { fail std.Malformed { at: start + 20 } }
+    let times = start + HEADER
+    let picks = times + changes * time_size
+    let kinds = picks + changes
+    let names = kinds + kind_count * 6
+    let end = names + name_bytes + standard_flags + utc_flags
+    if end > bytes.len() { fail std.Malformed { at: bytes.len() } }
+    Block { times, picks, kinds, names, end, changes, kind_count, name_bytes }
+}
+
+priv fn read_zone(name: str, bytes: [u8], block: Block, time_size: u64) -> Zone fails { std.Malformed } {
+    let offsets: Vec<Offset> = []
+    for i in 0..block.kind_count { offsets.push(read_offset(bytes, block, i)?) }
+    let changes: Vec<Change> = []
+    for i in 0..block.changes {
+        let at = block.times + i * time_size
+        let at_s = if time_size == 4 { std.bytes.load_i32_be(bytes, at).to_i64() } else { std.bytes.load_i64_be(bytes, at) }
+        if i > 0 && at_s <= changes[i - 1].at_s { fail std.Malformed { at } }
+        let pick = bytes[block.picks + i].to_u64()
+        if pick >= offsets.len() { fail std.Malformed { at: block.picks + i } }
+        changes.push(Change { at_s, offset: offsets[pick].clone() })
+    }
+    Zone { name: name.clone(), first: offsets[0].clone(), changes, season: .None }
+}
+
+priv fn read_offset(bytes: [u8], block: Block, index: u64) -> Offset fails { std.Malformed } {
+    let at = block.kinds + index * 6
+    let seconds = std.bytes.load_i32_be(bytes, at).to_i64()
+    if seconds < -LARGEST_OFFSET || seconds > LARGEST_OFFSET { fail std.Malformed { at } }
+    let end = block.names + block.name_bytes
+    let start = block.names + bytes[at + 5].to_u64()
+    let stop = start
+    while stop < end && bytes[stop] != 0 { stop += 1 }
+    if stop >= end || stop - start > 32 { fail std.Malformed { at: at + 5 } }
+    Offset { seconds, short: std.text.from_utf8_slice(bytes[start..stop])? }
+}
+
+priv fn read_footer(bytes: [u8], start: u64) -> Option<Season> fails { std.Malformed } {
+    let last = bytes.len()
+    if last < start + 2 || bytes[start] != 10 || bytes[last - 1] != 10 { fail std.Malformed { at: start } }
+    if last == start + 2 { return .None }
+    if last - start > 256 { fail std.Malformed { at: start } }
+    .Some(read_season(std.text.from_utf8_slice(bytes[start + 1..last - 1])?)?)
+}

@@ -1,0 +1,58 @@
+namespace transform
+
+test "documented lookup finds places by code only" {
+    let source = from("A", [texts_field("Location", ["AL", "AK", "Arizona", "Somewhere"]), numbers_field("Values", [0.0, 10.0, 5.0, 5.0])])
+    let made = Transform.LookupFields { field: "Location", gazetteer: .States }.apply([source])?[0].clone()
+    assert [field.name.clone() for field in made.fields] == ["Location", "ID", "Name", "Lng", "Lat", "Values"]
+    assert [cell_text(cell) for cell in made.fields[2].cells] == ["Alabama", "Alaska", "", ""]
+    assert Gazetteer.Countries.places().lookup("FRA") == Gazetteer.Countries.places().lookup("FR")
+    let airport = Gazetteer.Airports.places().lookup("CDG")
+    assert airport is .Some(place) && place.latitude > 49.0 && place.latitude < 49.1
+}
+
+test "geometry text goes both ways" {
+    for text in ["POINT(2.5 48)", "LINESTRING(0 0,1 1)", "POLYGON((0 0,1 0,1 1,0 0),(0.1 0.1,0.2 0.1,0.2 0.2,0.1 0.1))"] {
+        assert Geometry.parse(text) is .Some(geometry) && geometry.text() == text
+    }
+    for text in ["", "POINT", "POINT()", "POINT(1)", "POINT(1 95)", "POINT(1 nan)", "POLYGON()", "POLYGON(())", ")(", "CIRCLE(1 2)", "é(1 2)"] {
+        assert Geometry.parse(text).is_none()
+    }
+}
+
+priv fn cities() -> frame.Table {
+    from("A", [numbers_field("lat", [48.8566, 51.5074]), numbers_field("lng", [2.3522, -0.1278]), texts_field("hash", ["u09tvw0f6s", "gcpvj0duq5"])])
+}
+
+priv fn first_number(chosen: Transform, tables: [frame.Table]) -> f64 fails { Invalid } {
+    let made = chosen.apply(tables)?[0].clone()
+    made.fields[made.fields.len() - 1].numbers()[0] ?? std.f64.NAN
+}
+
+test "heading, distance and area" {
+    let gap = first_number(.Spatial { action: .Distance { from: .Auto, to: .None } }, [cities()])?
+    assert std.f64.abs(gap - 343_556.0) < 200.0
+    let turn = first_number(.Spatial { action: .Heading { from: .Auto, to: .None } }, [cities()])?
+    assert std.f64.abs(turn - 330.0) < 1.0
+    let hash = Location.Geohash { field: "hash" }
+    assert first_number(.Spatial { action: .Distance { from: .Auto, to: .Some(hash) } }, [cities()])? < 100.0
+    let square = from("A", [texts_field("wkt", ["POLYGON((0 0,1 0,1 1,0 1,0 0))"])])
+    let area = first_number(.Spatial { action: .Area { location: .Auto } }, [square])?
+    assert std.f64.abs(area - 12_364_000_000.0) < 10_000_000.0
+}
+
+test "prepare, line builder and as line" {
+    let made = Transform.Spatial { action: .Prepare { location: .Coordinates { latitude: "lat", longitude: "lng" } } }.apply([cities()])?
+    assert made[0].fields[3].name == GEOMETRY && made[0].fields[3].cell(0) == text_of("POINT(2.3522 48.8566)")
+    let line = Transform.Spatial { action: .AsLine { location: .Auto } }.apply(made)?
+    assert line[0].rows() == 1 && line[0].fields[0].cell(0) == text_of("LINESTRING(2.3522 48.8566,-0.1278 51.5074)")
+    let places = from("A", [texts_field("start", ["FR", "zz"]), texts_field("stop", ["DE", "FR"])])
+    let built = Transform.Spatial { action: .LineBuilder {
+        from: .Lookup { field: "start", gazetteer: .Countries }, to: .Lookup { field: "stop", gazetteer: .Countries }
+    } }.apply([places])?
+    assert cell_text(built[0].fields[2].cell(0)).starts_with("LINESTRING(") && built[0].fields[2].cell(1) == .Null
+}
+
+test "geohashes" {
+    assert point_of_geohash("ezs42") is .Some(point) && std.f64.abs(point.latitude - 42.605) < 0.01 && std.f64.abs(point.longitude + 5.603) < 0.01
+    for text in ["", "a", "é", "0123456789012345678901234"] { assert point_of_geohash(text).is_none() }
+}

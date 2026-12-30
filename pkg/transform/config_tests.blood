@@ -1,0 +1,74 @@
+namespace transform
+
+test "documented config from query results" {
+    let data = from("A", [times_field([27, 29]), numbers_field("Value", [10.0, 30.0])])
+    let limits = from("B", [times_field([27, 29]), numbers_field("Value", [100.0, 100.0])])
+    let chosen = Transform.ConfigFromQuery {
+        source: "B", target: .OfKind { kind: .Number }, mappings: [ConfigMapping { field: "Value", use_as: .Max }]
+    }
+    let made = chosen.apply([data.clone(), limits])?
+    assert made.len() == 1 && made[0].fields[1].cells == data.fields[1].cells
+    assert made[0].fields[1].config.lookup("max") == .Some("100")
+    assert made[0].fields[0].config.is_empty()
+}
+
+test "documented value mappings" {
+    let config = from("B", [texts_field("Value", ["L", "M", "H"]), texts_field("Text", ["Low", "Medium", "High"]), texts_field("Color", ["blue", "green", "red"])])
+    let mappings: Vec<ConfigMapping> = [
+        ConfigMapping { field: "Value", use_as: .MappingValue, select: .Every }
+        ConfigMapping { field: "Text", use_as: .MappingText, select: .Every }
+        ConfigMapping { field: "Color", use_as: .MappingColor, select: .Every }
+    ]
+    let made = Transform.ConfigFromQuery { source: "B", target: .Every, mappings }.apply([from("A", [texts_field("x", ["L"])]), config])?
+    let first = r#"{"value":"L","text":"Low","color":"blue"}"#
+    assert (made[0].fields[0].config.lookup("mappings") ?? "").starts_with("[$first,")
+}
+
+test "settings are found by name and thresholds are ordered" {
+    let config = from("B", [
+        numbers_field("min", [1.0]), texts_field("Unit", ["bytes"]), numbers_field("threshold", [90.0, 80.0]), texts_field("tint", ["red", "blue"])
+    ])
+    let mappings: Vec<ConfigMapping> = [
+        ConfigMapping { field: "threshold", use_as: .Threshold, select: .Every }
+        ConfigMapping { field: "tint", use_as: .ThresholdColor, select: .Every }
+    ]
+    let settings = config_of(config, mappings)
+    assert settings.lookup("min") == .Some("1") && settings.lookup("unit") == .Some("bytes")
+    assert settings.lookup("threshold_steps") == .Some("80:blue,90:red")
+    assert threshold_steps([number_of(1.0), number_of(2.0)], []) == "1:orange,2:red"
+}
+
+test "documented rows to fields with a max" {
+    let source = from("A", [texts_field("Name", ["ServerA", "ServerB"]), numbers_field("Value", [10.0, 20.0]), numbers_field("Max", [100.0, 200.0])])
+    let made = Transform.RowsToFields { name: "", value: "" }.apply([source.clone()])?
+    assert show(made[0]) == "ServerA|ServerB\n10|20"
+    assert [field.config.lookup("max") ?? "" for field in made[0].fields] == ["100", "200"]
+    assert made[0].fields[0].labels.is_empty()
+    let turned = from("A", [source.fields[2].clone(), source.fields[0].clone(), source.fields[1].clone()])
+    assert Transform.RowsToFields { name: "", value: "" }.apply([turned])? == made
+    let mapped = Transform.RowsToFields { name: "", value: "", mappings: [ConfigMapping { field: "Max", use_as: .FieldValue }, ConfigMapping { field: "Value", use_as: .Ignored }] }
+    assert run_one(mapped, [source])? == "ServerA|ServerB\n100|200"
+}
+
+test "documented group to nested tables" {
+    let chosen = Transform.GroupToNested { keys: ["Server"], aggregates: [Aggregate { field: "Temp", calculations: [.Mean] }] }
+    let made = chosen.apply([servers()])?[0].clone()
+    assert [field.name.clone() for field in made.fields] == ["Server", "Temp (mean)", ""]
+    let .Nested { table } = made.fields[2].cell(0) else { fail Invalid { reason: "no nested table" } }
+    assert show(table) == "Status\nShutdown\nOK\nOK"
+    assert made.fields[2].config.lookup("nested_headers") == .Some("on")
+    assert made.fields[2].config.lookup("nested_expanded") == .Some("off")
+}
+
+test "time series become one table of sparklines per query" {
+    let made = Transform.SeriesToTable { calculations: [TrendCalculation { source: "A", calculation: .Max }] }.apply([
+        labelled_series("A", "Temp", "x", [3.0, 1.0]), labelled_series("A", "Temp", "y", [5.0, 9.0]), labelled_series("B", "Temp", "x", [7.0, 8.0])
+    ])?
+    assert made.len() == 2 && show(made[0]) == "cluster|job|what|Trend #A\nx|J1|Temp|3\ny|J1|Temp|9"
+    assert made[1].fields[3].name == "Trend #B" && made[1].fields[3].numbers() == [.Some(8.0)]
+    let .Sparkline { points, .. } = made[0].fields[3].cell(0) else { fail Invalid { reason: "no sparkline" } }
+    assert points.len() == 2
+    let sorted = Transform.SortBy { key: SortKey { field: "Trend #A", descending: true } }.apply([made[0].clone()])?
+    assert sorted[0].fields[0].cell(0) == text_of("y")
+    assert Transform.Merge.apply(made)?[0].rows() == 2
+}

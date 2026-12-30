@@ -5,5 +5,7 @@ Package {
     deps: [
         Dep { name: "frame" }
         Dep { name: "pattern" }
+        Dep { name: "variable" }
+        Dep { name: "window" }
     ]
 }

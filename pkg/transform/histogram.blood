@@ -1,0 +1,61 @@
+namespace transform
+
+priv const MOST_BUCKETS: f64 = 10_000.0
+
+priv fn histogram(tables: [frame.Table], size: Option<f64>, offset: f64, combine: bool) -> Vec<frame.Table> fails { Invalid } {
+    let names: Vec<str> = []
+    let samples: Vec<Vec<f64>> = []
+    for table in tables {
+        for field in table.fields {
+            if field.kind != .Number { continue }
+            let numbers: Vec<f64> = []
+            for value in field.numbers() { if value is .Some(x) { if std.f64.is_finite(x) { numbers.push(x) } } }
+            if combine && !samples.is_empty() {
+                for x in numbers { samples[0].push(x) }
+            } else {
+                names.push(if combine { "Count" } else { field.title() })
+                samples.push(numbers)
+            }
+        }
+    }
+    let (low, high) = bounds(samples)
+    if low > high { return [] }
+    let width = size ?? natural_size(high - low)
+    if !(width > 0.0) || !std.f64.is_finite(offset) { fail Invalid { reason: "a bucket needs a size above zero" } }
+    let first = std.f64.floor((low - offset) / width)
+    let last = std.f64.floor((high - offset) / width)
+    if last - first > MOST_BUCKETS { fail Invalid { reason: "the bucket size makes too many buckets" } }
+    let buckets = (last - first).to_u64() + 1
+    let starts = [number_of((first + i.to_f64()) * width + offset) for i in 0..buckets]
+    let ends = [number_of((first + i.to_f64() + 1.0) * width + offset) for i in 0..buckets]
+    let fields: Vec<frame.Field> = [frame.Field.new("xMin", .Number, starts), frame.Field.new("xMax", .Number, ends)]
+    for i in 0..samples.len() {
+        let counts = Vec.filled<u64>(buckets, 0)
+        for x in samples[i] {
+            let at = (std.f64.floor((x - offset) / width) - first).to_u64()
+            counts[at] += 1
+        }
+        fields.push(frame.Field.new(names[i], .Number, [number_of(count.to_f64()) for count in counts]))
+    }
+    [frame.Table.new(if tables.is_empty() { "" } else { tables[0].source }, fields)]
+}
+
+priv fn bounds(samples: [Vec<f64>]) -> (f64, f64) {
+    let low = std.f64.INFINITY
+    let high = std.f64.NEG_INFINITY
+    for numbers in samples {
+        for x in numbers {
+            low = std.f64.min(low, x)
+            high = std.f64.max(high, x)
+        }
+    }
+    (low, high)
+}
+
+priv fn natural_size(span: f64) -> f64 {
+    if span <= 0.0 { return 1.0 }
+    let raw = span / 30.0
+    let power = std.f64.pow(10.0, std.f64.floor(std.f64.log10(raw)))
+    for factor in [1.0f64, 2.0, 5.0, 10.0] { if factor * power >= raw { return factor * power } }
+    raw
+}

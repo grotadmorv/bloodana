@@ -106,7 +106,7 @@ test "reduce to rows or in place" {
 
 test "transpose and rows to fields" {
     let source = table([texts_field("env", ["prod", "dev"]), numbers_field("January", [1.0, 3.0]), numbers_field("February", [2.0, 4.0])])
-    assert run_one(.Transpose, [source])? == "Field|prod|dev\nJanuary|1|3\nFebruary|2|4"
+    assert run_one(.Transpose {}, [source])? == "Field|prod|dev\nJanuary|1|3\nFebruary|2|4"
     let people = table([texts_field("Name", ["A", "B"]), texts_field("DataCenter", ["US", "EU"]), numbers_field("Value", [100.0, 200.0])])
     let made = Transform.RowsToFields { name: "", value: "" }.apply([people])?
     assert made[0].fields.len() == 2 && made[0].fields[1].cell(0) == number_of(200.0)
@@ -130,12 +130,20 @@ test "filter by value" {
     assert kept(.FilterByValue { conditions: [low, ok], all: false, exclude: false })? == 7
 }
 
+priv fn passes(chosen: Test, cell: frame.Cell) -> bool {
+    if prepared(chosen, 0, kind_of([cell.clone()])) is .Some(ready) { holds(ready, cell) } else { false }
+}
+
 test "each condition" {
-    assert holds(.IsNull, .Null)? && holds(.IsNotNull, text_of("a"))?
-    assert holds(.Equal { value: "5" }, number_of(5.0))? && holds(.NotEqual { value: "5" }, number_of(6.0))?
-    assert holds(.Between { low: 1.0, high: 3.0 }, number_of(3.0))? && !holds(.Greater { value: 1.0 }, .Null)?
-    assert holds(.Regex { pattern: "^a.c$$" }, text_of("abc"))?
-    assert (try holds(.Regex { pattern: "(" }, text_of("abc"))).is_err()
+    assert passes(.IsNull, .Null) && passes(.IsNotNull, text_of("a"))
+    assert passes(.Equal { value: "5" }, number_of(5.0)) && passes(.NotEqual { value: "5" }, number_of(6.0))
+    assert passes(.Between { low: 1.0, high: 3.0 }, number_of(3.0)) && !passes(.Greater { value: 1.0 }, .Null)
+    assert passes(.Regex { pattern: "^a.c$$" }, text_of("abc"))
+    assert passes(.Compared { comparison: .LowerOrEqual, text: "5" }, number_of(5.0))
+    assert passes(.Within { low: "1970-01-01T00:00:01Z", high: "2000" }, .Time { ms: 1_500 })
+    assert passes(.Equal { value: "1970-01-01T00:00:01Z" }, .Time { ms: 1_000 })
+    assert prepared(.Regex { pattern: "(" }, 0, .Text).is_none()
+    assert prepared(.Compared { comparison: .Lower, text: "" }, 0, .Number).is_none()
 }
 
 priv fn last(move mode: CalculatedMode) -> str {
@@ -199,7 +207,7 @@ test "a trendline finds the line" {
 
 test "an empty input stays harmless" {
     let empty = frame.Table.new("A", [])
-    for chosen in [Transform.Merge, .Concatenate, .SeriesToRows, .Transpose, .Limit { rows: 3 }] {
+    for chosen in [Transform.Merge, .Concatenate, .SeriesToRows, .Transpose {}, .Limit { rows: 3 }] {
         assert (try chosen.apply([])).is_ok()
         assert (try chosen.apply([empty.clone()])).is_ok()
     }

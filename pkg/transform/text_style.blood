@@ -1,0 +1,39 @@
+namespace transform
+
+@derive(Copy, Eq, Show)
+pub enum TextStyle { Upper, Lower, Sentence, Title, Pascal, Camel, Snake, Kebab, Trim, Substring { start: u64, end: u64 } }
+
+priv fn styled(text: str, style: TextStyle) -> str {
+    match style {
+        .Upper => std.text.upper(text)
+        .Lower => std.text.lower(text)
+        .Sentence => with_first(text, true)
+        .Title => std.text.join([with_first(word, true) for word in text.split(" ")], " ")
+        .Pascal => std.text.join([with_first(word, true) for word in words_of(text)], "")
+        .Camel => with_first(std.text.join([with_first(word, true) for word in words_of(text)], ""), false)
+        .Snake => std.text.lower(std.text.join(words_of(text), "_"))
+        .Kebab => std.text.lower(std.text.join(words_of(text), "-"))
+        .Trim => text.trim()
+        .Substring { start, end } => characters(text, start, end)
+    }
+}
+
+priv fn words_of(text: str) -> Vec<str> { [word.clone() for word in text.split(" ") if !word.is_empty()] }
+
+priv fn with_first(text: str, upper: bool) -> str {
+    if text.is_empty() { return "" }
+    let first: u64 = 1
+    while !text.is_char_boundary(first) { first += 1 }
+    let head = text[0..first].clone()
+    "${if upper { std.text.upper(head) } else { std.text.lower(head) }}${text[first..text.len()]}"
+}
+
+priv fn characters(text: str, start: u64, end: u64) -> str {
+    let out = ""
+    let index: u64 = 0
+    for character in text.chars() {
+        if index >= start && index < end { out.push_char(character) }
+        index += 1
+    }
+    out
+}

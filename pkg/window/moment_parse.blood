@@ -1,0 +1,153 @@
+namespace window
+
+priv struct Draft {
+    text: str
+    at: u64
+    year: i64
+    month: i64
+    day: i64
+    year_day: Option<i64>
+    hour: i64
+    minute: i64
+    second: i64
+    ms: i64
+    afternoon: Option<bool>
+    offset_s: Option<i64>
+    instant: Option<i64>
+}
+
+pub fn parse_moment(text: str, format: str, zone: Zone) -> i64 fails { std.Malformed } {
+    let draft = Draft {
+        text: text.trim(), at: 0, year: 1970, month: 1, day: 1, year_day: .None, hour: 0, minute: 0, second: 0, ms: 0
+        afternoon: .None, offset_s: .None, instant: .None
+    }
+    for piece in pieces_of(format) {
+        match piece {
+            .Token { name } => read_token(mut draft, name)?
+            .Literal { text: skipped } => if draft.text[draft.at..draft.text.len()].starts_with(skipped) { draft.at += skipped.len() }
+        }
+    }
+    finish(draft, zone)?
+}
+
+priv fn finish(draft: Draft, zone: Zone) -> i64 fails { std.Malformed } {
+    if draft.instant is .Some(ms) { return ms }
+    if draft.month < 1 || draft.month > 12 { return refuse(draft)? }
+    let month = std.time.Month(draft.month.to_u8())
+    if draft.day < 1 || draft.day > std.time.days_in_month(draft.year.to_i32(), month).to_i64() { return refuse(draft)? }
+    if draft.minute > 59 || draft.second > 59 { return refuse(draft)? }
+    let hour = match draft.afternoon {
+        .None => draft.hour
+        .Some(late) => {
+            if draft.hour < 1 || draft.hour > 12 { return refuse(draft)? }
+            draft.hour % 12 + (if late { 12 } else { 0 })
+        }
+    }
+    if hour > 24 || (hour == 24 && draft.minute + draft.second + draft.ms > 0) { return refuse(draft)? }
+    let first = std.time.Date { year: draft.year.to_i32(), month, day: std.time.Day(draft.day.to_u8()) }
+    let days = std.time.days_from_civil(first)
+    if draft.year_day is .Some(day) {
+        if day < 1 || day > (if std.time.is_leap(draft.year.to_i32()) { 366 } else { 365 }) { return refuse(draft)? }
+        days = first_day(draft.year) + day - 1
+    }
+    let local = days * DAY + hour * HOUR + draft.minute * MINUTE + draft.second * SECOND + draft.ms
+    if draft.offset_s is .Some(offset) { local - offset * SECOND } else { zone.instant_of(local) }
+}
+
+priv fn refuse(draft: Draft) -> i64 fails { std.Malformed } { fail std.Malformed { at: draft.at } }
+
+priv fn read_token(mut draft: Draft, name: str) fails { std.Malformed } {
+    match name {
+        "YYYY" | "Y" | "GGGG" | "gggg" => draft.year = read_digits(mut draft, 4)?
+        "YY" | "GG" | "gg" => {
+            let short = read_digits(mut draft, 2)?
+            draft.year = short + (if short > 68 { 1900 } else { 2000 })
+        }
+        "MMMM" | "MMM" => draft.month = read_word(mut draft, MONTHS)? + 1
+        "MM" | "Mo" | "M" => draft.month = read_digits(mut draft, 2)?
+        "Q" | "Qo" => {
+            let quarter = read_digits(mut draft, 1)?
+            if quarter < 1 || quarter > 4 { fail std.Malformed { at: draft.at } }
+            draft.month = quarter * 3 - 2
+        }
+        "DDDD" | "DDDo" | "DDD" => draft.year_day = .Some(read_digits(mut draft, 3)?)
+        "DD" | "Do" | "D" => draft.day = read_digits(mut draft, 2)?
+        "dddd" | "ddd" | "dd" => { let _ = read_word(mut draft, WEEKDAYS)? }
+        "HH" | "H" | "hh" | "h" => draft.hour = read_digits(mut draft, 2)?
+        "kk" | "k" => draft.hour = read_digits(mut draft, 2)? % 24
+        "mm" | "m" => draft.minute = read_digits(mut draft, 2)?
+        "ss" | "s" => draft.second = read_digits(mut draft, 2)?
+        "A" | "a" => {
+            let half = letters_at(mut draft)
+            let lower = std.text.lower(half)
+            if !lower.starts_with("a") && !lower.starts_with("p") { fail std.Malformed { at: draft.at } }
+            draft.afternoon = .Some(lower.starts_with("p"))
+        }
+        "Z" | "ZZ" => draft.offset_s = .Some(read_offset_text(mut draft)?)
+        "X" | "x" => draft.instant = .Some(read_epoch(mut draft, if name == "X" { 1_000.0 } else { 1.0 })?)
+        "z" | "zz" => { let _ = letters_at(mut draft) }
+        _ => {
+            if !name.starts_with("S") { fail std.Malformed { at: draft.at } }
+            let start = draft.at
+            let value = read_digits(mut draft, 9)?
+            draft.ms = (value.to_f64() / std.f64.pow(10.0, (draft.at - start).to_f64()) * 1_000.0 + 0.000_001).to_i64()
+        }
+    }
+    if name.ends_with("o") { let _ = letters_at(mut draft) }
+}
+
+priv fn read_digits(mut draft: Draft, most: u64) -> i64 fails { std.Malformed } {
+    while draft.at < draft.text.len() && !std.text.is_ascii_alnum(draft.text.byte(draft.at)) { draft.at += 1 }
+    let start = draft.at
+    let value: i64 = 0
+    while draft.at < draft.text.len() && draft.at - start < most && std.text.is_ascii_digit(draft.text.byte(draft.at)) {
+        value = value * 10 + (draft.text.byte(draft.at) - 48).to_i64()
+        draft.at += 1
+    }
+    if draft.at == start { fail std.Malformed { at: start } }
+    value
+}
+
+priv fn letters_at(mut draft: Draft) -> str {
+    while draft.at < draft.text.len() && draft.text.byte(draft.at) == 32 { draft.at += 1 }
+    let start = draft.at
+    while draft.at < draft.text.len() && std.text.is_ascii_alpha(draft.text.byte(draft.at)) { draft.at += 1 }
+    draft.text[start..draft.at].clone()
+}
+
+priv fn read_word(mut draft: Draft, words: [str]) -> i64 fails { std.Malformed } {
+    let found = std.text.lower(letters_at(mut draft))
+    for i in 0..words.len() {
+        if found.len() >= 2 && std.text.lower(words[i]).starts_with(found) { return i.to_i64() }
+    }
+    fail std.Malformed { at: draft.at }
+}
+
+priv fn read_offset_text(mut draft: Draft) -> i64 fails { std.Malformed } {
+    while draft.at < draft.text.len() && draft.text.byte(draft.at) == 32 { draft.at += 1 }
+    if draft.at >= draft.text.len() { fail std.Malformed { at: draft.at } }
+    let sign = draft.text.byte(draft.at)
+    if sign == 90 || sign == 122 {
+        draft.at += 1
+        return 0
+    }
+    if sign != 43 && sign != 45 { fail std.Malformed { at: draft.at } }
+    let hours = read_digits(mut draft, 2)?
+    let minutes = read_digits(mut draft, 2)?
+    if hours > 24 || minutes > 59 { fail std.Malformed { at: draft.at } }
+    let seconds = hours * 3_600 + minutes * 60
+    if sign == 45 { -seconds } else { seconds }
+}
+
+priv fn read_epoch(mut draft: Draft, scale: f64) -> i64 fails { std.Malformed } {
+    let start = draft.at
+    while draft.at < draft.text.len() {
+        let byte = draft.text.byte(draft.at)
+        if !std.text.is_ascii_digit(byte) && byte != 46 && !(byte == 45 && draft.at == start) { break }
+        draft.at += 1
+    }
+    let value = std.num.parse_f64(draft.text[start..draft.at]) catch { _ => fail std.Malformed { at: start } }
+    let ms = std.f64.round(value * scale)
+    if ms < EARLIEST.to_f64() || ms > FARTHEST.to_f64() { fail std.Malformed { at: start } }
+    ms.to_i64()
+}

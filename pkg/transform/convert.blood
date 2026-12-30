@@ -1,0 +1,102 @@
+namespace transform
+
+priv fn convert(table: frame.Table, name: str, kind: frame.Kind, format: str, zone: window.Zone) -> frame.Table {
+    convert_with(table, name, kind) { cell => convert_cell(cell, kind, format, zone) }
+}
+
+priv fn convert_to_enum(table: frame.Table, name: str, names: Vec<str>) -> frame.Table {
+    convert_with(table, name, .Text) { cell => enum_cell(cell, names) }
+}
+
+priv fn convert_to_json(table: frame.Table, name: str) -> frame.Table {
+    let made = convert_with(table, name, .Text) { cell => json_cell(cell) }
+    for field in mut made.fields { if is_named(field, name) { field.kind = kind_of(field.cells) } }
+    made
+}
+
+priv fn format_text(table: frame.Table, name: str, style: TextStyle) -> frame.Table {
+    convert_with(table, name, .Text) { cell =>
+        if cell is .Text { value } { text_of(styled(value, style)) } else { convert_cell(cell, .Text, "", window.Zone.utc()) }
+    }
+}
+
+priv fn format_time(table: frame.Table, name: str, format: str, zone: window.Zone) -> frame.Table {
+    convert_with(table, name, .Text) { cell =>
+        if to_time(cell, "", zone) is .Time { ms } { text_of(window.show_moment(ms, format, zone)) } else { .Null }
+    }
+}
+
+priv fn convert_with(table: frame.Table, name: str, kind: frame.Kind, change: frame.Cell -> frame.Cell) -> frame.Table {
+    let fields = table.fields.clone()
+    for field in mut fields {
+        if !is_named(field, name) { continue }
+        field.cells = [change(cell) for cell in field.cells.clone()]
+        field.kind = kind
+    }
+    with_fields(table, fields)
+}
+
+priv fn is_named(field: frame.Field, name: str) -> bool { field.name == name || field.title() == name }
+
+priv fn convert_cell(cell: frame.Cell, kind: frame.Kind, format: str, zone: window.Zone) -> frame.Cell {
+    if cell == .Null { return .Null }
+    match kind {
+        .Number => frame.Cell.of(to_number(cell))
+        .Text => text_of(cell_text(cell))
+        .Truth => match std.text.lower(cell_text(cell).trim()) {
+            "false" | "0" | "" => .Truth { value: false }
+            "true" => .Truth { value: true }
+            _ => if to_number(cell).is_some() { .Truth { value: true } } else { .Null }
+        }
+        .Time => to_time(cell, format, zone)
+    }
+}
+
+priv fn to_number(cell: frame.Cell) -> Option<f64> {
+    if cell is .Text { value } {
+        let number = std.num.parse_f64(value.trim()) catch { std.Malformed { .. } => return .None }
+        return .Some(number)
+    }
+    cell.as_number()
+}
+
+priv fn to_time(cell: frame.Cell, format: str, zone: window.Zone) -> frame.Cell {
+    if cell is .Time { .. } { return cell.clone() }
+    if !format.is_empty() { return moment_cell(cell_text(cell), format, zone) }
+    if to_number(cell) is .Some(number) { return time_cell(number) }
+    let .Text { value } = cell else { return .Null }
+    let text = value.trim()
+    if (try std.time.parse_rfc3339(text)) is .Ok(time) { return .Time { ms: time.ns / 1_000_000 } }
+    for guess in ["YYYY-MM-DDTHH:mm:ss.SSS", "YYYY-MM-DD HH:mm:ss.SSS", "YYYY-MM-DDTHH:mm:ss", "YYYY-MM-DD HH:mm:ss"
+        "YYYY-MM-DD HH:mm", "YYYY-MM-DD"] {
+        let made = moment_cell(text, guess, zone)
+        if made != .Null { return made }
+    }
+    .Null
+}
+
+priv fn time_cell(ms: f64) -> frame.Cell {
+    if !std.f64.is_finite(ms) || !window.is_in_calendar(ms.to_i64()) { return .Null }
+    .Time { ms: ms.to_i64() }
+}
+
+priv fn moment_cell(text: str, format: str, zone: window.Zone) -> frame.Cell {
+    let ms = window.parse_moment(text, format, zone) catch { std.Malformed { .. } => return .Null }
+    .Time { ms }
+}
+
+priv fn enum_cell(cell: frame.Cell, names: Vec<str>) -> frame.Cell {
+    if cell == .Null { return .Null }
+    if cell is .Number { value } {
+        let at = value.to_u64()
+        if value >= 0.0 && at.to_f64() == value && at < names.len() { return text_of(names[at]) }
+    }
+    let text = cell_text(cell)
+    if names.is_empty() || names.contains(text) { text_of(text) } else { .Null }
+}
+
+priv fn json_cell(cell: frame.Cell) -> frame.Cell {
+    if cell == .Null { return .Null }
+    let value = std.json.decode<std.json.Value>(cell_text(cell)) catch { std.json.Bad { .. } => return .Null }
+    from_json(value)
+}

@@ -1,0 +1,149 @@
+namespace transform
+
+pub const GEOMETRY: str = "Geometry"
+
+@derive(Eq, Show)
+pub enum Location {
+    Auto
+    Coordinates { latitude: str, longitude: str }
+    Geohash { field: str }
+    Lookup { field: str, gazetteer: Gazetteer }
+}
+
+@derive(Eq, Show)
+pub enum SpatialAction {
+    Prepare { location: Location }
+    Heading { from: Location, to: Option<Location> }
+    Distance { from: Location, to: Option<Location> }
+    Area { location: Location }
+    AsLine { location: Location }
+    LineBuilder { from: Location, to: Location }
+}
+
+priv fn apply_spatial(table: frame.Table, action: SpatialAction) -> frame.Table {
+    match action {
+        .Prepare { location } => {
+            with_added(table, GEOMETRY, .Text, [geometry_cell(shape) for shape in geometries(table, location)])
+        }
+        .Heading { from, to } => measured(table, "Heading", "degree", between(table, from, to, false))
+        .Distance { from, to } => measured(table, "Distance", "lengthm", between(table, from, to, true))
+        .Area { location } => {
+            let areas: Vec<frame.Cell> = []
+            for shape in geometries(table, location) {
+                areas.push(if shape is .Some(geometry) { number_of(area_of(geometry)) } else { .Null })
+            }
+            measured(table, "Area", "areaM2", areas)
+        }
+        .AsLine { location } => {
+            let points: Vec<Spherical> = []
+            for point in points_at(table, location) { if point is .Some(at) { points.push(at) } }
+            let cells: Vec<frame.Cell> = if points.len() < 2 { [] } else { [text_of(Geometry.Line { points }.text())] }
+            with_fields(table, [frame.Field.new(GEOMETRY, .Text, cells)])
+        }
+        .LineBuilder { from, to } => {
+            let starts = points_at(table, from)
+            let ends = points_at(table, to)
+            let lines: Vec<frame.Cell> = []
+            for row in 0..table.rows() {
+                let .Some(start) = starts[row] else { lines.push(.Null); continue }
+                let .Some(end) = ends[row] else { lines.push(.Null); continue }
+                lines.push(text_of(Geometry.Line { points: [start, end] }.text()))
+            }
+            with_added(table, GEOMETRY, .Text, lines)
+        }
+    }
+}
+
+priv fn measured(table: frame.Table, name: str, unit: str, cells: [frame.Cell]) -> frame.Table {
+    let made = with_added(table, name, .Number, cells)
+    made.fields[made.fields.len() - 1].config.insert("unit", unit.clone())
+    made
+}
+
+priv fn with_added(table: frame.Table, name: str, kind: frame.Kind, cells: [frame.Cell]) -> frame.Table {
+    let fields = [field.clone() for field in table.fields if field.name != name]
+    fields.push(frame.Field.new(name, kind, cells))
+    with_fields(table, fields)
+}
+
+priv fn geometry_cell(shape: Option<Geometry>) -> frame.Cell {
+    if shape is .Some(geometry) { text_of(geometry.text()) } else { .Null }
+}
+
+priv fn between(table: frame.Table, from: Location, to: Option<Location>, far: bool) -> Vec<frame.Cell> {
+    let starts = points_at(table, from)
+    let ends = if to is .Some(end) { points_at(table, end) } else { next_points(starts) }
+    let cells: Vec<frame.Cell> = []
+    for row in 0..starts.len() {
+        let .Some(start) = starts[row] else { cells.push(.Null); continue }
+        let .Some(end) = ends[row] else { cells.push(.Null); continue }
+        cells.push(number_of(if far { distance_between(start, end) } else { heading_between(start, end) }))
+    }
+    cells
+}
+
+priv fn next_points(points: [Option<Spherical>]) -> Vec<Option<Spherical>> {
+    [if row + 1 < points.len() { points[row + 1] } else { .None } for row in 0..points.len()]
+}
+
+priv fn points_at(table: frame.Table, location: Location) -> Vec<Option<Spherical>> {
+    [if shape is .Some(geometry) { first_point(geometry) } else { .None } for shape in geometries(table, location)]
+}
+
+priv fn geometries(table: frame.Table, location: Location) -> Vec<Option<Geometry>> {
+    let rows = table.rows()
+    match location {
+        .Auto => automatic(table)
+        .Coordinates { latitude, longitude } => {
+            let .Some(up) = index_of(table, latitude) else { return Vec.filled<Option<Geometry>>(rows, .None) }
+            let .Some(across) = index_of(table, longitude) else { return Vec.filled<Option<Geometry>>(rows, .None) }
+            [point_shape(table.fields[across].cell(row), table.fields[up].cell(row)) for row in 0..rows]
+        }
+        .Geohash { field } => {
+            let .Some(at) = index_of(table, field) else { return Vec.filled<Option<Geometry>>(rows, .None) }
+            [shape_from(point_of_geohash(cell_text(table.fields[at].cell(row)).trim())) for row in 0..rows]
+        }
+        .Lookup { field, gazetteer } => {
+            let .Some(at) = index_of(table, field) else { return Vec.filled<Option<Geometry>>(rows, .None) }
+            let places = gazetteer.places()
+            let shapes: Vec<Option<Geometry>> = []
+            for row in 0..rows {
+                let found = place_in(places, table.fields[at].cell(row))
+                shapes.push(if found is .Some(place) { shape_from(spherical(place.longitude, place.latitude)) } else { .None })
+            }
+            shapes
+        }
+    }
+}
+
+priv fn automatic(table: frame.Table) -> Vec<Option<Geometry>> {
+    if known_field(table, ["geometry", "geom", "wkt"]) is .Some(name) {
+        let field = table.field(name) ?? frame.Field.new("", .Text, [])
+        return [Geometry.parse(cell_text(field.cell(row))) for row in 0..table.rows()]
+    }
+    if known_field(table, ["latitude", "lat"]) is .Some(latitude) {
+        if known_field(table, ["longitude", "lng", "lon", "long"]) is .Some(longitude) {
+            return geometries(table, .Coordinates { latitude, longitude })
+        }
+    }
+    if known_field(table, ["geohash"]) is .Some(field) { return geometries(table, .Geohash { field }) }
+    if known_field(table, ["airport"]) is .Some(field) { return geometries(table, .Lookup { field, gazetteer: .Airports }) }
+    if known_field(table, ["state"]) is .Some(field) { return geometries(table, .Lookup { field, gazetteer: .States }) }
+    if known_field(table, ["country", "lookup", "location"]) is .Some(field) {
+        return geometries(table, .Lookup { field, gazetteer: .Countries })
+    }
+    Vec.filled<Option<Geometry>>(table.rows(), .None)
+}
+
+priv fn known_field(table: frame.Table, names: [str]) -> Option<str> {
+    for name in names { for field in table.fields { if std.text.lower(field.name) == name { return .Some(field.name.clone()) } } }
+    .None
+}
+
+priv fn point_shape(longitude: frame.Cell, latitude: frame.Cell) -> Option<Geometry> {
+    let .Some(across) = to_number(longitude) else { return .None }
+    let .Some(up) = to_number(latitude) else { return .None }
+    shape_from(spherical(across, up))
+}
+
+priv fn shape_from(point: Option<Spherical>) -> Option<Geometry> { if point is .Some(at) { .Some(.Point { at }) } else { .None } }

@@ -1,6 +1,7 @@
 namespace window
 
 priv const LONGEST_COUNT: u64 = 1_200
+priv const EARLIEST: i64 = -62_135_596_800_000
 priv const FARTHEST: i64 = 253_402_300_799_999
 
 @derive(Copy, Eq, Show)
@@ -21,6 +22,8 @@ priv fn Unit.from_name(name: str) -> Option<Unit> {
         _ => .None
     }
 }
+
+pub fn is_in_calendar(ms: i64) -> bool { ms >= EARLIEST && ms <= FARTHEST }
 
 pub fn parse_instant(text: str, now_ms: i64, edge: Edge) -> i64 fails { std.Malformed } {
     let trimmed = text.trim()

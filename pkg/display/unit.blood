@@ -1,0 +1,135 @@
+namespace display
+
+@derive(Copy, Eq, Show)
+priv enum Scale { Plain, Short, Decimal, Binary, Time { ms: f64 }, Percent { factor: f64 }, Instant }
+
+@derive(Eq, Show)
+pub struct Unit {
+    pub id: str
+    pub label: str
+    priv scale: Scale
+    priv prefix: str
+    priv suffix: str
+}
+
+priv const DAY_MS: f64 = 86_400_000.0
+
+pub fn Unit.all() -> Vec<Unit> {
+    [
+        unit("none", "Number", .Plain, "", "")
+        unit("short", "Short number", .Short, "", "")
+        unit("percent", "Percent (0-100)", .Percent { factor: 1.0 }, "", "%")
+        unit("percentunit", "Percent (0.0-1.0)", .Percent { factor: 100.0 }, "", "%")
+        unit("bytes", "Bytes (IEC)", .Binary, "", "B")
+        unit("decbytes", "Bytes (SI)", .Decimal, "", "B")
+        unit("bits", "Bits (IEC)", .Binary, "", "b")
+        unit("decbits", "Bits (SI)", .Decimal, "", "b")
+        unit("binBps", "Bytes per second (IEC)", .Binary, "", "B/s")
+        unit("Bps", "Bytes per second (SI)", .Decimal, "", "B/s")
+        unit("bps", "Bits per second (SI)", .Decimal, "", "b/s")
+        unit("hertz", "Hertz", .Decimal, "", "Hz")
+        unit("ns", "Nanoseconds", .Time { ms: 0.000001 }, "", "")
+        unit("µs", "Microseconds", .Time { ms: 0.001 }, "", "")
+        unit("ms", "Milliseconds", .Time { ms: 1.0 }, "", "")
+        unit("s", "Seconds", .Time { ms: 1_000.0 }, "", "")
+        unit("m", "Minutes", .Time { ms: 60_000.0 }, "", "")
+        unit("h", "Hours", .Time { ms: 3_600_000.0 }, "", "")
+        unit("d", "Days", .Time { ms: DAY_MS }, "", "")
+        unit("reqps", "Requests per second", .Short, "", " req/s")
+        unit("ops", "Operations per second", .Short, "", " ops/s")
+        unit("rps", "Reads per second", .Short, "", " rd/s")
+        unit("wps", "Writes per second", .Short, "", " wr/s")
+        unit("cps", "Counts per second", .Short, "", " c/s")
+        unit("celsius", "Celsius", .Plain, "", " °C")
+        unit("fahrenheit", "Fahrenheit", .Plain, "", " °F")
+        unit("watt", "Watt", .Decimal, "", "W")
+        unit("volt", "Volt", .Decimal, "", "V")
+        unit("currencyEUR", "Euro", .Short, "€", "")
+        unit("currencyUSD", "Dollar", .Short, "$$", "")
+        unit("currencyGBP", "Pound", .Short, "£", "")
+        unit("dateTimeAsIso", "Date and time", .Instant, "", "")
+    ]
+}
+
+pub fn Unit.find(id: str) -> Unit {
+    for known in Unit.all() { if known.id == id { return known.clone() } }
+    let custom = if id.starts_with("suffix:") { id[7..id.len()].clone() } else { id.clone() }
+    if custom.is_empty() { return unit("none", "Number", .Plain, "", "") }
+    unit(id, custom, .Plain, "", " $custom")
+}
+
+pub fn Unit.show(chosen: Unit, value: f64, decimals: Option<u8>) -> str {
+    if std.f64.is_nan(value) { return "NaN" }
+    if std.f64.is_infinite(value) { return if value > 0.0 { "∞" } else { "-∞" } }
+    let (scaled, step) = match chosen.scale {
+        .Plain => (value, "")
+        .Percent { factor } => (value * factor, "")
+        .Short => climb(value, 1000.0, ["", " K", " Mil", " Bil", " Tri", " Quadr"])
+        .Decimal => climb(value, 1000.0, [" ", " k", " M", " G", " T", " P"])
+        .Binary => climb(value, 1024.0, [" ", " Ki", " Mi", " Gi", " Ti", " Pi"])
+        .Time { ms } => show_time(value * ms)
+        .Instant => return show_instant(value)
+    }
+    "${chosen.prefix}${show_number(scaled, decimals)}$step${chosen.suffix}"
+}
+
+pub fn show_number(value: f64, decimals: Option<u8>) -> str {
+    let places = std.num.min(decimals ?? natural_decimals(value), 15)
+    let text = ""
+    std.text.push_f64(mut text, value, places)
+    if decimals.is_some() || !text.contains(".") { return positive_zero(text) }
+    let end = text.len()
+    while text.byte(end - 1) == 48 { end -= 1 }
+    if text.byte(end - 1) == 46 { end -= 1 }
+    positive_zero(text[0..end].clone())
+}
+
+priv fn unit(id: str, label: str, scale: Scale, prefix: str, suffix: str) -> Unit {
+    Unit { id: id.clone(), label: label.clone(), scale, prefix: prefix.clone(), suffix: suffix.clone() }
+}
+
+priv fn positive_zero(text: str) -> str {
+    if !text.starts_with("-") { return text.clone() }
+    for at in 1..text.len() {
+        if text.byte(at) != 48 && text.byte(at) != 46 { return text.clone() }
+    }
+    text[1..text.len()].clone()
+}
+
+priv fn natural_decimals(value: f64) -> u8 {
+    let size = std.f64.abs(value)
+    if size == 0.0 || size >= 100.0 { return if size > 0.0 && size < 1000.0 { 1 } else { 0 } }
+    if size >= 1.0 { return 2 }
+    if size >= 0.1 { return 3 }
+    if size >= 0.001 { 5 } else { 9 }
+}
+
+priv fn climb(value: f64, base: f64, steps: [str]) -> (f64, str) {
+    let scaled = value
+    let at: u64 = 0
+    while std.f64.abs(scaled) >= base && at + 1 < steps.len() {
+        scaled = scaled / base
+        at += 1
+    }
+    (scaled, steps[at].clone())
+}
+
+priv fn show_time(ms: f64) -> (f64, str) {
+    let size = std.f64.abs(ms)
+    if size == 0.0 { return (0.0, " s") }
+    if size < 0.001 { return (ms * 1_000_000.0, " ns") }
+    if size < 1.0 { return (ms * 1_000.0, " µs") }
+    if size < 1_000.0 { return (ms, " ms") }
+    if size < 60_000.0 { return (ms / 1_000.0, " s") }
+    if size < 3_600_000.0 { return (ms / 60_000.0, " mins") }
+    if size < DAY_MS { return (ms / 3_600_000.0, " hours") }
+    if size < DAY_MS * 7.0 { return (ms / DAY_MS, " days") }
+    if size < DAY_MS * 365.0 { return (ms / DAY_MS / 7.0, " weeks") }
+    (ms / DAY_MS / 365.0, " years")
+}
+
+priv fn show_instant(ms: f64) -> str {
+    if ms < 0.0 || ms > 9_000_000_000_000.0 { return show_number(ms, .None) }
+    let time = std.time.Timestamp { ns: ms.to_i64() * 1_000_000 }
+    std.time.format_civil(std.time.utc(time), "%Y-%m-%d %H:%M:%S")
+}

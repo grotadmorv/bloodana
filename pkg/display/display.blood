@@ -1,0 +1,41 @@
+namespace display
+
+@derive(Eq, Show)
+pub struct Style {
+    pub unit: str = "none"
+    pub decimals: Option<u8> = .None
+    pub low: Option<f64> = .None
+    pub high: Option<f64> = .None
+    pub no_value: str = "-"
+    pub thresholds: Thresholds
+    pub mappings: Vec<Mapping> = []
+}
+
+@derive(Eq, Show)
+pub struct Shown {
+    pub text: str
+    pub color: Color
+}
+
+pub fn Style.plain() -> Style { Style { thresholds: Thresholds.none() } }
+
+pub fn Style.show(style: Style, cell: frame.Cell, low: f64, high: f64) -> Shown {
+    let color = match cell {
+        .Number { value } => style.thresholds.color_at(value, style.low ?? low, style.high ?? high)
+        _ => style.thresholds.base
+    }
+    let mapping = find_mapping(style.mappings, cell)
+    if mapping is .Some(found) {
+        let text = replaced_text(found, cell) ?? format(style, cell)
+        return Shown { text, color: found.color ?? color }
+    }
+    Shown { text: format(style, cell), color }
+}
+
+priv fn format(style: Style, cell: frame.Cell) -> str {
+    match cell {
+        .Number { value } => Unit.find(style.unit).show(value, style.decimals)
+        .Null => style.no_value.clone()
+        .Text { .. } | .Truth { .. } | .Time { .. } => plain_text(cell)
+    }
+}

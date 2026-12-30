@@ -1,0 +1,63 @@
+namespace display
+
+@derive(Copy, Eq, Show)
+pub enum Color { Red, Orange, Yellow, Green, Blue, Purple, Gray, White }
+
+pub fn Color.all() -> Vec<Color> { [.Red, .Orange, .Yellow, .Green, .Blue, .Purple, .Gray, .White] }
+
+pub fn Color.name(color: Color) -> str {
+    match color {
+        .Red => "red"
+        .Orange => "orange"
+        .Yellow => "yellow"
+        .Green => "green"
+        .Blue => "blue"
+        .Purple => "purple"
+        .Gray => "gray"
+        .White => "white"
+    }
+}
+
+pub fn Color.from_name(name: str) -> Option<Color> {
+    for color in Color.all() { if color.name() == name { return .Some(color) } }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum ThresholdMode { Absolute, Percentage }
+
+@derive(Copy, Eq, Show)
+pub struct Step {
+    pub start: f64
+    pub color: Color
+}
+
+@derive(Eq, Show)
+pub struct Thresholds {
+    pub mode: ThresholdMode
+    pub base: Color
+    pub steps: Vec<Step>
+}
+
+pub fn Thresholds.none() -> Thresholds { Thresholds { mode: .Absolute, base: .Green, steps: [] } }
+
+pub fn Thresholds.color_at(thresholds: Thresholds, value: f64, low: f64, high: f64) -> Color {
+    let compared = match thresholds.mode {
+        .Absolute => value
+        .Percentage => share_of(value, low, high) * 100.0
+    }
+    let color = thresholds.base
+    let reached = -std.f64.INFINITY
+    for step in thresholds.steps {
+        if compared >= step.start && step.start >= reached {
+            color = step.color
+            reached = step.start
+        }
+    }
+    color
+}
+
+pub fn share_of(value: f64, low: f64, high: f64) -> f64 {
+    if high <= low || std.f64.is_nan(value) { return 0.0 }
+    std.f64.min(std.f64.max((value - low) / (high - low), 0.0), 1.0)
+}

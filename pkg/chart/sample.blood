@@ -26,7 +26,7 @@ priv fn push_extremes(mut kept: Vec<u64>, rows: [u64], ys: [Option<f64>]) {
     for row in wanted { if kept.is_empty() || kept[kept.len() - 1] < row { kept.push(row) } }
 }
 
-priv const UNSEEN: f64 = 0.35
+priv const UNSEEN: f64 = 0.5
 
 priv fn thinned(spots: [Spot]) -> Vec<Spot> {
     if spots.len() < 3 { return spots.to_vec() }

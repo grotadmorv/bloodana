@@ -32,8 +32,9 @@ priv fn sample_config() -> source.Config {
 }
 
 pub layer House = {
-    std.sys.Clock.Live, std.sys.Random.Live, access.Store.Memory, ConnectionsInMemory, WatchingInMemory
-    dashboard.Store.Memory, source.Gateway.Sample, Zones.OnlyUtc, LocalSite
+    std.sys.Clock.Live, std.sys.Random.Live, access.Store.Memory, ConnectionsInMemory, watch.AlertStore.Memory, watch.Board.Kept
+    window.Zones.Missing, NoOutsideZones, Sent
+    dashboard.Store.Memory, source.Gateway.Sample, LocalSite
 }
 
 pub layer LocalSite: http.App needs { Reach } {
@@ -121,4 +122,12 @@ priv fn agree(caller: Caller, path: str) -> http.Response needs { http.App } {
     let asked = send(caller, path, [])
     if asked.status != 200 || !body_of(asked).contains("Are you sure?") { return asked }
     send(caller, path, [("sure", "yes")])
+}
+
+pub layer NoOutsideZones: template.Zones { fn offset(_zone: str, _at_ms: i64) -> Option<template.Offset> { .None } }
+
+pub layer Sent: contact.Sender {
+    fn send(delivery: contact.Delivery) fails { contact.Failure } {
+        if delivery.integration.setting("url").contains("broken") { fail contact.Failure { reason: "nobody answers", retryable: false } }
+    }
 }

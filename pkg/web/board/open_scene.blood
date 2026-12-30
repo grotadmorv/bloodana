@@ -1,6 +1,6 @@
 namespace web
 
-priv fn open_scene(visit: Visit, board: dashboard.Dashboard) -> dashboard.Scene needs { dashboard.Store, source.Gateway, Zones } {
+priv fn open_scene(visit: Visit, board: dashboard.Dashboard) -> dashboard.Scene needs { dashboard.Store, source.Gateway, window.Zones } {
     let shown = guarded(visit, board)
     let asked = dashboard.Address.empty()
     for pair in visit.query {
@@ -10,7 +10,7 @@ priv fn open_scene(visit: Visit, board: dashboard.Dashboard) -> dashboard.Scene 
     shown.open(asked, dashboard.Store.library_panels() ?? [], visit.now_ms)
 }
 
-priv fn guarded(visit: Visit, board: dashboard.Dashboard) -> dashboard.Dashboard needs { Zones } {
+priv fn guarded(visit: Visit, board: dashboard.Dashboard) -> dashboard.Dashboard needs { window.Zones } {
     let safe = board.clone()
     safe.offset_minutes = board_minutes(visit, board)
     let flipped = visit.asked("rows").split(",")
@@ -29,7 +29,7 @@ priv fn open_tile(visit: Visit, scene: dashboard.Scene) -> dashboard.Tile fails 
     tile
 }
 
-priv fn blank_scene(visit: Visit) -> dashboard.Scene needs { dashboard.Store, source.Gateway, Zones } {
+priv fn blank_scene(visit: Visit) -> dashboard.Scene needs { dashboard.Store, source.Gateway, window.Zones } {
     open_scene(visit, dashboard.Dashboard { from: "now-1h", ..dashboard.Dashboard.new("", "") })
 }
 

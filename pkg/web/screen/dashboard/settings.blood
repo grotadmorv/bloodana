@@ -5,7 +5,7 @@ priv fn dashboard_settings(visit: Visit) -> http.Response needs { dashboard.Stor
     settings_page(visit, 200, board, visit.asked("tab"), "", board.version)
 }
 
-priv fn save_settings(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway, Zones } fails { Problem } {
+priv fn save_settings(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway, window.Zones } fails { Problem } {
     let board = open_board(visit, .Edit)?
     let tab = visit.sent("tab")
     let based_on = std.num.parse_u64(visit.sent("based_on")) ?? 0
@@ -61,9 +61,9 @@ priv fn read_general(visit: Visit, mut board: dashboard.Dashboard) {
     board.editable = is_on(form, "editable")
 }
 
-priv fn general_trouble(board: dashboard.Dashboard, now_ms: i64) -> str needs { Zones } {
+priv fn general_trouble(board: dashboard.Dashboard, now_ms: i64) -> str needs { window.Zones } {
     if board.title.is_empty() { return "a dashboard needs a title" }
-    if !board.zone.is_empty() && Zones.find(board.zone).is_none() { return "this time zone is not known" }
+    if !board.zone.is_empty() && window.Zones.find(board.zone).is_none() { return "this time zone is not known" }
     if (try dashboard.read_range(board.from, board.to, now_ms, board.offset_minutes)).is_err() { return "the time range cannot be read" }
     ""
 }

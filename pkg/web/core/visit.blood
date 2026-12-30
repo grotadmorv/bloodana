@@ -24,6 +24,7 @@ pub struct Visit {
     screen: i64
     offset_minutes: i64
     zone: str
+    site_url: str
 }
 
 priv fn person_of(who: access.Visit) -> Person {

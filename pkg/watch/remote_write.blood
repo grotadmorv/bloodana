@@ -4,7 +4,7 @@ priv const WRITE_PATH: str = "/api/v1/write"
 priv const LONGEST_LITERAL: u64 = 65_536
 priv const PATIENCE: http.ClientTimeout = http.ClientTimeout { connect_ms: 5_000, headers_ms: 10_000, total_ms: 15_000, idle_ms: 10_000 }
 
-pub service Targets { fn configs() -> Vec<source.Config> }
+pub shareable service Targets { fn configs() -> Vec<source.Config> }
 
 pub layer Recorder.RemoteWrite: Recorder needs { http.Client, Targets } {
     fn write(samples: [alerting.Sample]) fails { contact.Failure } {

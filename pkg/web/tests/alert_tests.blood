@@ -1,0 +1,121 @@
+namespace web
+
+priv const HOOK: str = "https://hooks.example.com/T0/hook-secret"
+
+priv fn slack(name: str, url: str) -> Vec<(str, str)> {
+    [("was", ""), ("i", "1"), ("name", name.clone()), ("i0.uid", "one"), ("i0.kind", "slack"), ("i0.s.url", url.clone()), ("i0.resolved", "on"), ("step", "save")]
+}
+
+test "a contact point keeps its secret out of every page" {
+    provide { House } {
+        let boss = admin()?
+        assert goes_to(send(boss, "/alerts/contacts", slack("Team", HOOK))).starts_with("/alerts/contacts")
+        assert watch.Board.read().setup.contact("Team").is_some()
+        for path in ["/alerts", "/alerts/contacts", "/alerts/contacts/Team", "/alerts/policies", "/alerts/new"] {
+            let text = body_of(see(boss, path))
+            assert "$path ${text.contains("hook-secret")}" == "$path false"
+        }
+        let again = slack("Team", "")
+        again.push(("i0.s.recipient", "#ops"))
+        for pair in mut again { if pair.0 == "was" { pair.1 = "Team" } }
+        assert send(boss, "/alerts/contacts", again).status == 303
+        let point = watch.Board.read().setup.contact("Team") ?? contact.Point { name: "", integrations: [] }
+        assert point.integrations[0].setting("url") == HOOK
+        assert point.integrations[0].setting("recipient") == "#ops"
+        assert send(boss, "/alerts/contacts", slack("Team", HOOK)).status == 400
+        assert send(boss, "/alerts/contacts", slack("", HOOK)).status == 400
+        assert goes_to(agree(boss, "/alerts/contacts/Team/delete")).starts_with("/alerts/contacts")
+        assert watch.Board.read().setup.contact("Team").is_none()
+        assert agree(boss, "/alerts/contacts/Default%20email/delete").status == 400
+    }
+}
+
+test "a test message says whether it left" {
+    provide { House } {
+        let boss = admin()?
+        for item in [(HOOK, "Test message sent"), ("https://broken.example.com/x", "Nobody answers")] {
+            let form = [if pair.0 == "step" { ("step", "test") } else { pair.clone() } for pair in slack("Team", item.0)]
+            let answer = send(boss, "/alerts/contacts", form)
+            assert answer.status == 200
+            assert body_of(answer).contains(item.1)
+        }
+        assert watch.Board.read().setup.contact("Team").is_none()
+    }
+}
+
+priv fn rule_form(step: str) -> Vec<(str, str)> {
+    [
+        ("name", "Too hot"), ("folder", ""), ("group", "house"), ("every", "1m"), ("pending", "0"), ("look_back", "5m"), ("condition", "C"), ("q", "3")
+        ("q0.ref", "A"), ("q0.kind", "query"), ("q0.source", "main"), ("q0.text", "speed"), ("q1.ref", "B"), ("q1.kind", "reduce"), ("q1.input", "A"), ("q1.reducer", "last")
+        ("q2.ref", "C"), ("q2.kind", "threshold"), ("q2.input", "B"), ("q2.test", "above"), ("q2.limit", "10"), ("labels", "team=web"), ("summary", "It is hot")
+        ("board", "one"), ("panel", "1"), ("step", step.clone())
+    ]
+}
+
+test "a rule is previewed, saved, checked, paused, silenced and deleted" {
+    provide { House, watch.Recorder.Missing } {
+        put_board("one")?
+        let boss = admin()?
+        let shown = send(boss, "/alerts/rules", rule_form("preview"))
+        assert shown.status == 200
+        assert body_of(shown).contains("Would fire")
+        assert goes_to(send(boss, "/alerts/rules", rule_form("save"))).starts_with("/alerts")
+        let rule = watch.Board.read().setup.rules()[0]
+        assert rule.name == "Too hot"
+        assert (rule.annotations.get(alerting.PANEL_ID) ?? "") == "1"
+        assert rule.queries[0].from_ms == 300_000
+        watch.evaluate("http://localhost:3000")
+        assert body_of(see(boss, "/alerts")).contains("Firing")
+        assert body_of(see(boss, "/")).contains("Too hot")
+        assert body_of(see(boss, "/alerts/rules/${rule.uid}")).contains("team=web")
+        assert body_of(see(boss, "/alerts/history")).contains("Too hot")
+        assert goes_to(send(boss, "/alerts/rules/${rule.uid}/pause", [])).starts_with("/alerts")
+        assert watch.Board.read().setup.rules()[0].paused
+        assert goes_to(agree(boss, "/alerts/rules/${rule.uid}/delete")).starts_with("/alerts")
+        assert watch.Board.read().setup.rules().is_empty()
+    }
+}
+
+test "a rule that cannot work is refused with its reason" {
+    provide { House } {
+        let boss = admin()?
+        for bad in [("name", ""), ("group", ""), ("condition", "Z"), ("every", "1s"), ("pending", "soon"), ("q2.input", "Y")] {
+            let form = [if pair.0 == bad.0 { bad.clone() } else { pair.clone() } for pair in rule_form("save")]
+            assert "${bad.0} ${send(boss, "/alerts/rules", form).status}" == "${bad.0} 400"
+        }
+        assert watch.Board.read().setup.rules().is_empty()
+    }
+}
+
+test "silences come from the links of the messages" {
+    provide { House } {
+        let boss = admin()?
+        assert goes_to(see(boss, "/alerting/silence/new?alertmanager=grafana&matchers=team%3Dweb%2Cname%3Da")) == "/alerts/silences?match=team%3Dweb%0Aname%3Da"
+        assert goes_to(see(boss, "/alerting/abc/edit")) == "/alerts/rules/abc"
+        assert goes_to(see(boss, "/alerting/list")) == "/alerts"
+        assert goes_to(send(boss, "/alerts/silences", [("match", "team=web"), ("from", "now"), ("length", "2h"), ("comment", "Works")])).starts_with("/alerts/silences")
+        let uid = watch.Board.read().setup.silences[0].uid
+        assert goes_to(send(boss, "/alerts/silences/$uid/end", [])).starts_with("/alerts/silences")
+        assert send(boss, "/alerts/silences", [("match", "team"), ("from", "now"), ("length", "2h"), ("comment", "Works")]).status == 400
+        assert send(boss, "/alerts/silences", [("match", "team=web"), ("from", "now"), ("length", "2h"), ("comment", "")]).status == 400
+    }
+}
+
+test "timings, routing and templates are kept" {
+    provide { House } {
+        let boss = admin()?
+        assert goes_to(send(boss, "/alerts/timings", [("name", "Night"), ("minutes", "18:00-24:00"), ("weekdays", "6-7"), ("zone", "UTC")])).starts_with("/alerts/timings")
+        assert send(boss, "/alerts/timings", [("name", "Bad"), ("minutes", "25:00-26:00")]).status == 400
+        assert send(boss, "/alerts/timings", [("name", "Bad"), ("zone", "Mars/Base")]).status == 400
+        let routing: Vec<(str, str)> = [
+            ("r.contact", "Default email"), ("r.count", "1"), ("r.0.match", "team=web"), ("r.0.mute", "Night"), ("r.0.count", "0"), ("step", "save")
+        ]
+        assert goes_to(send(boss, "/alerts/policies", routing)).starts_with("/alerts/policies")
+        assert watch.Board.read().setup.policy.children[0].mute == ["Night"]
+        let template = "{{ define \"short\" }}{{ len .Alerts.Firing }} firing{{ end }}"
+        let shown = send(boss, "/alerts/templates", [("name", "Short"), ("text", template.clone()), ("sample", "{{ template \"short\" . }}"), ("step", "preview")])
+        assert body_of(shown).contains("<pre>1 firing</pre>")
+        assert goes_to(send(boss, "/alerts/templates", [("name", "Short"), ("text", template), ("step", "save")])).starts_with("/alerts/templates")
+        assert send(boss, "/alerts/templates", [("name", "Broken"), ("text", "{{ nope"), ("step", "save")]).status == 400
+    }
+}

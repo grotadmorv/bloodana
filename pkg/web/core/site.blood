@@ -1,9 +1,11 @@
 namespace web
 
-bundle Reach = { access.Store, Connections, Watching, dashboard.Store, source.Gateway, Zones, std.sys.Clock, std.sys.Random }
+bundle Reach = {
+    access.Store, Connections, contact.Sender, dashboard.Store, source.Gateway, template.Zones, watch.Board, window.Zones, std.sys.Clock, std.sys.Random
+}
 
 pub layer Site(move settings: Settings): http.App needs {
-    access.Store, Connections, Watching, dashboard.Store, source.Gateway, Zones, std.sys.Clock, std.sys.Random
+    access.Store, Connections, contact.Sender, dashboard.Store, source.Gateway, template.Zones, watch.Board, window.Zones, std.sys.Clock, std.sys.Random
 } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_ways(mut b)? }
     fn handle(mut req: http.Request) -> http.Response { answer_safely(settings, req) }
@@ -39,7 +41,7 @@ priv fn begin_visit(settings: Settings, req: http.Request, name: str, nonce: str
         page: .Home, path: std.text.from_utf8_slice(req.path()) ?? "/", slots: [], query: [], form: []
         person: person_of(who), who, parents: Map.new(), token, nonce: nonce.clone(), session
         address: name.clone(), agent: req.header("user-agent") ?? "", now_ms
-        screen: if known_screen.is_empty() { 0 } else { screen_step(known_screen) }, offset_minutes: minutes_of(settings.zone, now_ms), zone: settings.zone.name.clone()
+        screen: if known_screen.is_empty() { 0 } else { screen_step(known_screen) }, offset_minutes: minutes_of(settings.zone, now_ms), zone: settings.zone.name.clone(), site_url: settings.url.clone()
     }
 }
 
@@ -50,7 +52,7 @@ priv fn serve(settings: Settings, req: http.Request, mut visit: Visit) -> http.R
     if req.route_id.to_u64() >= WAYS.len() { fail .Missing { what: "This page" } }
     let way = WAYS[req.route_id.to_u64()]
     visit.page = way.page
-    visit.slots = [req.param(at) ?? "" for at in 0..req.param_count.to_u64()]
+    visit.slots = [decoded(req.param(at) ?? "") for at in 0..req.param_count.to_u64()]
     visit.query = read_fields(req.query())?
     if way.method == .Post { visit.form = read_fields(req.body_bytes())? }
     if way.page == .Screen {

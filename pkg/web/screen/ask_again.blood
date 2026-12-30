@@ -1,6 +1,6 @@
 namespace web
 
-priv const RISKY: [Page; 7] = [.DeleteContact, .DeleteTiming, .DeleteSource, .RemovePerson, .RemoveTeam, .RemoveRobot, .RemoveKey]
+priv const RISKY: [Page; 8] = [.DeleteContact, .DeleteTiming, .DeleteTemplate, .DeleteSource, .RemovePerson, .RemoveTeam, .RemoveRobot, .RemoveKey]
 
 priv fn needs_second_look(visit: Visit) -> bool { visit.sent("sure") != "yes" }
 

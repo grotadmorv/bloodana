@@ -7,7 +7,7 @@ test "a dashboard is created, renamed, restored, copied and deleted" {
         assert made.starts_with("/d/")
         let uid = dashboard.Store.dashboards()?[0].uid
         assert body_of(see(boss, "/d/$uid")).contains("This dashboard is empty")
-        let settings: Vec<(str, str)> = [("version", "1"), ("tab", "general"), ("title", "Shop floor"), ("step", "save"), ("from", "now-1h"), ("to", "now")]
+        let settings: Vec<(str, str)> = [("based_on", "1"), ("tab", "general"), ("title", "Shop floor"), ("step", "save"), ("from", "now-1h"), ("to", "now")]
         assert goes_to(send(boss, "/d/$uid/settings", settings)).starts_with("/d/$uid")
         assert dashboard.Store.dashboard(uid)?.title == "Shop floor"
         assert body_of(see(boss, "/d/$uid/versions/compare?left=1&right=2")).contains("Shop floor")
@@ -74,9 +74,9 @@ test "two people who save the same dashboard are told kindly" {
     provide { House } {
         put_board("one")?
         let boss = admin()?
-        let change: Vec<(str, str)> = [("version", "1"), ("tab", "general"), ("title", "First"), ("step", "save")]
+        let change: Vec<(str, str)> = [("based_on", "1"), ("tab", "general"), ("title", "First"), ("step", "save")]
         assert send(boss, "/d/one/settings", change).status == 303
-        let late = send(boss, "/d/one/settings", [("version", "1"), ("tab", "general"), ("title", "Second"), ("step", "save")])
+        let late = send(boss, "/d/one/settings", [("based_on", "1"), ("tab", "general"), ("title", "Second"), ("step", "save")])
         assert late.status == 409
         assert dashboard.Store.dashboard("one")?.title == "First"
     }
@@ -84,11 +84,13 @@ test "two people who save the same dashboard are told kindly" {
 
 test "the panel editor previews, then saves" {
     provide { House } {
-        put_board("one")?
+        let board = sample_board("one")
+        board.panels[0].options.insert("unknown_thing", "kept")
+        let _ = dashboard.Store.save(board, 0)?
         let boss = admin()?
         let fields: Vec<(str, str)> = [
-            ("version", "1"), ("title", "Pace"), ("visual", "stat"), ("q", "1"), ("q0.ref", "A"), ("q0.kind", "query"), ("q0.source", "main"), ("q0.text", "speed")
-            ("t", "1"), ("t0.kind", "reduce"), ("t0.calculations", "max"), ("unit", "percent"), ("opt.unknown_thing", "kept")
+            ("based_on", "1"), ("title", "Pace"), ("visual", "stat"), ("q", "1"), ("q0.ref", "A"), ("q0.kind", "query"), ("q0.source", "main"), ("q0.text", "speed")
+            ("t", "1"), ("t0.kind", "reduce"), ("t0.calculations", "max"), ("unit", "percent")
         ]
         let preview = fields.clone()
         preview.push(("step", "preview"))

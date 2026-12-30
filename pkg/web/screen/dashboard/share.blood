@@ -1,6 +1,6 @@
 namespace web
 
-priv fn share_page(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway, Zones } fails { Problem } {
+priv fn share_page(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway, window.Zones } fails { Problem } {
     let board = open_board(visit, .View)?
     let lens = Lens.read(visit, open_scene(visit, board))
     let path = "/d/${board.uid}"
@@ -73,7 +73,7 @@ priv fn take_snapshot(visit: Visit) -> http.Response needs { Reach } fails { Pro
     done("/snapshots/$key", .Created)
 }
 
-priv fn view_snapshot(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway, Zones } fails { Problem } {
+priv fn view_snapshot(visit: Visit) -> http.Response needs { dashboard.Store, source.Gateway, window.Zones } fails { Problem } {
     let snapshot = dashboard.Store.snapshot(visit.slot(0)) catch {
         dashboard.StoreFailure.Missing { .. } => fail .Missing { what: "This snapshot" }
         failure => fail from_store(failure)

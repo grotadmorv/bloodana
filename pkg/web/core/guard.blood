@@ -49,3 +49,8 @@ priv fn protect(move answer: http.Response, nonce: str) -> http.Response {
         .with_header("Permissions-Policy", "camera=(), geolocation=(), microphone=()")
     if safe.header("cache-control").is_some() { safe } else { safe.with_header("Cache-Control", "no-store") }
 }
+
+priv fn decoded(text: str) -> str {
+    let pairs = http.Form.parse("x=${text.replace("+", "%2B").replace("&", "%26")}")
+    if pairs.is_empty() { "" } else { clean(pairs[0].1) }
+}

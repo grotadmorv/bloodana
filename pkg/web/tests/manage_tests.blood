@@ -87,10 +87,10 @@ test "an exported dashboard is imported again" {
         put_board("one")?
         let boss = admin()?
         let text = write_board(dashboard.Dashboard { uid: "two", title: "Second", ..sample_board("two") })
-        assert send(boss, "/import/review", [("text", text.clone())]).status == 200
-        assert send(boss, "/import", [("text", text), ("title", "Second"), ("folder", "")]).status == 303
+        assert send(boss, "/import/review", [("json", text.clone())]).status == 200
+        assert send(boss, "/import", [("json", text), ("title", "Second"), ("folder", "")]).status == 303
         assert dashboard.Store.dashboards()?.len() == 2
-        for bad in ["", "{", "[]", "null", std.text.repeat("[", 5_000)] { assert send(boss, "/import/review", [("text", bad.clone())]).status == 400 }
+        for bad in ["", "{", "[]", "null", std.text.repeat("[", 5_000)] { assert send(boss, "/import/review", [("json", bad.clone())]).status == 400 }
     }
 }
 
@@ -99,20 +99,6 @@ test "a panel goes from Explore to a new dashboard" {
         let boss = admin()?
         assert goes_to(send(boss, "/explore/add", [("source", "main"), ("q", "speed"), ("format", "series"), ("title", "Pace"), ("board", "")])).starts_with("/d/")
         assert dashboard.Store.dashboards()?[0].panels[0].queries[0].text == "speed"
-    }
-}
-
-test "contact points, silences, timings and policies are kept" {
-    provide { House } {
-        let boss = admin()?
-        assert send(boss, "/alerts/contacts", [("name", "Team"), ("channel", "slack"), ("address", "https://hooks.example.com/x"), ("secret", "hook-secret"), ("step", "save")]).status == 303
-        assert Watching.contacts().len() == 1
-        let page = body_of(see(boss, "/alerts/contacts/${Watching.contacts()[0].uid}"))
-        assert !page.contains("hook-secret")
-        assert see(boss, "/alerts/policies").status == 200
-        assert send(boss, "/alerts/contacts", [("name", ""), ("channel", "slack"), ("step", "save")]).status == 400
-        assert agree(boss, "/alerts/contacts/${Watching.contacts()[0].uid}/delete").status == 303
-        assert Watching.contacts().is_empty()
     }
 }
 

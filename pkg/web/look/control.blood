@@ -33,15 +33,16 @@ priv fn area(label: str, name: str, value: str, rows: u64, extra: Extra = Extra 
 }
 
 priv fn select(label: str, name: str, choices: [Choice], current: str, extra: Extra = Extra {}) -> html.Html {
-    wrapped(label, name, extra.help, select_box(html"<select id='${slug(name)}' name='$name'>", choices, [current.clone()]))
+    wrapped(label, name, extra.help, select_box(name, "", choices, [current.clone()]))
 }
 
 priv fn select_many(label: str, name: str, choices: [Choice], current: Vec<str>, extra: Extra = Extra {}) -> html.Html {
-    wrapped(label, name, extra.help, select_box(html"<select id='${slug(name)}' name='$name' multiple size='4'>", choices, current))
+    wrapped(label, name, extra.help, select_box(name, "multiple size='4'", choices, current))
 }
 
-priv fn select_box(opening: html.Html, choices: [Choice], current: Vec<str>) -> html.Html {
-    html.Html.concat([opening.clone(), html.Html.concat(choice_items(choices, current)), html.Html.raw_trusted("</select>")])
+priv fn select_box(name: str, traits: str, choices: [Choice], current: Vec<str>) -> html.Html {
+    let opening = html.Html.raw_trusted("<select id='${html.escape_attr(slug(name))}' name='${html.escape_attr(name)}' $traits>")
+    html.Html.concat([opening, html.Html.concat(choice_items(choices, current)), html.Html.raw_trusted("</select>")])
 }
 
 priv fn choice_items(choices: [Choice], current: Vec<str>) -> Vec<html.Html> {

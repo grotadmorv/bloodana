@@ -1,6 +1,6 @@
 namespace web
 
-priv fn local_tables(visit: Visit, panel: dashboard.Panel) -> Vec<frame.Table> needs { dashboard.Store, Watching } {
+priv fn local_tables(visit: Visit, panel: dashboard.Panel) -> Vec<frame.Table> needs { dashboard.Store, watch.Board } {
     match panel.visual {
         .DashboardList => [dashboard_listing(visit)]
         .AlertList => [alert_listing(visit)]
@@ -18,13 +18,12 @@ priv fn dashboard_listing(visit: Visit) -> frame.Table needs { dashboard.Store }
     ])
 }
 
-priv fn alert_listing(visit: Visit) -> frame.Table needs { Watching } {
+priv fn alert_listing(visit: Visit) -> frame.Table needs { watch.Board } {
     let rules = visible_rules(visit)
-    let standings = Watching.standings()
     text_table("alerts", [
-        ("rule", [rule.rule.name.clone() for rule in rules])
-        ("state", [state_name(standing_of(standings, rule.uid).state) for rule in rules])
-        ("url", ["/alerts/rules/${rule.uid}" for rule in rules])
+        ("rule", [view.rule.name.clone() for view in rules])
+        ("state", [state_name(view.state) for view in rules])
+        ("url", ["/alerts/rules/${segment(view.rule.uid)}" for view in rules])
     ])
 }
 

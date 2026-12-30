@@ -6,6 +6,7 @@ Package {
         Dep { name: "access" }
         Dep { name: "alerting" }
         Dep { name: "chart" }
+        Dep { name: "contact", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "dashboard" }
         Dep { name: "display" }
         Dep { name: "expression" }
@@ -13,8 +14,10 @@ Package {
         Dep { name: "html", source: .Blood }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "source" }
+        Dep { name: "template" }
         Dep { name: "transform" }
         Dep { name: "variable" }
+        Dep { name: "watch", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "window" }
     ]
 }

@@ -1,6 +1,6 @@
 namespace gateway
 
-pub service Registry {
+pub shareable service Registry {
     fn configs() -> Vec<source.Config>
 }
 

@@ -1,9 +1,9 @@
 namespace web
 
-priv fn timings_page(visit: Visit) -> http.Response needs { Watching } { timing_list(visit, 200, "") }
+priv fn timings_page(visit: Visit) -> http.Response needs { watch.Board } { timing_list(visit, 200, "") }
 
-priv fn timing_list(visit: Visit, status: u16, reason: str) -> http.Response needs { Watching } {
-    let timings = Watching.timings()
+priv fn timing_list(visit: Visit, status: u16, reason: str) -> http.Response needs { watch.Board } {
+    let timings = watch.Board.read().setup.timings
     let items = [timing_item(visit, timing) for timing in timings]
     let list = if items.is_empty() { html"<p class='quiet section'>No timing yet. A timing names some hours, for example nights or weekends. The routing can stop messages during it.</p>" } else { html"<ul class='list section'>$items</ul>" }
     let asked = visit.asked("name")
@@ -11,13 +11,14 @@ priv fn timing_list(visit: Visit, status: u16, reason: str) -> http.Response nee
     for timing in timings { if timing.name == asked { chosen = timing.clone() } }
     let interval = if chosen.intervals.is_empty() { alerting.Interval.always() } else { chosen.intervals[0].clone() }
     let form = html"""
+        ${hidden("was", if visit.has_sent("was") { visit.sent("was") } else { chosen.name })}
         ${input("Name", "name", if visit.has_sent("name") { visit.sent("name") } else { chosen.name }, required: true)}
         ${input("Hours", "minutes", if visit.has_sent("minutes") { visit.sent("minutes") } else { hours_text(interval.minutes) }, help: "For example 18:00-24:00, 00:00-08:00. Empty: all day")}
         <div class="row">${input("Days of the week", "weekdays", if visit.has_sent("weekdays") { visit.sent("weekdays") } else { spans_text(interval.weekdays) }, help: "1 is Monday, for example 6-7")}
         ${input("Days of the month", "days", if visit.has_sent("days") { visit.sent("days") } else { spans_text(interval.days) }, help: "1-31. -1 is the last day")}</div>
         <div class="row">${input("Months", "months", if visit.has_sent("months") { visit.sent("months") } else { spans_text(interval.months) }, help: "1-12")}
         ${input("Years", "years", if visit.has_sent("years") { visit.sent("years") } else { spans_text(interval.years) })}
-        ${number("Minutes from UTC", "offset", if visit.has_sent("offset") { visit.sent("offset") } else { "${interval.offset_minutes}" }, help: "60 for UTC+1")}</div>
+        ${input("Time zone", "zone", if visit.has_sent("zone") { visit.sent("zone") } else { zone_text(interval, visit) }, help: "For example Europe/Paris or UTC")}</div>
         <div class="actions"><button class="button main">Save</button></div>
         """
     page_with(visit, status, alert_frame("Timings"), html"${alert_tabs(visit, "/alerts/timings")}${error_box(reason)}$list<section class='section narrow'><h2>${if asked.is_empty() { "New timing" } else { "Edit $asked" }}</h2>${post_form(visit, "/alerts/timings", form)}</section>")
@@ -89,31 +90,43 @@ priv fn read_clock(text: str) -> i64 fails { Problem } {
     (hours * 60 + minutes).to_i64()
 }
 
-priv fn read_timing(visit: Visit) -> alerting.Timing fails { Problem } {
+priv fn zone_text(interval: alerting.Interval, visit: Visit) -> str {
+    if interval.zone is .Some(zone) { return zone.name.clone() }
+    if interval == alerting.Interval.always() { visit.zone.clone() } else { zone_label(visit, "", interval.offset_minutes) }
+}
+
+priv fn named_zone(name: str) -> Option<window.Zone> needs { window.Zones } fails { Problem } {
+    if name.is_empty() || name == "UTC" { return .None }
+    let .Some(zone) = window.Zones.find(name) else { fail .Invalid { reason: "the time zone $name is not known" } }
+    .Some(zone)
+}
+
+priv fn read_timing(visit: Visit) -> alerting.Timing needs { window.Zones } fails { Problem } {
     let name = visit.sent("name").trim()
     if name.is_empty() || name.contains(",") { fail .Invalid { reason: "a timing needs a name without comma" } }
     let interval = alerting.Interval {
         minutes: read_hours(visit.sent("minutes"))?, weekdays: read_spans(visit.sent("weekdays"), "days of the week")?
         days: read_spans(visit.sent("days"), "days of the month")?, months: read_spans(visit.sent("months"), "months")?
-        years: read_spans(visit.sent("years"), "years")?, offset_minutes: whole(visit.form, "offset", 0, -1_440, 1_440)
+        years: read_spans(visit.sent("years"), "years")?, offset_minutes: 0, zone: named_zone(visit.sent("zone").trim())?
     }
     interval.check() catch { alerting.Invalid { reason } => fail .Invalid { reason } }
     alerting.Timing { name, intervals: [interval] }
 }
 
-priv fn save_timing(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
+priv fn save_timing(visit: Visit) -> http.Response needs { watch.Board, window.Zones } fails { Problem } {
     let timing = try { read_timing(visit)? } catch {
         Problem.Invalid { reason } => return timing_list(visit, 400, reason)
         other => fail other
     }
-    for old in Watching.timings() {
-        if old.name == timing.name { for at in 1..std.num.max(old.intervals.len(), 1) { timing.intervals.push(old.intervals[at].clone()) } }
+    for old in watch.Board.read().setup.timings {
+        if old.name == visit.sent("was") { for at in 1..std.num.max(old.intervals.len(), 1) { timing.intervals.push(old.intervals[at].clone()) } }
     }
-    Watching.save_timing(timing) catch { Unwatched { reason } => return timing_list(visit, 400, reason) }
+    let was: Option<str> = if visit.sent("was").is_empty() { .None } else { .Some(visit.sent("was")) }
+    change_alerts(visit, .SaveTiming { timing: timing.clone(), was }) catch { problem => return timing_list(visit, 400, problem.explain().advice) }
     done("/alerts/timings", .Saved)
 }
 
-priv fn delete_timing(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
-    Watching.delete_timing(visit.sent("name")) catch { Unwatched { reason } => fail .Invalid { reason } }
+priv fn delete_timing(visit: Visit) -> http.Response needs { watch.Board } fails { Problem } {
+    change_alerts(visit, .DeleteTiming { name: visit.sent("name") })?
     done("/alerts/timings", .Deleted)
 }

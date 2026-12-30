@@ -24,7 +24,7 @@ priv fn as_link(visit: Visit, directory: access.Directory, link: access.PublicLi
         who: access.Visit { actor: .Link { token: link.token.clone() }, directory: directory.clone(), proof: .Nothing, csrf: "" }
         person: Person { id: 0, login: "", name: "" }, parents: Map.new(), token: "", nonce: visit.nonce.clone(), session: ""
         address: visit.address.clone(), agent: "", now_ms: visit.now_ms, screen: visit.screen
-        offset_minutes: visit.offset_minutes, zone: visit.zone.clone()
+        offset_minutes: visit.offset_minutes, zone: visit.zone.clone(), site_url: ""
     }
 }
 

@@ -15,6 +15,14 @@ priv struct Options {
     host: Vec<str>
     @cli.Command(help: "the site is served over HTTPS by a proxy: send secure cookies")
     https: bool
+    @cli.Command(help: "address of the site in the messages, http://localhost:PORT by default")
+    url: Option<str>
+    @cli.Command(help: "mail server for alerts, host:port, its password in BLOODANA_SMTP_PASSWORD")
+    smtp: Option<str>
+    @cli.Command(help: "user name on the mail server")
+    smtp_user: Option<str>
+    @cli.Command(help: "address that sends the alerts")
+    smtp_from: Option<str>
 }
 
 priv struct Places {
@@ -40,5 +48,5 @@ priv fn settings_of(options: Options) -> web.Settings needs { std.sys.Fs } {
     let hosts = web.LOCAL_HOSTS.to_vec()
     for host in options.host { hosts.push(std.text.ascii_lower_str(host)) }
     if !hosts.contains(options.address) { hosts.push(options.address.clone()) }
-    web.Settings { hosts, https: options.https, zone: read_local(ZONE_DIR) }
+    web.Settings { hosts, https: options.https, zone: read_local(ZONE_DIR), url: options.url.clone() ?? "http://localhost:${options.port}" }
 }

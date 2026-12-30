@@ -49,14 +49,15 @@ priv fn show(mut visit: Visit) -> http.Response needs { Reach } fails { Problem 
         .ChangePublicLink => change_public_link(visit)?
         .PublicBoard => public_board(visit)?
         .Rules | .NewRule | .EditRule | .SaveRule | .DeleteRule | .PauseRule | .Contacts | .EditContact | .SaveContact | .DeleteContact
-            | .Policies | .SavePolicies | .Silences | .AddSilence | .EndSilence | .Timings | .SaveTiming | .DeleteTiming | .AlertHistory => show_alerts(visit)?
+            | .Policies | .SavePolicies | .Silences | .AddSilence | .EndSilence | .Timings | .SaveTiming | .DeleteTiming | .AlertHistory
+            | .Templates | .SaveTemplate | .DeleteTemplate | .RuleLink | .RulesLink | .SilenceLink => show_alerts(visit)?
         _ => show_board(visit)?
     }
 }
 
 priv fn show_alerts(visit: Visit) -> http.Response needs { Reach } fails { Problem } {
     match visit.page {
-        .NewRule => new_rule(visit)
+        .NewRule => new_rule(visit)?
         .EditRule => edit_rule(visit)?
         .SaveRule => save_rule(visit)?
         .DeleteRule => delete_rule(visit)?
@@ -74,6 +75,12 @@ priv fn show_alerts(visit: Visit) -> http.Response needs { Reach } fails { Probl
         .SaveTiming => save_timing(visit)?
         .DeleteTiming => delete_timing(visit)?
         .AlertHistory => alert_history(visit)
+        .Templates => templates_page(visit)
+        .SaveTemplate => save_template(visit)?
+        .DeleteTemplate => delete_template(visit)?
+        .RuleLink => redirect("/alerts/rules/${segment(visit.slot(0))}")
+        .RulesLink => redirect("/alerts")
+        .SilenceLink => silence_link(visit)
         _ => rules_page(visit)
     }
 }

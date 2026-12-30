@@ -32,7 +32,7 @@ priv fn run_tile(visit: Visit, scene: dashboard.Scene, tile: dashboard.Tile) -> 
     Drawn { panel: tile.panel.clone(), sent, raw, tables, troubles, note: time.note, range: time.range, offset_minutes: scene.offset_minutes }
 }
 
-priv fn context_of(scene: dashboard.Scene, tile: dashboard.Tile, request: source.Request) -> transform.Context needs { Zones } {
+priv fn context_of(scene: dashboard.Scene, tile: dashboard.Tile, request: source.Request) -> transform.Context needs { window.Zones } {
     let scope = variable.Scope.empty()
     for chosen in scene.variables { scope.bind(variable.Binding { name: chosen.asked.name.clone(), values: chosen.values(), text: chosen.text() }) }
     for narrow in tile.narrowings { scope.bind(variable.Binding { name: narrow.name.clone(), values: [narrow.choice.value.clone()], text: narrow.choice.text.clone() }) }

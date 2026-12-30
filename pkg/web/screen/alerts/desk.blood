@@ -1,0 +1,92 @@
+namespace web
+
+priv const GENERAL: str = "general"
+
+priv fn folder_of(rule: alerting.Rule) -> str { if rule.folder == GENERAL { "" } else { rule.folder.clone() } }
+
+priv fn on_rule(visit: Visit, action: access.Action, rule: alerting.Rule) -> bool { visit.on_rules_of(action, folder_of(rule)) }
+
+priv fn visible_rules(visit: Visit) -> Vec<watch.RuleView> needs { watch.Board } {
+    let views: Vec<watch.RuleView> = []
+    for view in watch.Board.read().rule_views() { if on_rule(visit, .View, view.rule) { views.push(view.clone()) } }
+    views
+}
+
+priv fn find_rule(visit: Visit, uid: str) -> watch.RuleView needs { watch.Board } fails { Problem } {
+    for view in watch.Board.read().rule_views() {
+        if view.rule.uid != uid { continue }
+        must(on_rule(visit, .Edit, view.rule))?
+        return view.clone()
+    }
+    fail .Missing { what: "This rule" }
+}
+
+priv fn change_alerts(visit: Visit, edit: watch.Edit) needs { watch.Board } fails { Problem } {
+    watch.Board.change(edit, visit.now_ms) catch { alerting.Invalid { reason } => fail .Invalid { reason } }
+}
+
+priv fn alert_trouble(visit: Visit) -> html.Html needs { watch.Board } {
+    if !visit.can(.Edit, .Alerting) { return html.Html.empty() }
+    error_box(watch.Board.read().trouble)
+}
+
+priv fn new_uid() -> str needs { std.sys.Random } fails { Problem } {
+    watch.new_uid() catch { _ => fail .Broken { reason: "no random number could be read" } }
+}
+
+priv fn state_name(state: alerting.State) -> str {
+    match state {
+        .Normal => "Normal"
+        .Pending => "Pending"
+        .Alerting => "Firing"
+        .Recovering => "Recovering"
+        .NoData => "No data"
+        .Error => "Error"
+    }
+}
+
+priv fn state_badge(state: alerting.State) -> html.Html {
+    let tone = match state {
+        .Normal => "good"
+        .Pending | .NoData | .Recovering => "warn"
+        .Alerting | .Error => "bad"
+    }
+    badge(state_name(state), tone)
+}
+
+priv fn alert_tabs(visit: Visit, current: str) -> html.Html {
+    let items: Vec<(str, str)> = [("Rules", "/alerts"), ("Silences", "/alerts/silences"), ("History", "/alerts/history")]
+    if visit.can(.Edit, .Alerting) {
+        items.push(("Contact points", "/alerts/contacts"))
+        items.push(("Routing", "/alerts/policies"))
+        items.push(("Timings", "/alerts/timings"))
+        items.push(("Templates", "/alerts/templates"))
+    }
+    tabs("Alerts", items, current)
+}
+
+priv fn alert_frame(title: str) -> Frame { Frame { trail: [("Alerts", "/alerts")], ..Frame.of(.Alerts, title) } }
+
+priv fn label_text(labels: frame.Labels) -> str {
+    std.text.join(["${label.name}=${label.value}" for label in labels.all()], ", ")
+}
+
+priv fn read_labels(text: str) -> frame.Labels {
+    frame.Labels.from_pairs(read_lines(text.replace(",", "\n"), "="))
+}
+
+priv fn matcher_text(matchers: [alerting.Matcher]) -> str {
+    std.text.join(["${matcher.label}${matcher.sign.text()}${matcher.value}" for matcher in matchers], "\n")
+}
+
+priv fn read_matchers(text: str) -> Vec<alerting.Matcher> fails { Problem } {
+    let matchers: Vec<alerting.Matcher> = []
+    for line in text.lines() {
+        if line.trim().is_empty() { continue }
+        if matchers.len() >= MOST_ROWS { fail .Invalid { reason: "there are too many conditions" } }
+        matchers.push(alerting.Matcher.parse(line.trim()) catch { alerting.Invalid { reason } => fail .Invalid { reason: "$reason. Write label=value" } })
+    }
+    matchers
+}
+
+priv const MATCHER_HELP: str = "One per line: team=web, team!=web, or with a pattern team=~web|api"

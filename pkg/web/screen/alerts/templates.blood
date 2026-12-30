@@ -1,0 +1,43 @@
+namespace web
+
+priv fn templates_page(visit: Visit) -> http.Response needs { watch.Board, template.Zones } {
+    let asked = visit.asked("name")
+    let found = watch.Wording { name: "", text: "{{ define \"short\" }}{{ len .Alerts.Firing }} firing{{ end }}" }
+    for wording in watch.Board.read().setup.wordings { if wording.name == asked { found = wording.clone() } }
+    template_page(visit, 200, found, asked, "")
+}
+
+priv fn template_page(visit: Visit, status: u16, wording: watch.Wording, was: str, reason: str) -> http.Response needs { watch.Board, template.Zones } {
+    let setup = watch.Board.read().setup
+    let items = [html"<li><a class='name' href='${address("/alerts/templates", [("name", item.name.clone())])}'>${item.name}</a>${post_button(visit, "/alerts/templates/delete", "Delete", "tiny risk", [("name", item.name.clone())])}</li>" for item in setup.wordings]
+    let list = if items.is_empty() { html"<p class='quiet section'>Messages use the usual words. Write a template to change them, then use it in a contact point.</p>" } else { html"<ul class='list section'>$items</ul>" }
+    let sample = given(visit.sent("sample"), "", "{{ template \"short\" . }}")
+    let form = html"""
+        <button class="skip" name="step" value="preview" tabindex="-1" aria-hidden="true">Preview</button>
+        ${hidden("was", was)}${input("Name", "name", wording.name, required: true)}
+        ${area("Template", "text", wording.text, 10)}
+        ${input("Try it with", "sample", sample)}
+        <div class="actions">${submit("Preview", "preview")}${submit("Save", "save", "main")}</div>
+        """
+    let shown = if !visit.has_sent("step") || !reason.is_empty() { html.Html.empty() } else {
+        let others = [item.text.clone() for item in setup.wordings if item.name != was]
+        others.push(wording.text.clone())
+        let text = contact.draw_preview(others, sample, contact.sample_notification("Preview", visit.now_ms), visit.site_url, visit.now_ms) catch { template.Invalid { reason: why } => "Error: $why" }
+        html"<div class='block'><h3>Preview</h3><pre>$text</pre></div>"
+    }
+    page_with(visit, status, alert_frame("Templates"), html"${alert_tabs(visit, "/alerts/templates")}${error_box(reason)}$list<section class='section narrow'><h2>${if was.is_empty() { "New template" } else { "Edit $was" }}</h2>${post_form(visit, "/alerts/templates", form)}$shown</section>")
+}
+
+priv fn save_template(visit: Visit) -> http.Response needs { watch.Board, template.Zones } fails { Problem } {
+    let was = visit.sent("was")
+    let wording = watch.Wording { name: visit.sent("name").trim(), text: visit.sent("text") }
+    if visit.sent("step") != "save" { return template_page(visit, 200, wording, was, "") }
+    let old: Option<str> = if was.is_empty() { .None } else { .Some(was.clone()) }
+    change_alerts(visit, .SaveWording { wording: wording.clone(), was: old }) catch { problem => return template_page(visit, 400, wording, was, problem.explain().advice) }
+    done("/alerts/templates", .Saved)
+}
+
+priv fn delete_template(visit: Visit) -> http.Response needs { watch.Board } fails { Problem } {
+    change_alerts(visit, .DeleteWording { name: visit.sent("name") })?
+    done("/alerts/templates", .Deleted)
+}

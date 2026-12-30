@@ -1,6 +1,6 @@
 namespace watch
 
-pub service Recorder { fn write(samples: [alerting.Sample]) fails { contact.Failure } }
+pub shareable service Recorder { fn write(samples: [alerting.Sample]) fails { contact.Failure } }
 
 pub layer Recorder.Missing: Recorder {
     fn write(_samples: [alerting.Sample]) fails { contact.Failure } {

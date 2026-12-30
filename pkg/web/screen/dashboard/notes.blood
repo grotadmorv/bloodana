@@ -68,7 +68,7 @@ priv fn note_form(visit: Visit, board: dashboard.Dashboard, lens: Lens) -> html.
         """
 }
 
-priv fn annotate(visit: Visit) -> http.Response needs { dashboard.Store, Zones } fails { Problem } {
+priv fn annotate(visit: Visit) -> http.Response needs { dashboard.Store, window.Zones } fails { Problem } {
     let board = open_board(visit, .Edit)?
     must(visit.can(.Edit, .Annotations))?
     let .Some(from_ms) = read_moment(visit.sent("at"), board_minutes(visit, board), visit.now_ms) else { fail .Invalid { reason: "the moment is not a date" } }

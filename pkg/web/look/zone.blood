@@ -1,23 +1,15 @@
 namespace web
 
-pub service Zones {
-    fn find(name: str) -> Option<window.Zone>
-}
-
-pub layer Zones.OnlyUtc: Zones {
-    fn find(name: str) -> Option<window.Zone> { if name == "UTC" { .Some(window.Zone.utc()) } else { .None } }
-}
-
-priv fn zones_of(names: [str]) -> Vec<window.Zone> needs { Zones } {
+priv fn zones_of(names: [str]) -> Vec<window.Zone> needs { window.Zones } {
     let zones: Vec<window.Zone> = []
-    for name in names { if Zones.find(name) is .Some(zone) { zones.push(zone.clone()) } }
+    for name in names { if window.Zones.find(name) is .Some(zone) { zones.push(zone.clone()) } }
     zones
 }
 
 priv fn minutes_of(zone: window.Zone, now_ms: i64) -> i64 { zone.offset_at(now_ms).seconds / 60 }
 
-priv fn board_minutes(visit: Visit, board: dashboard.Dashboard) -> i64 needs { Zones } {
-    if !board.zone.is_empty() { if Zones.find(board.zone) is .Some(zone) { return minutes_of(zone, visit.now_ms) } }
+priv fn board_minutes(visit: Visit, board: dashboard.Dashboard) -> i64 needs { window.Zones } {
+    if !board.zone.is_empty() { if window.Zones.find(board.zone) is .Some(zone) { return minutes_of(zone, visit.now_ms) } }
     if board.offset_minutes != 0 { board.offset_minutes } else { visit.offset_minutes }
 }
 

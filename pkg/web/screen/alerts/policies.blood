@@ -2,21 +2,26 @@ namespace web
 
 priv const DEEPEST: u64 = 6
 
-priv fn policies_page(visit: Visit) -> http.Response needs { Watching } {
-    policy_page(visit, 200, Watching.policy(), "")
+priv fn policies_page(visit: Visit) -> http.Response needs { watch.Board } {
+    policy_page(visit, 200, watch.Board.read().setup.policy, "")
 }
 
-priv fn save_policies(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
+priv fn save_policies(visit: Visit) -> http.Response needs { watch.Board } fails { Problem } {
+    if visit.sent("step") == "reset" {
+        if needs_second_look(visit) { return ask_again(visit) }
+        change_alerts(visit, .ResetPolicy)?
+        return done("/alerts/policies", .Saved)
+    }
     let form = visit.form
     let read = try { read_policy(form, "r", 0)? } catch {
-        Problem.Invalid { reason } | Problem.Wrong { reason, .. } => return policy_page(visit, 400, Watching.policy(), reason)
+        Problem.Invalid { reason } | Problem.Wrong { reason, .. } => return policy_page(visit, 400, watch.Board.read().setup.policy, reason)
         other => fail other
     }
     let step = visit.sent("step")
     let next = if step == "save" { read.clone() } else { with_step(read, "r", step) }
     if step != "save" { return policy_page(visit, 200, next, "") }
     next.check() catch { alerting.Invalid { reason } => return policy_page(visit, 400, next, reason) }
-    Watching.save_policy(next) catch { Unwatched { reason } => return policy_page(visit, 400, next, reason) }
+    change_alerts(visit, .SetPolicy { policy: next.clone() }) catch { problem => return policy_page(visit, 400, next, problem.explain().advice) }
     done("/alerts/policies", .Saved)
 }
 
@@ -54,14 +59,15 @@ priv fn some_duration(form: [(str, str)], name: str, label: str) -> Option<i64> 
     .Some(duration(form, name, label, 0)?)
 }
 
-priv fn policy_page(visit: Visit, status: u16, root: alerting.Policy, reason: str) -> http.Response needs { Watching } {
+priv fn policy_page(visit: Visit, status: u16, root: alerting.Policy, reason: str) -> http.Response needs { watch.Board } {
+    let setup = watch.Board.read().setup
     let contacts: Vec<Choice> = [choice("", "Same as above")]
-    for contact in Watching.contacts() { if !has_choice(contacts, contact.name) { contacts.push(choice(contact.name, contact.name)) } }
-    let timings = commas([timing.name.clone() for timing in Watching.timings()])
+    for point in setup.contacts { contacts.push(choice(point.name, point.name)) }
+    let timings = commas([timing.name.clone() for timing in setup.timings])
     let form = html"""
         <button class="skip" name="step" value="preview" tabindex="-1" aria-hidden="true">Preview</button>
         <ul class="tree">${policy_node(root, "r", contacts, timings, 0)}</ul>
-        <div class="actions">${submit("Save", "save", "main")}${link_button("Cancel", "/alerts/policies")}</div>
+        <div class="actions">${submit("Save", "save", "main")}${link_button("Cancel", "/alerts/policies")}${submit("Start again from one contact", "reset", "risk")}</div>
         """
     let intro = html"<p class='quiet section'>An alert starts at the top and goes down to the first branch whose conditions it meets. That branch decides who is told, and how often.</p>"
     page_with(visit, status, alert_frame("Routing"), html"${alert_tabs(visit, "/alerts/policies")}${error_box(reason)}$intro${post_form(visit, "/alerts/policies", form)}")

@@ -1,87 +1,148 @@
 namespace web
 
-priv const CHANNELS: [(Channel, str, str, str); 7] = [
-    (.Email, "Email", "Addresses", "Separated by commas"), (.Webhook, "Webhook", "Address", "Receives a JSON message")
-    (.Slack, "Slack", "Webhook address", "From the Slack app settings"), (.Discord, "Discord", "Webhook address", "From the channel settings")
-    (.Teams, "Microsoft Teams", "Webhook address", "From a workflow of the channel"), (.Telegram, "Telegram", "Chat number", "The bot token is the secret")
-    (.PagerDuty, "PagerDuty", "Severity", "critical, error, warning or info. The integration key is the secret")
-]
-
-priv fn channel_label(channel: Channel) -> str {
-    for item in CHANNELS { if item.0 == channel { return item.1.clone() } }
-    ""
-}
-
-priv fn contacts_page(visit: Visit) -> http.Response needs { Watching } {
-    let contacts = Watching.contacts()
-    let items = [html"<li><span><a class='name' href='/alerts/contacts/${segment(contact.uid)}'>${contact.name}</a> <span class='meta'>${channel_label(contact.channel)} ${contact.address}</span></span></li>" for contact in contacts]
-    let kinds = [html"<a class='pick' href='/alerts/contacts/new?channel=${item.0.name()}'><strong>${item.1}</strong><small>${item.3}</small></a>" for item in CHANNELS]
+priv fn contacts_page(visit: Visit) -> http.Response needs { watch.Board } {
+    let items = [contact_line(view, visit.now_ms) for view in watch.Board.read().contact_views()]
+    let kinds = [html"<a class='pick' href='${address("/alerts/contacts/new", [("kind", kind.name())])}'><strong>${kind.title()}</strong></a>" for kind in contact.Kind.all()]
     let list = if items.is_empty() {
         html"<section class='empty'><h2>Nobody is told yet</h2><p>A contact point is where alerts are sent. Add one below.</p></section>"
     } else { html"<ul class='list section'>$items</ul>" }
-    page(visit, alert_frame("Contact points"), html"${alert_tabs(visit, "/alerts/contacts")}$list<section class='section'><h2>Add a contact point</h2><div class='choices'>$kinds</div></section>")
+    page(visit, alert_frame("Contact points"), html"${alert_tabs(visit, "/alerts/contacts")}${alert_trouble(visit)}$list<section class='section'><h2>Add a contact point</h2><div class='choices'>$kinds</div></section>")
 }
 
-priv fn find_contact(uid: str) -> ContactPoint needs { Watching } fails { Problem } {
-    for contact in Watching.contacts() { if contact.uid == uid { return contact.clone() } }
+priv fn contact_line(view: watch.ContactView, now_ms: i64) -> html.Html {
+    let kinds = commas([integration.kind.title() for integration in view.point.integrations])
+    let used = if view.users.is_empty() { "not used yet" } else { "used by ${commas(view.users)}" }
+    let marks: Vec<html.Html> = []
+    for report in view.reports {
+        marks.push(if report.failure.is_empty() { badge("Sent ${ago(report.at_ms, now_ms)}", "good") } else { html"${badge("Failed", "bad")} <span class='panel-note'>${report.failure}</span>" })
+    }
+    html"<li><span><a class='name' href='/alerts/contacts/${segment(view.point.name)}'>${view.point.name}</a> <span class='meta'>$kinds, $used</span></span><span>$marks</span></li>"
+}
+
+priv fn find_contact(name: str) -> contact.Point needs { watch.Board } fails { Problem } {
+    for view in watch.Board.read().contact_views() { if view.point.name == name { return view.point.clone() } }
     fail .Missing { what: "This contact point" }
 }
 
-priv fn edit_contact(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
-    let uid = visit.slot(0)
-    if uid != "new" { return contact_page(visit, 200, find_contact(uid)?, "", "") }
-    let channel = Channel.from_name(visit.asked("channel")) ?? .Email
-    contact_page(visit, 200, ContactPoint { uid: "", name: channel_label(channel), channel, address: "", secret: "", title: "", message: "", tells_resolved: true }, "", "")
+priv fn edit_contact(visit: Visit) -> http.Response needs { watch.Board, std.sys.Random } fails { Problem } {
+    if contact.Kind.from_name(visit.asked("kind")) is .Some(kind) {
+        let point = contact.Point { name: kind.title(), integrations: [contact.Integration.new(new_uid()?, kind, [])] }
+        return contact_page(visit, 200, point, "", html.Html.empty())
+    }
+    let point = find_contact(visit.slot(0))?
+    contact_page(visit, 200, point, point.name, html.Html.empty())
 }
 
-priv fn contact_page(visit: Visit, status: u16, contact: ContactPoint, good: str, bad: str) -> http.Response {
-    let (address_label, address_help) = channel_words(contact.channel)
-    let needs_secret = contact.channel is .Telegram | .PagerDuty | .Webhook
-    let kept = if contact.secret.is_empty() { "" } else { "One is saved. Leave empty to keep it" }
-    let secret = if needs_secret { input(if contact.channel == .Webhook { "Password or token" } else { "Secret" }, "secret", "", kind: "password", help: kept) } else { html.Html.empty() }
+priv fn contact_page(visit: Visit, status: u16, point: contact.Point, was: str, result: html.Html) -> http.Response {
+    let rows = [integration_block(point.integrations[at], at, point.integrations.len()) for at in 0..point.integrations.len()]
+    let kinds = [choice(kind.name(), kind.title()) for kind in contact.Kind.all()]
     let form = html"""
-        ${hidden("uid", contact.uid)}${hidden("channel", contact.channel.name())}
-        ${input("Name", "name", contact.name, required: true)}
-        ${input(address_label, "address", contact.address, help: address_help, required: true)}$secret
-        ${check("Also tell when the alert ends", "resolved", contact.tells_resolved)}
-        <details class="fold"><summary>Write my own message</summary><div class="stack">
-        ${input("Title", "title", contact.title, help: "Empty: the usual title")}
-        ${area("Message", "message", contact.message, 5, help: "Empty: the usual message")}</div></details>
-        <div class="actions">${submit("Save", "save", "main")}${submit("Send a test", "test")}${link_button("Cancel", "/alerts/contacts")}</div>
+        <button class="skip" name="step" value="look" tabindex="-1" aria-hidden="true">Check</button>
+        ${hidden("was", was)}${hidden("i", "${point.integrations.len()}")}
+        ${input("Name", "name", point.name, required: true)}$rows
+        <details class="fold"><summary>Send to another place too</summary><div class="row">${select("Service", "new_kind", kinds, "email")}${submit("Add it", "add-i-0")}</div></details>
+        <div class="actions">${submit("Send a test", "test")}${submit("Save", "save", "main")}${link_button("Cancel", "/alerts/contacts")}</div>
         """
-    let remove = if contact.uid.is_empty() { html.Html.empty() } else { html"<div class='group'>${post_button(visit, "/alerts/contacts/${segment(contact.uid)}/delete", "Delete", "risk", [])}</div>" }
-    let result = if good.is_empty() { error_box(bad) } else { html"<p class='notice good' role='status'>$good</p>" }
-    let frame = Frame { trail: [("Alerts", "/alerts"), ("Contact points", "/alerts/contacts")], ..Frame.of(.Alerts, if contact.uid.is_empty() { "New contact point" } else { contact.name }) }
+    let remove = if was.is_empty() { html.Html.empty() } else { html"<div class='group'>${post_button(visit, "/alerts/contacts/${segment(was)}/delete", "Delete", "risk", [])}</div>" }
+    let frame = Frame { trail: [("Alerts", "/alerts"), ("Contact points", "/alerts/contacts")], ..Frame.of(.Alerts, if was.is_empty() { "New contact point" } else { was }) }
     page_with(visit, status, frame, html"$result<div class='narrow'>${post_form(visit, "/alerts/contacts", form)}$remove</div>")
 }
 
-priv fn channel_words(channel: Channel) -> (str, str) {
-    for item in CHANNELS { if item.0 == channel { return (item.2.clone(), item.3.clone()) } }
-    ("Address", "")
+priv fn integration_block(integration: contact.Integration, at: u64, count: u64) -> html.Html {
+    let kind = integration.kind
+    let first = [setting_field(integration, field, "i$at") for field in kind.fields() if comes_first(kind, field)]
+    let rest = [setting_field(integration, field, "i$at") for field in kind.fields() if !comes_first(kind, field)]
+    let head = if count > 1 { row_buttons("i", at, count, kind.title()) } else { html.Html.empty() }
+    html"""
+        <div class="block"><div class="block-head"><h3>${kind.title()}</h3>$head</div>
+        ${hidden("i$at.uid", integration.uid)}${hidden("i$at.kind", kind.name())}$first
+        ${check("Also tell when the alert ends", "i$at.resolved", !integration.disable_resolved)}
+        <details class="fold"><summary>More settings</summary><div class="stack">$rest</div></details></div>
+        """
 }
 
-priv fn save_contact(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
-    let uid = visit.sent("uid")
-    let old: Option<ContactPoint> = if uid.is_empty() { .None } else { Option.Some(find_contact(uid)?) }
-    let typed = visit.sent("secret")
-    let place = visit.sent("address").trim()
-    let kept = if old is .Some(contact) { if contact.address == place { contact.secret.clone() } else { "" } } else { "" }
-    let contact = ContactPoint {
-        uid, name: visit.sent("name").trim(), channel: picked(Channel.from_name(visit.sent("channel")), "the channel")?, address: place
-        secret: if typed.is_empty() { kept } else { typed }, title: visit.sent("title"), message: visit.sent("message")
-        tells_resolved: is_on(visit.form, "resolved")
+priv fn comes_first(kind: contact.Kind, field: contact.Field) -> bool {
+    field.required || (kind == .Slack && ["recipient", "token", "url"].to_vec().contains(field.name))
+}
+
+priv fn setting_field(integration: contact.Integration, field: contact.Field, row: str) -> html.Html {
+    let name = "$row.s.${field.name}"
+    let value = integration.settings.lookup(field.name) ?? ""
+    if field.entry == .Pairs {
+        let lines: Vec<str> = []
+        for pair in integration.settings.entries() {
+            if pair.0.starts_with("${field.name}.") { lines.push("${pair.0[field.name.len() + 1..pair.0.len()]} = ${pair.1}") }
+        }
+        return area(field.title, name, std.text.join(lines, "\n"), 3, help: "One per line, name = value")
     }
-    if contact.name.is_empty() || contact.address.is_empty() { return contact_page(visit, 400, contact, "", "a contact point needs a name and an address") }
-    if visit.sent("step") == "test" {
-        Watching.try_contact(contact) catch { Unwatched { reason } => return contact_page(visit, 200, contact, "", "the test did not leave: $reason") }
-        return contact_page(visit, 200, contact, Notice.Sent.text(), "")
+    if field.secret { return input(field.title, name, "", kind: "password", help: if value.is_empty() { "" } else { "One is saved. Leave empty to keep it" }) }
+    match field.entry {
+        .Truth => check(field.title, name, integration.setting(field.name) == "true")
+        .Choice => select(field.title, name, [choice(item, if item.is_empty() { "Usual" } else { item }) for item in field.choices], integration.setting(field.name))
+        .Lines => area(field.title, name, value, 3, help: usual_text(field))
+        _ => input(field.title, name, value, help: usual_text(field))
     }
-    Watching.save_contact(contact) catch { Unwatched { reason } => return contact_page(visit, 400, contact, "", reason) }
+}
+
+priv fn usual_text(field: contact.Field) -> str {
+    if field.name == "addresses" { return "Separated by commas or new lines" }
+    if field.otherwise.is_empty() || field.otherwise.len() > 40 { "" } else { "Empty: ${field.otherwise}" }
+}
+
+priv fn read_point(visit: Visit, known: contact.Point) -> contact.Point fails { Problem } {
+    let form = visit.form
+    let point = contact.Point { name: visit.sent("name").trim(), integrations: [] }
+    for at in 0..count_of(form, "i") {
+        let row = "i$at"
+        let kind = picked(contact.Kind.from_name(value_of(form, "$row.kind")), "the service")?
+        let integration = contact.Integration.new(value_of(form, "$row.uid"), kind, [])
+        let old = known.integrations.find_index({ item => item.uid == integration.uid && item.kind == kind })
+        integration.disable_resolved = !is_on(form, "$row.resolved")
+        for field in kind.fields() {
+            let typed = value_of(form, "$row.s.${field.name}")
+            if field.entry == .Pairs {
+                for pair in read_lines(typed, "=") { integration.settings.insert("${field.name}.${pair.0}", pair.1.clone()) }
+                continue
+            }
+            let was_kept = if old is .Some(i) { known.integrations[i].settings.lookup(field.name) ?? "" } else { "" }
+            let value = if field.entry == .Truth { if is_on(form, "$row.s.${field.name}") { "true" } else { "false" } } else if field.secret && typed.is_empty() { was_kept } else { typed }
+            if !value.is_empty() && value != field.otherwise { integration.settings.insert(field.name.clone(), value) }
+        }
+        point.integrations.push(integration)
+    }
+    point
+}
+
+priv fn save_contact(visit: Visit) -> http.Response needs { watch.Board, contact.Sender, std.sys.Clock, std.sys.Random } fails { Problem } {
+    let was = visit.sent("was")
+    let known = if was.is_empty() { contact.Point { name: "", integrations: [] } } else { find_contact(was)? }
+    let point = read_point(visit, known)?
+    let step = read_step(visit.sent("step"))
+    point.integrations = rearranged(point.integrations, step, "i")
+    if step.verb == "add" { point.integrations.push(contact.Integration.new(new_uid()?, picked(contact.Kind.from_name(visit.sent("new_kind")), "the service")?, [])) }
+    let old: Option<str> = if was.is_empty() { .None } else { .Some(was.clone()) }
+    if step.verb == "test" {
+        let trials = watch.test_contact(point, old, visit.site_url) catch { alerting.Invalid { reason } => return contact_page(visit, 400, point.redacted(), was, error_box(reason)) }
+        return contact_page(visit, 200, point.redacted(), was, trial_boxes(point, trials))
+    }
+    if step.verb != "save" { return contact_page(visit, 200, point.redacted(), was, html.Html.empty()) }
+    if was.is_empty() && watch.Board.read().setup.contact(point.name).is_some() {
+        return contact_page(visit, 400, point.redacted(), was, error_box("a contact point already has this name"))
+    }
+    change_alerts(visit, .SaveContact { point: point.clone(), was: old }) catch { problem => return contact_page(visit, 400, point.redacted(), was, error_box(problem.explain().advice)) }
     done("/alerts/contacts", .Saved)
 }
 
-priv fn delete_contact(visit: Visit) -> http.Response needs { Watching } fails { Problem } {
-    let contact = find_contact(visit.slot(0))?
-    Watching.delete_contact(contact.uid) catch { Unwatched { reason } => fail .Invalid { reason } }
+priv fn trial_boxes(point: contact.Point, trials: [watch.Trial]) -> html.Html {
+    html.each(trials) { trial =>
+        let name = ""
+        for integration in point.integrations { if integration.uid == trial.integration { name = integration.kind.title() } }
+        if trial.failure is .Some(failure) { error_box("$name: ${failure.reason}") } else { html"<p class='notice good' role='status'>$name: ${Notice.Sent.text()}</p>" }
+    }
+}
+
+priv fn delete_contact(visit: Visit) -> http.Response needs { watch.Board } fails { Problem } {
+    let point = find_contact(visit.slot(0))?
+    change_alerts(visit, .DeleteContact { name: point.name.clone() })?
     done("/alerts/contacts", .Deleted)
 }

@@ -3,7 +3,7 @@ namespace web
 @derive(Eq, Show)
 pub struct Unsaved { pub reason: str }
 
-pub service Connections {
+pub shareable service Connections {
     fn all() -> Vec<source.Config>
     fn save(config: source.Config) fails { Unsaved }
     fn delete(uid: str) fails { Unsaved }

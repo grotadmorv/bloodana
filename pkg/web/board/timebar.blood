@@ -22,7 +22,7 @@ priv fn time_menu(lens: Lens, path: str) -> html.Html {
 priv fn time_strip(lens: Lens, path: str) -> html.Html {
     let range = lens.range
     let half = std.num.max(range.length_ms() / 2, 1)
-    let interval = select_box(html"<select name='refresh' aria-label='Refresh every' title='Refresh every'>", refresh_choices(lens), [lens.refresh_name()])
+    let interval = select_box("refresh", "aria-label='Refresh every' title='Refresh every'", refresh_choices(lens), [lens.refresh_name()])
     html"""
         <div class="strip" role="group" aria-label="Time range and refresh">
         ${time_menu(lens, path)}

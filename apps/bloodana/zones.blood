@@ -2,7 +2,7 @@ namespace bloodana
 
 priv const LARGEST_ZONE: u64 = 65_536
 
-pub layer ZoneFiles(dir: str): web.Zones needs { std.sys.Fs } {
+pub layer ZoneFiles(dir: str): window.Zones needs { std.sys.Fs } {
     fn find(name: str) -> Option<window.Zone> { read_zone(dir, name) }
 }
 

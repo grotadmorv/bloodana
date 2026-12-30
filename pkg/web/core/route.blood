@@ -14,7 +14,7 @@ pub enum Page {
     People, SavePerson, RemovePerson, Teams, SaveTeam, RemoveTeam, Robots, SaveRobot, RemoveRobot, AddKey, RemoveKey
     ImportForm, ReviewImport, SaveImport
     Organization, SaveOrganization, Trail, Profile, ChangePassword, BoardRules, SaveBoardRules, FolderRules, SaveFolderRules
-    ChangePublicLink, PublicBoard, Screen
+    ChangePublicLink, PublicBoard, Screen, Templates, SaveTemplate, DeleteTemplate, RuleLink, RulesLink, SilenceLink
 }
 
 pub struct Way {
@@ -24,7 +24,7 @@ pub struct Way {
     gate: Gate
 }
 
-priv const WAYS: [Way; 95] = [
+priv const WAYS: [Way; 101] = [
     Way { method: .Get, path: "/app.css", page: .Stylesheet, gate: .Open }
     Way { method: .Get, path: "/icon.svg", page: .Icon, gate: .Open }
     Way { method: .Get, path: "/screen/{width}", page: .Screen, gate: .Open }
@@ -92,6 +92,12 @@ priv const WAYS: [Way; 95] = [
     Way { method: .Post, path: "/alerts/timings", page: .SaveTiming, gate: .ChangesAlerts }
     Way { method: .Post, path: "/alerts/timings/delete", page: .DeleteTiming, gate: .ChangesAlerts }
     Way { method: .Get, path: "/alerts/history", page: .AlertHistory, gate: .SeesAlerts }
+    Way { method: .Get, path: "/alerts/templates", page: .Templates, gate: .ChangesAlerts }
+    Way { method: .Post, path: "/alerts/templates", page: .SaveTemplate, gate: .ChangesAlerts }
+    Way { method: .Post, path: "/alerts/templates/delete", page: .DeleteTemplate, gate: .ChangesAlerts }
+    Way { method: .Get, path: "/alerting/{uid}/edit", page: .RuleLink, gate: .SeesAlerts }
+    Way { method: .Get, path: "/alerting/list", page: .RulesLink, gate: .SeesAlerts }
+    Way { method: .Get, path: "/alerting/silence/new", page: .SilenceLink, gate: .SeesAlerts }
     Way { method: .Get, path: "/connections", page: .Sources, gate: .Explores }
     Way { method: .Get, path: "/connections/new", page: .NewSource, gate: .Connects }
     Way { method: .Post, path: "/connections", page: .SaveSource, gate: .Connects }

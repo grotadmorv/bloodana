@@ -3,6 +3,6 @@ namespace web
 test "a select shows its choices" {
     let choices: Vec<Choice> = [choice("r", "Red"), choice("<b>", "<i>Blue")]
     let text = select("Color", "color", choices, "<b>").into_str()
-    assert text.contains("<select id='f-color' name='color'><option value='r' >Red</option>")
+    assert text.contains("<select id='f-color' name='color' ><option value='r' >Red</option>")
     assert text.contains("<option value='&lt;b&gt;' selected>&lt;i&gt;Blue</option></select>")
 }

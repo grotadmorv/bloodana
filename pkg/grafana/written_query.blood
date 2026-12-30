@@ -169,6 +169,10 @@ priv fn written_variable(variable: dashboard.Variable, sources: [source.Config])
         sheet.put("filters", listed([written_filter(filter) for filter in variable.current]))
         return sheet.close()
     }
+    if variable.kind == .Interval {
+        write_steps(mut sheet, variable)
+        return sheet.close()
+    }
     if variable.kind == .Switch {
         sheet.put("options", listed([named([("value", std.json.encode(value)), ("text", std.json.encode(value))]) for value in variable.text.split(",")]))
     } else {
@@ -188,9 +192,24 @@ priv fn written_variable(variable: dashboard.Variable, sources: [source.Config])
     sheet.close()
 }
 
+priv fn write_steps(mut sheet: Sheet, variable: dashboard.Variable) {
+    let steps: Vec<str> = []
+    for part in variable.text.split(",") {
+        let words = part.trim().split(" ")
+        if words[0] != "auto" {
+            steps.push(part.trim().clone())
+            continue
+        }
+        sheet.mark("auto", true)
+        sheet.put("auto_count", if words.len() > 1 { typed(words[1]) } else { "30" })
+        sheet.say("auto_min", if words.len() > 2 { words[2].clone() } else { "10s" })
+    }
+    sheet.say("query", std.text.join(steps, ","))
+    let chosen = if variable.current.is_empty() { "" } else { variable.current[0].clone() }
+    sheet.say("current.value", if chosen == "auto" { "${AUTOMATIC}_interval_${variable.name}" } else { chosen })
+}
+
 priv fn written_filter(filter: str) -> str {
-    let sides = filter.splitn("|", 3)
-    let texts = ["", "", ""]
-    for i in 0..sides.len() { texts[i] = sides[i].clone() }
-    named([("key", std.json.encode(texts[0])), ("operator", std.json.encode(texts[1])), ("value", std.json.encode(texts[2]))])
+    let .Some(parts) = dashboard.LabelFilter.parse(filter) else { return "{}" }
+    named([("key", std.json.encode(parts.label)), ("operator", std.json.encode(parts.operator)), ("value", std.json.encode(parts.value))])
 }

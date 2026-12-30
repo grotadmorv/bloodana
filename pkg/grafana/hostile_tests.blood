@@ -5,6 +5,11 @@ priv fn refusal(text: str) -> str {
     "read"
 }
 
+priv fn passes(board: dashboard.Dashboard) -> bool {
+    board.check() catch { dashboard.Invalid { .. } => return false }
+    true
+}
+
 test "what is not a dashboard is refused" {
     for text in ["", "{", "[]", "1", "null", "\"a\"", "{}", "{\"title\":\"x\"}", "{\"spec\":{\"elements\":{},\"title\":\"v2\"}}"] {
         assert refusal(text) != "read"
@@ -17,7 +22,7 @@ test "depth, size and counts are bounded" {
     assert refusal("{\"title\":\"${std.text.repeat("x", 5_000_000)}\",\"panels\":[]}") != "read"
     assert refusal("{\"panels\":[${std.text.repeat("0,", 500_000)}0]}") != "read"
     let many = import("{\"panels\":[${std.text.repeat("{\"type\":\"stat\",\"id\":1},", 3_000)}{\"type\":\"stat\"}]}")?
-    assert many.dashboard.panels.len() == 1_000 && many.notices.len() > 0 && many.notices.len() <= 2_001
+    assert many.dashboard.panels.len() == 500 && many.notices.len() > 0 && many.notices.len() <= 2_001
     let ids: Set<u64> = Set.new()
     for panel in many.dashboard.panels { assert ids.insert(panel.id) }
 }
@@ -37,6 +42,7 @@ test "a wrong type never stops the reading" {
             for value in values {
                 let text = "{\"title\":\"t\",\"panels\":[{\"type\":\"$kind\",\"$name\":$value}],\"rows\":[{\"panels\":[{\"$name\":$value}],\"$name\":$value}]}"
                 let found = import(text) catch { Invalid { .. } => continue }
+                assert passes(found.dashboard)
                 let _ = export(found.dashboard)
             }
         }
@@ -47,6 +53,7 @@ test "a wrong type at the root never stops the reading" {
     for name in ["time", "refresh", "timezone", "templating", "annotations", "links", "tags", "uid", "title", "__inputs", "__elements", "version", "timepicker"] {
         for value in ["null", "true", "1e308", "-5", "\"\"", "\"x\"", "[]", "{}", "[1]", "{\"list\":[1,null,{},[]]}", "{\"from\":1e300,\"to\":\"now-999999999999999999y\"}", "{\"list\":[{\"type\":\"query\",\"name\":\"q\",\"query\":[1],\"current\":5}]}"] {
             let found = import("{\"panels\":[],\"$name\":$value}") catch { Invalid { .. } => continue }
+            assert passes(found.dashboard)
             let _ = export(found.dashboard)
         }
     }
@@ -56,7 +63,7 @@ test "huge places and numbers stay inside the grid" {
     let panel = panel_with(r#"{"type":"stat","gridPos":{"x":1e300,"y":-1e300,"w":9223372036854775807,"h":1e18},"fieldConfig":{"defaults":{"decimals":1e9,"min":1e999}}}"#)?
     let place = panel.place
     assert place.x >= 0 && place.x + place.w <= dashboard.COLUMNS && place.y >= 0 && place.h <= 1_000
-    assert panel.style.decimals == .None
+    assert panel.style.decimals == .Some(15) && panel.style.low == .None
 }
 
 test "a constant cannot multiply the size of a dashboard" {
@@ -65,4 +72,23 @@ test "a constant cannot multiply the size of a dashboard" {
     constants.insert("X", std.text.repeat("y", 100_000))
     let board = import(text)?.connect(Map.new(), constants)
     assert board.panels[0].queries[0].text.len() <= 1_100_000
+}
+
+test "what a save would refuse is repaired with a notice" {
+    let found = import(r#"{"uid":"a b/c","title":" ","refresh":"9w","panels":[
+        {"id":1,"type":"stat","gridPos":{"x":0,"y":0,"w":12,"h":8},"targets":[{"refId":"A","expr":"a"},{"refId":"A","expr":"b"}]},
+        {"id":1,"type":"stat","gridPos":{"x":6,"y":2,"w":12,"h":9999}}],
+        "templating":{"list":[{"type":"query","name":"a","query":"$b"},{"type":"query","name":"b","query":"$a"},{"type":"custom","name":"b-c","query":"1"}]}}"#)?
+    let board = found.dashboard
+    assert passes(board) && passes(import(export(board))?.dashboard)
+    same("${board.uid} ${board.title} ${board.panels[1].id} ${board.panels[0].queries[1].ref_id}", "a-b-c Untitled 2 B")
+    assert board.refresh_ms == window.DAY && board.variables.len() == 2 && board.variables[1].text == ""
+    let told = std.text.join([notice.text() for notice in found.notices], "\n")
+    for part in ["uid", "title", "refresh", "refId", "depend on each other", "b-c"] {
+        same("$part ${told.contains(part)}", "$part true")
+    }
+}
+
+test "both fixtures can be saved" {
+    assert passes(import(MODERN)?.dashboard) && passes(import(OLD)?.dashboard)
 }

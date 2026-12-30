@@ -18,6 +18,7 @@ priv fn read_color(mut draft: Draft, node: Node) -> Option<display.Color> {
 
 priv fn near_color(base: str, text: str) -> Option<display.Color> {
     if base == "text" { return .Some(.White) }
+    if base == "transparent" { return .Some(.Gray) }
     if display.Color.from_name(base) is .Some(color) { .Some(color) } else { painted(text) }
 }
 

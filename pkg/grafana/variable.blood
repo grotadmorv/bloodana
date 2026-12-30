@@ -1,8 +1,7 @@
 namespace grafana
 
-pub const ALL: str = "$$__all"
-
-priv const MOST_VARIABLES: u64 = 200
+priv const AUTOMATIC: str = "$$__auto"
+priv const MOST_VARIABLES: u64 = 100
 priv const MOST_CHOSEN: u64 = 1_000
 priv const VARIABLE_KINDS: [(str, dashboard.VariableKind); 8] = [
     ("query", .Query), ("custom", .Custom), ("textbox", .TextBox), ("constant", .Constant), ("datasource", .Datasource)
@@ -21,12 +20,12 @@ priv fn read_variables(mut draft: Draft, root: Node) -> Vec<dashboard.Variable> 
     let all: Vec<dashboard.Variable> = []
     for item in list {
         let name = draft.text(item, "name")
-        if name.is_empty() || all.any({ known => known.name == name }) {
-            draft.note(item, "a variable needs its own name, it is left out")
+        if !is_variable_name(name) || all.any({ known => known.name == name }) {
+            draft.note(item, "a variable needs its own name of letters, digits and _, ${quoted(name)} is left out")
             draft.ignore(item)
             continue
         }
-        if read_variable(mut draft, item, name) is .Some(found) { all.push(found) }
+        if read_variable(mut draft, item, name) is .Some(found) { all.push(untangled(mut draft, found, all)) }
     }
     all
 }
@@ -50,10 +49,10 @@ priv fn read_variable(mut draft: Draft, item: Node, name: str) -> Option<dashboa
         draft.note_as("variable $name", "the chosen source ${quoted(current[0])} is not known here, choose one again")
         current = []
     }
-    if kind == .Interval && current.any({ value => value.starts_with("$$__auto") }) { current = [] }
+    if kind == .Interval && current.any({ value => value.starts_with(AUTOMATIC) }) { current = ["auto"] }
     if kind == .AdHoc { current = read_filters(mut draft, item) }
     let text = variable_text(mut draft, item, kind)
-    draft.ignore(draft.at(item, "options"))
+    draft.ignore_all(item, ["options", "auto", "auto_count", "auto_min"])
     .Some(dashboard.Variable {
         name: name.clone()
         label: draft.text(item, "label")
@@ -68,6 +67,24 @@ priv fn read_variable(mut draft: Draft, item: Node, name: str) -> Option<dashboa
         current
         hide: read_hide(mut draft, item)
     })
+}
+
+priv fn is_variable_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || name.starts_with("__") || std.text.is_ascii_digit(name.byte(0)) { return false }
+    for byte in std.bytes.of_str(name) { if !std.text.is_ascii_alnum(byte) && byte != 95 { return false } }
+    true
+}
+
+priv fn untangled(mut draft: Draft, found: dashboard.Variable, others: [dashboard.Variable]) -> dashboard.Variable {
+    let all = others.to_vec()
+    all.push(found.clone())
+    let _ = dashboard.in_dependency_order(all) catch {
+        dashboard.Invalid { reason } => {
+            draft.note_as("variable ${found.name}", "$reason, its query is left out")
+            return dashboard.Variable { source_uid: "", text: "", pattern: "", ..found.clone() }
+        }
+    }
+    found.clone()
 }
 
 priv fn variable_kind(name: str) -> Option<dashboard.VariableKind> {
@@ -100,9 +117,10 @@ priv fn variable_text(mut draft: Draft, item: Node, kind: dashboard.VariableKind
             known.name()
         }
         .Interval => {
-            if draft.flag(item, "auto") { draft.note(draft.at(item, "auto"), "the automatic step of an interval is not offered") }
-            draft.ignore_all(item, ["auto_count", "auto_min"])
-            draft.scalar(query)
+            let steps = draft.scalar(query)
+            let count = draft.whole(item, "auto_count", 1, 100_000) ?? 30
+            let least = draft.text(item, "auto_min")
+            if draft.flag(item, "auto") { "auto $count ${if least.is_empty() { "10s" } else { least }},$steps" } else { steps }
         }
         .Custom => {
             draft.expect(item, "valuesFormat", "csv")
@@ -133,7 +151,7 @@ priv fn option_values(mut draft: Draft, item: Node) -> str {
     let values: Vec<str> = []
     for option in draft.items(item, "options", MOST_CHOSEN) {
         let value = draft.text(option, "value")
-        if value != ALL { values.push(value) }
+        if value != dashboard.ALL { values.push(value) }
     }
     std.text.join(values, ",")
 }
@@ -142,7 +160,14 @@ priv fn read_filters(mut draft: Draft, item: Node) -> Vec<str> {
     let filters: Vec<str> = []
     for filter in draft.items(item, "filters", 100) {
         draft.ignore(draft.at(filter, "condition"))
-        filters.push("${draft.text(filter, "key")}|${draft.text(filter, "operator")}|${draft.text(filter, "value")}")
+        let label = draft.text(filter, "key")
+        let operator = draft.text(filter, "operator")
+        let written = dashboard.LabelFilter { label, operator, value: draft.text(filter, "value") }.address_value()
+        if dashboard.LabelFilter.parse(written).is_some() {
+            filters.push(written)
+        } else {
+            draft.note(filter, "the filter ${quoted(written)} cannot be used here, it is left out")
+        }
     }
     filters
 }

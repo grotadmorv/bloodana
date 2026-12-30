@@ -1,6 +1,6 @@
 namespace grafana
 
-priv const MOST_TARGETS: u64 = 100
+priv const MOST_TARGETS: u64 = 50
 priv const FORGOTTEN: [str; 34] = [
     "nullPointMode", "valueName", "valueMaps", "rangeMaps", "mappingType", "mappingTypes", "valueFontSize", "prefix", "postfix"
     "prefixFontSize", "postfixFontSize", "nullText", "sparkline", "gauge", "colors", "colorBackground", "colorValue", "tableColumn", "format"
@@ -35,6 +35,7 @@ priv fn read_panel(mut draft: Draft, given: Node, otherwise: dashboard.Place) ->
     let panel = read_content(mut draft, item, place)
     panel.id = id.to_u64()
     panel.library_uid = library_uid
+    if item != given { draft.ignore_all(given, ["type"]) }
     for child in draft.tree.children(given) {
         if panel.visual != .Row || draft.name_of(child) != "panels" { draft.leftovers(child) }
     }
@@ -91,18 +92,30 @@ priv fn read_content(mut draft: Draft, item: Node, place: dashboard.Place) -> da
     panel.time_shift = draft.text(item, "timeShift")
     let origin = read_origin(mut draft, draft.at(item, "datasource"), Origin { uid: "", plugin: "" })
     if visual == .Row {
-        draft.ignore_all(item, ["targets", "showTitle", "titleSize", "fieldConfig", "options"])
+        draft.ignore_all(item, ["targets", "collapse", "showTitle", "titleSize", "fieldConfig", "options"])
         return panel
     }
     let inherited = if origin.uid == MIXED_SOURCE { Origin { uid: "", plugin: "" } } else { origin }
     for target in draft.items(item, "targets", MOST_TARGETS) {
-        panel.queries.push(read_target(mut draft, target, inherited, visual, panel.queries.len()))
+        let query = read_target(mut draft, target, inherited, visual, panel.queries.len())
+        let taken = [known.ref_id.clone() for known in panel.queries]
+        if taken.contains(query.ref_id) {
+            query.ref_id = free_ref(taken)
+            draft.note(draft.at(target, "refId"), "two queries have this name, the second one becomes ${query.ref_id}")
+        }
+        panel.queries.push(query)
     }
     panel.transforms = read_transforms(mut draft, item)
     read_looks(mut draft, item, written, mut panel)
     if draft.has(item, "maxDataPoints") { panel.options.insert("max_points", draft.text(item, "maxDataPoints")) }
     if draft.has(item, "interval") { panel.options.insert("min_interval", draft.text(item, "interval")) }
     panel
+}
+
+priv fn free_ref(taken: [str]) -> str {
+    let place: u64 = 0
+    while taken.any({ name => name == letter_name(place) }) { place += 1 }
+    letter_name(place)
 }
 
 priv fn read_looks(mut draft: Draft, item: Node, written: str, mut panel: dashboard.Panel) {

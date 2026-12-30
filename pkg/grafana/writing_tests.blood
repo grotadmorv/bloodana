@@ -1,31 +1,34 @@
 namespace grafana
 
-priv fn same_boards(first: dashboard.Dashboard, second: dashboard.Dashboard) {
-    std.test.assert_eq(first.panels.len(), second.panels.len())
+priv fn same_boards(first: dashboard.Dashboard, second: dashboard.Dashboard) needs { std.test.Asserts } {
+    same(first.panels.len(), second.panels.len())
     for i in 0..first.panels.len() {
         let (one, two) = (first.panels[i].clone(), second.panels[i].clone())
-        for entry in one.options.entries() { std.test.assert_eq("${one.id} ${entry.0}=${two.option(entry.0, "?")}", "${one.id} ${entry.0}=${entry.1}") }
-        std.test.assert_eq("${one.queries}", "${two.queries}")
-        std.test.assert_eq("${one.transforms}", "${two.transforms}")
-        std.test.assert_eq("${one.style}", "${two.style}")
-        std.test.assert_eq(one.overrides.len(), two.overrides.len())
+        for entry in one.options.entries() { same("${one.id} ${entry.0}=${two.option(entry.0, "?")}", "${one.id} ${entry.0}=${entry.1}") }
+        same("${one.queries}", "${two.queries}")
+        same("${one.transforms}", "${two.transforms}")
+        same("${one.style}", "${two.style}")
+        same(one.overrides.len(), two.overrides.len())
         for j in 0..one.overrides.len() {
-            assert one.overrides[j].when == two.overrides[j].when
+            same("${two.overrides[j].when}", "${one.overrides[j].when}")
+            for entry in two.overrides[j].settings.entries() { same("${entry.0}=${one.overrides[j].settings.lookup(entry.0) ?? "?"}", "${entry.0}=${entry.1}") }
             for entry in one.overrides[j].settings.entries() {
-                std.test.assert_eq("${entry.0}=${two.overrides[j].settings.lookup(entry.0) ?? "?"}", "${entry.0}=${entry.1}")
+                same("${entry.0}=${two.overrides[j].settings.lookup(entry.0) ?? "?"}", "${entry.0}=${entry.1}")
             }
         }
+        for entry in two.options.entries() { same("${one.id} ${entry.0}=${one.option(entry.0, "?")}", "${two.id} ${entry.0}=${entry.1}") }
+        same("${two.place} ${two.title} ${two.links} ${two.repeat} ${two.library_uid}", "${one.place} ${one.title} ${one.links} ${one.repeat} ${one.library_uid}")
         assert one == two
     }
-    std.test.assert_eq("${first.variables}", "${second.variables}")
-    std.test.assert_eq("${first.annotations}", "${second.annotations}")
+    same("${first.variables}", "${second.variables}")
+    same("${first.annotations}", "${second.annotations}")
     assert first == second
 }
 
 test "a dashboard survives a trip through the format" {
     let board = imported_from(MODERN)?.dashboard
     let again = import(export(board))?
-    std.test.assert_eq(std.text.join([notice.text() for notice in again.notices], "\n"), "")
+    same(std.text.join([notice.text() for notice in again.notices], "\n"), "")
     same_boards(board, again.dashboard)
     let old = imported_from(OLD)?.dashboard
     same_boards(old, import(export(old))?.dashboard)
@@ -44,7 +47,7 @@ test "every visual keeps every option it knows" {
         let again = import(export(board))?.dashboard.panels[0].clone()
         for entry in board.panels[0].options.entries() {
             if entry.0 == "legend" { continue }
-            std.test.assert_eq("${visual.name()} ${entry.0}=${again.option(entry.0, "?")}", "${visual.name()} ${entry.0}=${entry.1}")
+            same("${visual.name()} ${entry.0}=${again.option(entry.0, "?")}", "${visual.name()} ${entry.0}=${entry.1}")
         }
     }
 }
@@ -53,9 +56,9 @@ test "a closed row is written with its panels inside" {
     let text = export(imported_from(MODERN)?.dashboard)
     let tree = Tree.parse(text)?
     let panels = tree.children(tree.child(ROOT, "panels"))
-    std.test.assert_eq(panels.len(), 6)
-    std.test.assert_eq(tree.children(tree.child(panels[3], "panels")).len(), 2)
-    std.test.assert_eq(tree.write(tree.child(tree.child(panels[4], "gridPos"), "y")), "9")
+    same(panels.len(), 6)
+    same(tree.children(tree.child(panels[3], "panels")).len(), 2)
+    same(tree.write(tree.child(tree.child(panels[4], "gridPos"), "y")), "9")
 }
 
 test "the kind of a known source is written" {
@@ -68,7 +71,7 @@ test "the kind of a known source is written" {
     }
     let text = export_with(board, [config])
     assert text.contains("marcusolsson-csv-datasource") && !text.contains("hidden")
-    std.test.assert_eq(import(text)?.dashboard.panels[0].queries[0].text, "data.csv")
+    same(import(text)?.dashboard.panels[0].queries[0].text, "data.csv")
 }
 
 test "a whole hour of offset becomes a zone" {
@@ -76,5 +79,5 @@ test "a whole hour of offset becomes a zone" {
     board.offset_minutes = 120
     let text = export(board)
     assert text.contains("Etc/GMT-2")
-    std.test.assert_eq(import(text)?.dashboard.offset_minutes, 120)
+    same(import(text)?.dashboard.offset_minutes, 120)
 }

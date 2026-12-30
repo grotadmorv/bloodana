@@ -83,10 +83,9 @@ priv fn read_duration(mut draft: Draft, item: Node, name: str) -> i64 {
 }
 
 priv fn read_condition(mut draft: Draft, evaluator: Node) -> Option<expression.Condition> {
-    let limits: Vec<f64> = []
-    for item in draft.items(evaluator, "params", 2) { limits.push(draft.number_at(item) ?? 0.0) }
-    while limits.len() < 2 { limits.push(0.0) }
-    let (limit, high) = (limits[0], limits[1])
+    let limits = [draft.number_at(item) ?? 0.0 for item in draft.items(evaluator, "params", 2)]
+    let limit = if limits.is_empty() { 0.0 } else { limits[0] }
+    let high = if limits.len() < 2 { 0.0 } else { limits[1] }
     match draft.text(evaluator, "type") {
         "gt" => .Some(.Above { limit })
         "lt" => .Some(.Below { limit })

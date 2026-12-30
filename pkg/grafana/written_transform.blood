@@ -44,9 +44,9 @@ priv fn write_transform(mut sheet: Sheet, one: transform.Transform) -> str {
         }
         .GroupBy { keys, aggregates } => {
             let fields = [(key.clone(), "{\"operation\":\"groupby\",\"aggregations\":[]}") for key in keys]
-            for one in aggregates {
-                let calculations = listed_texts([calculation.name() for calculation in one.calculations])
-                fields.push((one.field.clone(), "{\"operation\":\"aggregate\",\"aggregations\":$calculations}"))
+            for aggregate in aggregates {
+                let calculations = listed_texts([calculation.name() for calculation in aggregate.calculations])
+                fields.push((aggregate.field.clone(), "{\"operation\":\"aggregate\",\"aggregations\":$calculations}"))
             }
             sheet.put("fields", named(fields))
             "groupBy"

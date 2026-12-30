@@ -1,6 +1,6 @@
 namespace grafana
 
-priv const MOST_PANELS: u64 = 1_000
+priv const MOST_PANELS: u64 = 500
 priv const FARTHEST: i64 = 100_000
 priv const TALLEST: i64 = 1_000
 priv const PIXELS_PER_LINE: f64 = 30.0
@@ -53,7 +53,7 @@ priv fn read_layout(mut draft: Draft, root: Node) -> Vec<dashboard.Panel> {
         panels.truncate(MOST_PANELS)
     }
     give_ids(mut panels)
-    panels
+    dashboard.settle(panels)
 }
 
 priv fn read_nested(mut draft: Draft, row: Node, below: i64, room: u64) -> Vec<dashboard.Panel> {

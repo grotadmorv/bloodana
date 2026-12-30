@@ -144,7 +144,7 @@ priv fn read_series_overrides(mut draft: Draft, item: Node, settings: [Setting],
     for member in draft.members(draft.at(item, "aliasColors")) {
         if overrides.len() == MOST_OVERRIDES { break }
         let changes: Map<str, str> = Map.new()
-        if read_color(mut draft, member.1) is .Some(color) { changes.insert("color", color.name()) }
+        if read_color(mut draft, member.1) is .Some(color) { fix_color(mut changes, color) }
         overrides.push(dashboard.Override { when: .Named { name: member.0.clone() }, settings: changes })
     }
     for rule in draft.items(item, "seriesOverrides", MOST_OVERRIDES) {
@@ -158,6 +158,11 @@ priv fn read_series_overrides(mut draft: Draft, item: Node, settings: [Setting],
         read_series_override(mut draft, rule, right, mut looks)
         if !looks.options.is_empty() { overrides.push(dashboard.Override { when, settings: looks.options.clone() }) }
     }
+}
+
+priv fn fix_color(mut changes: Map<str, str>, color: display.Color) {
+    changes.insert("color_scheme", "fixed")
+    changes.insert("color", color.name())
 }
 
 priv fn copied(settings: [Setting]) -> Vec<Setting> {
@@ -179,7 +184,7 @@ priv fn read_series_override(mut draft: Draft, rule: Node, right: Node, mut look
     keep(mut looks, "custom.fillBelowTo", draft.text(rule, "fillBelowTo"))
     if !draft.flag_or(rule, "legend", true) { looks.options.insert("hide_in", "legend") }
     if draft.flag(rule, "hiddenSeries") { looks.options.insert("hide_in", "viz") }
-    if read_color(mut draft, draft.at(rule, "color")) is .Some(color) { looks.options.insert("color", color.name()) }
+    if read_color(mut draft, draft.at(rule, "color")) is .Some(color) { fix_color(mut looks.options, color) }
     if draft.text(rule, "yaxis") != "2" { return }
     keep(mut looks, "custom.axisPlacement", "right")
     let style = display.Style.plain()

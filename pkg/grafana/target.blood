@@ -37,6 +37,10 @@ priv fn read_target(mut draft: Draft, item: Node, inherited: Origin, visual: das
 priv fn ref_id_for(mut draft: Draft, item: Node, place: u64) -> str {
     let given = draft.text(item, "refId")
     if !given.is_empty() { return clip(given) }
+    letter_name(place)
+}
+
+priv fn letter_name(place: u64) -> str {
     let letter = place % 26
     let round = place / 26
     "${LETTERS[letter..letter + 1]}${if round == 0 { "" } else { "$round" }}"

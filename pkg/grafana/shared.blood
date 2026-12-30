@@ -135,21 +135,8 @@ priv fn write_thresholds(thresholds: display.Thresholds, mut changes: Map<str, s
     changes.insert("threshold_mode", if thresholds.mode == .Percentage { "percentage" } else { "absolute" })
 }
 
-priv fn write_mappings(mappings: [display.Mapping], mut changes: Map<str, str>) {
-    for i in 0..mappings.len() {
-        let start = "mapping.${i + 1}"
-        match mappings[i].when {
-            .Value { text } => changes.insert("$start.value", text.clone())
-            .Regex { expression } => changes.insert("$start.regex", expression.clone())
-            .Special { kind } => changes.insert("$start.special", special_name(kind))
-            .Range { low, high } => {
-                changes.insert("$start.from", optional_number(low))
-                changes.insert("$start.to", optional_number(high))
-            }
-        }
-        if mappings[i].text is .Some(text) { changes.insert("$start.text", text.clone()) }
-        if mappings[i].color is .Some(color) { changes.insert("$start.color", color.name()) }
-    }
+priv fn write_mappings(mappings: Vec<display.Mapping>, mut changes: Map<str, str>) {
+    if !mappings.is_empty() { changes.insert("mappings", dashboard.encode(mappings)) }
 }
 
 priv fn write_links(links: Vec<dashboard.Link>, mut changes: Map<str, str>) {
@@ -159,8 +146,6 @@ priv fn write_links(links: Vec<dashboard.Link>, mut changes: Map<str, str>) {
         changes.insert("link.${i + 1}.new_tab", if links[i].new_tab { "true" } else { "false" })
     }
 }
-
-priv fn optional_number(value: Option<f64>) -> str { if value is .Some(number) { plain_number(number) } else { "" } }
 
 priv fn special_name(kind: display.Special) -> str {
     match kind {

@@ -24,7 +24,7 @@ priv const MODERN: str = r##"{
     {"type": "textbox", "name": "word", "query": "abc", "current": {"text": "abc", "value": "abc"}},
     {"type": "constant", "name": "zone", "query": "${VAR_ZONE}", "hide": 2},
     {"type": "datasource", "name": "source", "query": "loki", "current": {}},
-    {"type": "interval", "name": "step", "query": "1m,5m,1h", "current": {"text": "5m", "value": "5m"}},
+    {"type": "interval", "name": "step", "query": "1m,5m,1h", "auto": true, "auto_count": 20, "auto_min": "5s", "current": {"text": "auto", "value": "$__auto_interval_step"}},
     {"type": "adhoc", "name": "filters", "datasource": {"type": "prometheus", "uid": "${DS_METRICS}"}, "filters": [{"key": "job", "operator": "=", "value": "api"}]},
     {"type": "switch", "name": "raw", "current": {"text": "off", "value": "off"}, "options": [{"text": "on", "value": "on"}, {"text": "off", "value": "off"}]}
   ]},
@@ -126,4 +126,8 @@ priv fn reasons_with(body: str) -> str fails { Invalid } {
 
 priv fn pairs_of(options: Map<str, str>, names: [str]) -> str {
     std.text.join([options.lookup(name) ?? "?" for name in names], " ")
+}
+
+priv fn same<T: std.Eq + std.Show>(got: T, want: T) needs { std.test.Asserts } {
+    std.test.assert_eq("$got is not $want", got, want)
 }

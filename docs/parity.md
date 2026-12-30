@@ -26,7 +26,9 @@ What Bloodana covers, checked against the Grafana documentation. A line is marke
 | Alert rule states, pending period, no data, errors, missing series | Engine |
 | Notification policies, grouping, repeat | Engine |
 | Silences, mute and active timings, inhibition | Engine, with named time zones |
-| Contact points, message templates, rule groups, keep firing for | Not started |
+| Rule groups, keep firing for, recording rules, message templates, history | Engine |
+| Contact points: webhook, email, Slack, Discord, Telegram, Teams, PagerDuty, Opsgenie, Pushover, Google Chat | Engine, tested against stand-ins only; email needs TLS 1.3 |
+| Other contact points, images in notifications, YAML provisioning | Not started |
 | Users, roles, teams, service accounts, folder and dashboard permissions, public links | Engine, one organization |
 | Custom roles, LDAP, OAuth | Not started |
 | Grafana dashboard import | Not started |

@@ -1,0 +1,138 @@
+namespace contact
+
+priv const NANOS: u64 = 1_000_000
+priv const PATIENCE_MS: u64 = 20_000
+
+priv enum Line {
+    Bare { wire: tls.io.Wire }
+    Covered { stream: tls.io.Stream }
+}
+
+priv fn close_line(move line: Line) needs { std.sys.Net } {
+    match line {
+        .Bare { wire } => wire.close()
+        .Covered { stream } => stream.close()
+    }
+}
+
+priv fn dial(host: str, port: u16) -> std.os.Fd needs { std.sys.Net, http.HostLookup } fails { Failure } {
+    let hosts = http.HostLookup.resolve(host) catch { _ => fail lost("the mail server name does not resolve") }
+    let addresses = std.sys.SocketAddr.from_dns(hosts, port) catch { _ => fail lost("the mail server name does not resolve") }
+    for address in addresses {
+        let fd = std.sys.Net.connect(address, .Some(std.os.Timespec { sec: 10, nsec: 0 })) catch { std.sys.IoError { .. } => continue }
+        std.sys.Net.set_nonblocking(fd, true) catch { std.sys.IoError { .. } => {
+            std.sys.Net.close(move fd) ?? ()
+            continue
+        } }
+        return fd
+    }
+    fail lost("the mail server does not answer")
+}
+
+priv fn cover(move fd: std.os.Fd, host: str, deadline: u64) -> Line
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Failure } {
+    let settings = trusted(host) catch { failure => {
+        std.sys.Net.close(move fd) ?? ()
+        fail failure
+    } }
+    let (config, seed) = move settings
+    let waiting = tls.io.Handshake.client_manual(move config, move fd, seed, std.sys.Clock.wall())
+    loop (handshake: tls.io.Handshake = waiting) {
+        let drive = handshake.advance() catch { _ => fail lost("the encrypted connection failed: the mail server must speak TLS 1.3") }
+        match drive {
+            .Open { stream } => break Line.Covered { stream }
+            .Waiting { hs } => {
+                if !await(hs.borrow_fd(), hs.wants_write(), deadline) {
+                    hs.close()
+                    fail lost("the mail server is too slow")
+                }
+                continue(hs)
+            }
+        }
+    }
+}
+
+priv fn trusted(host: str) -> (tls.ClientConfig, [u8; 32]) needs { std.sys.Random, std.sys.TlsRoots } fails { Failure } {
+    let server_name = tls.ServerName.parse(host) catch { _ => fail lost("the mail server name is not valid") }
+    let roots = tls.TrustStore.system() catch { _ => fail lost("the system certificates cannot be read") }
+    let bytes = std.sys.Random.bytes(32) catch { _ => fail lost("no random bytes") }
+    let seed = [0u8; 32]
+    for i in 0..32 { seed[i] = bytes[i] }
+    (tls.ClientConfig { server_name, roots }, seed)
+}
+
+priv fn send(move line: Line, bytes: [u8], deadline: u64) -> Line needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    match line {
+        .Bare { wire } => {
+            wire.queue_write(bytes)
+            loop {
+                let flushed = wire.flush()
+                if flushed is .Done { break Line.Bare { wire } }
+                if flushed is .Failed { .. } || !await(wire.borrow(), true, deadline) {
+                    wire.close()
+                    fail lost("the mail server closed the connection")
+                }
+            }
+        }
+        .Covered { stream } => {
+            loop (current: tls.io.Stream = stream, at: u64 = 0) {
+                if at == bytes.len && !current.wants_write() { break Line.Covered { stream: current } }
+                let (next, flow) = current.write(bytes[at..bytes.len])
+                match flow {
+                    .Moved { n } => continue(next, at + n)
+                    .Blocked => if await(next.borrow_fd(), true, deadline) { continue(next, at) }
+                    _ => ()
+                }
+                next.close()
+                fail lost("the mail server closed the connection")
+            }
+        }
+    }
+}
+
+priv fn receive(move line: Line, mut into: std.bytes.Bytes, deadline: u64) -> Line
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    match line {
+        .Bare { wire } => {
+            loop {
+                let flow = wire.receive()
+                if flow is .Moved { .. } {
+                    wire.take_read(mut into)
+                    break Line.Bare { wire }
+                }
+                if !(flow is .Blocked) || !await(wire.borrow(), false, deadline) {
+                    wire.close()
+                    fail lost("the mail server closed the connection")
+                }
+            }
+        }
+        .Covered { stream } => {
+            loop (current: tls.io.Stream = stream) {
+                let (next, flow) = current.read(mut into)
+                match flow {
+                    .Moved { n } => if n > 0 { break Line.Covered { stream: next } } else { continue(next) }
+                    .Blocked => if await(next.borrow_fd(), next.wants_write(), deadline) { continue(next) }
+                    _ => ()
+                }
+                next.close()
+                fail lost("the mail server closed the connection")
+            }
+        }
+    }
+}
+
+priv fn await(fd: std.os.BorrowedFd, writes: bool, deadline: u64) -> bool needs { std.sys.Poll, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now >= deadline { return false }
+    let poller = std.sys.Poll.open() catch { std.sys.IoError { .. } => return false }
+    let interest = std.sys.Interest.of(if writes { .Writable } else { .Readable })
+    let events: Vec<std.sys.PollEvent> = []
+    let count: u64 = 0
+    if (try std.sys.Poll.register(mut poller, fd.raw_fd(), std.sys.Token { raw: 1 }, interest)).is_ok() {
+        count = std.sys.Poll.wait(mut poller, mut events, .Some(deadline - now)) ?? 0
+    }
+    std.sys.Poll.close(mut poller) ?? ()
+    count > 0
+}
+
+priv fn lost(reason: str) -> Failure { Failure { reason: reason.clone(), retryable: true } }

@@ -1,0 +1,287 @@
+namespace template
+
+priv const DEEPEST_NESTING: u64 = 40
+
+pub struct Program {
+    priv templates: Map<str, Vec<Node>>
+    priv main: Vec<Node>
+}
+
+pub fn Program.parse(definitions: [str], main: str) -> Program fails { Invalid } {
+    let program = Program { templates: Map.new(), main: [] }
+    for source in definitions { let _ = read_source(mut program, source)? }
+    program.main = read_source(mut program, main)?
+    program
+}
+
+pub fn Program.names(program: Program) -> Vec<str> { program.templates.keys_view().to_vec() }
+
+priv struct Reader {
+    tokens: Vec<Token>
+    at: u64
+    depth: u64
+}
+
+@derive(Copy)
+priv enum Ending { End, Else, ElseIf, ElseWith }
+
+priv fn read_source(mut program: Program, source: str) -> Vec<Node> fails { Invalid } {
+    let reader = Reader { tokens: tokenize(source)?, at: 0, depth: 0 }
+    let main: Vec<Node> = []
+    while reader.at < reader.tokens.len() {
+        if is_definition(reader) {
+            let (name, body) = read_definition(mut reader)?
+            program.templates.insert(name, move body)
+            continue
+        }
+        if read_node(mut reader, false)? is .Some(node) { main.push(move node) }
+    }
+    main
+}
+
+priv fn is_definition(reader: Reader) -> bool {
+    peek_at(reader, 0) == .Some(.Open) && peek_at(reader, 1) == .Some(.Name { name: "define" })
+}
+
+priv fn read_definition(mut reader: Reader) -> (str, Vec<Node>) fails { Invalid } {
+    reader.at += 2
+    let name = read_text(mut reader)?
+    expect(mut reader, .Close)?
+    let (body, ending) = read_body(mut reader, false)?
+    if !(ending is .End) { fail broken("a template definition needs an end") }
+    (name, move body)
+}
+
+priv fn read_body(mut reader: Reader, in_loop: bool) -> (Vec<Node>, Ending) fails { Invalid } {
+    enter(mut reader)?
+    let nodes: Vec<Node> = []
+    while true {
+        if reader.at >= reader.tokens.len() { fail broken("a block is not closed") }
+        if read_ending(mut reader)? is .Some(ending) {
+            reader.depth -= 1
+            return (move nodes, move ending)
+        }
+        if read_node(mut reader, in_loop)? is .Some(node) { nodes.push(move node) }
+    }
+    fail broken("a block is not closed")
+}
+
+priv fn read_ending(mut reader: Reader) -> Option<Ending> fails { Invalid } {
+    if peek_at(reader, 0) != .Some(.Open) { return .None }
+    let .Some(.Name { name }) = peek_at(reader, 1) else { return .None }
+    if name == "end" {
+        reader.at += 2
+        expect(mut reader, .Close)?
+        return .Some(.End)
+    }
+    if name != "else" { return .None }
+    reader.at += 2
+    if take(mut reader, .Name { name: "if" }) { return .Some(.ElseIf) }
+    if take(mut reader, .Name { name: "with" }) { return .Some(.ElseWith) }
+    expect(mut reader, .Close)?
+    .Some(.Else)
+}
+
+priv fn read_node(mut reader: Reader, in_loop: bool) -> Option<Node> fails { Invalid } {
+    let token = next(mut reader)?
+    if token is .Raw { text } { return .Some(.Raw { text: text.clone() }) }
+    if token != .Open { fail broken("a template is malformed") }
+    let word = match peek_at(reader, 0) {
+        .Some(.Name { name }) => name.clone()
+        _ => ""
+    }
+    match word {
+        "if" => {
+            reader.at += 1
+            .Some(read_if(mut reader, in_loop)?)
+        }
+        "with" => {
+            reader.at += 1
+            .Some(read_with(mut reader, in_loop)?)
+        }
+        "range" => {
+            reader.at += 1
+            .Some(read_range(mut reader, in_loop)?)
+        }
+        "template" => {
+            reader.at += 1
+            let name = read_text(mut reader)?
+            let dot: Option<Pipe> = .None
+            if peek_at(reader, 0) != .Some(.Close) { dot = .Some(read_pipe(mut reader)?) }
+            expect(mut reader, .Close)?
+            .Some(.Include { name, dot })
+        }
+        "break" | "continue" => {
+            reader.at += 1
+            if !in_loop { fail broken("$word is only allowed inside range") }
+            expect(mut reader, .Close)?
+            .Some(if word == "break" { Node.Break } else { Node.Continue })
+        }
+        "define" | "block" => fail broken("$word is only allowed at the top level")
+        "end" | "else" => fail broken("unexpected $word")
+        _ => {
+            let node = read_action(mut reader)?
+            expect(mut reader, .Close)?
+            .Some(move node)
+        }
+    }
+}
+
+priv fn read_action(mut reader: Reader) -> Node fails { Invalid } {
+    if peek_at(reader, 0) is .Some(.Variable { name }) {
+        let operator = peek_at(reader, 1)
+        if operator == .Some(.Declare) || operator == .Some(.Assign) {
+            reader.at += 2
+            return .Set { name: name.clone(), declares: operator == .Some(.Declare), pipe: read_pipe(mut reader)? }
+        }
+    }
+    .Print { pipe: read_pipe(mut reader)? }
+}
+
+priv fn read_if(mut reader: Reader, in_loop: bool) -> Node fails { Invalid } {
+    let check = read_check(mut reader)?
+    let (body, ending) = read_body(mut reader, in_loop)?
+    .If { check, body, other: read_other(mut reader, ending, in_loop)? }
+}
+
+priv fn read_with(mut reader: Reader, in_loop: bool) -> Node fails { Invalid } {
+    let check = read_check(mut reader)?
+    let (body, ending) = read_body(mut reader, in_loop)?
+    .With { check, body, other: read_other(mut reader, ending, in_loop)? }
+}
+
+priv fn read_other(mut reader: Reader, ending: Ending, in_loop: bool) -> Vec<Node> fails { Invalid } {
+    enter(mut reader)?
+    let other: Vec<Node> = []
+    match ending {
+        .End => ()
+        .ElseIf => { other.push(read_if(mut reader, in_loop)?) }
+        .ElseWith => { other.push(read_with(mut reader, in_loop)?) }
+        .Else => {
+            let (body, last) = read_body(mut reader, in_loop)?
+            if !(last is .End) { fail broken("a block has two else") }
+            other = move body
+        }
+    }
+    reader.depth -= 1
+    other
+}
+
+priv fn read_check(mut reader: Reader) -> Check fails { Invalid } {
+    let name: Option<str> = .None
+    if peek_at(reader, 0) is .Some(.Variable { name: found }) && peek_at(reader, 1) == .Some(.Declare) {
+        name = .Some(found.clone())
+        reader.at += 2
+    }
+    let pipe = read_pipe(mut reader)?
+    expect(mut reader, .Close)?
+    Check { name, pipe }
+}
+
+priv fn read_range(mut reader: Reader, in_loop: bool) -> Node fails { Invalid } {
+    let names: Vec<str> = []
+    if peek_at(reader, 0) is .Some(.Variable { name: first }) {
+        if peek_at(reader, 1) == .Some(.Declare) {
+            names.push(first.clone())
+            reader.at += 2
+        } else if peek_at(reader, 1) == .Some(.Comma) {
+            let .Some(.Variable { name: second }) = peek_at(reader, 2) else { fail broken("range needs two variables") }
+            names = [first.clone(), second.clone()]
+            reader.at += 3
+            expect(mut reader, .Declare)?
+        }
+    }
+    let pipe = read_pipe(mut reader)?
+    expect(mut reader, .Close)?
+    let (body, ending) = read_body(mut reader, true)?
+    .Range { walk: Walk { names, pipe }, body, other: read_other(mut reader, ending, in_loop)? }
+}
+
+priv fn read_pipe(mut reader: Reader) -> Pipe fails { Invalid } {
+    enter(mut reader)?
+    let commands: Vec<Command> = [read_command(mut reader)?]
+    while take(mut reader, .Pipe) { commands.push(read_command(mut reader)?) }
+    reader.depth -= 1
+    Pipe { commands }
+}
+
+priv fn read_command(mut reader: Reader) -> Command fails { Invalid } {
+    let words: Vec<Word> = []
+    while read_word(mut reader)? is .Some(word) { words.push(move word) }
+    if words.is_empty() { fail broken("an action is empty") }
+    Command { words }
+}
+
+priv fn read_word(mut reader: Reader) -> Option<Word> fails { Invalid } {
+    let .Some(token) = peek_at(reader, 0) else { return .None }
+    let first: Vec<str> = []
+    let base: Base = match token {
+        .Dot => .Dot
+        .Field { name } => {
+            first.push(name.clone())
+            .Dot
+        }
+        .Variable { name } => .Variable { name: name.clone() }
+        .Text { value } => .Constant { value: .Text { value: value.clone() } }
+        .Whole { value } => .Constant { value: .Whole { value } }
+        .Number { value } => .Constant { value: .Number { value } }
+        .Name { name } => named(name)
+        .Left => {
+            reader.at += 1
+            let pipe = read_pipe(mut reader)?
+            if peek_at(reader, 0) != .Some(.Right) { fail broken("a parenthesis is not closed") }
+            .Group { pipe }
+        }
+        _ => return .None
+    }
+    reader.at += 1
+    Option.Some(Word { base, path: read_path(mut reader, first) })
+}
+
+priv fn named(name: str) -> Base {
+    match name {
+        "true" => .Constant { value: .Truth { value: true } }
+        "false" => .Constant { value: .Truth { value: false } }
+        "nil" => .Constant { value: .Missing }
+        _ => .Function { name: name.clone() }
+    }
+}
+
+priv fn read_path(mut reader: Reader, first: [str]) -> Vec<str> {
+    let path = first.to_vec()
+    while peek_at(reader, 0) is .Some(.Member { name }) {
+        path.push(name.clone())
+        reader.at += 1
+    }
+    path
+}
+
+priv fn read_text(mut reader: Reader) -> str fails { Invalid } {
+    if next(mut reader)? is .Text { value } { return value.clone() }
+    fail broken("a template name must be quoted")
+}
+
+priv fn enter(mut reader: Reader) fails { Invalid } {
+    reader.depth += 1
+    if reader.depth > DEEPEST_NESTING { fail broken("a template is nested too deeply") }
+}
+
+priv fn peek_at(reader: Reader, ahead: u64) -> Option<Token> { reader.tokens.get_cloned(reader.at + ahead) }
+
+priv fn next(mut reader: Reader) -> Token fails { Invalid } {
+    let .Some(token) = peek_at(reader, 0) else { fail broken("a template stops too early") }
+    reader.at += 1
+    token
+}
+
+priv fn take(mut reader: Reader, wanted: Token) -> bool {
+    if peek_at(reader, 0) != .Some(wanted.clone()) { return false }
+    reader.at += 1
+    true
+}
+
+priv fn expect(mut reader: Reader, wanted: Token) fails { Invalid } {
+    if !take(mut reader, wanted) { fail broken("a template is malformed") }
+}
+
+priv fn broken(reason: str) -> Invalid { Invalid { reason: reason.clone() } }

@@ -40,21 +40,57 @@ pub fn Policy.new(matchers: [Matcher]) -> Policy {
 
 pub fn Policy.root(contact: str) -> Policy { Policy { contact: .Some(contact.clone()), ..Policy.new([]) } }
 
+priv const DEEPEST_POLICY: u64 = 32
+priv const MOST_POLICIES: u64 = 2_000
+
 pub fn Policy.check(root: Policy) fails { Invalid } {
     if root.contact.is_none() { fail Invalid { reason: "the default policy needs a contact point" } }
     if !root.matchers.is_empty() { fail Invalid { reason: "the default policy matches every alert" } }
     if !root.mute.is_empty() || !root.active.is_empty() {
         fail Invalid { reason: "the default policy cannot have a timing" }
     }
-    check_times(root)?
+    let count: u64 = 0
+    check_tree(root, 0, mut count)?
 }
 
-pub fn Policy.route(root: Policy, labels: frame.Labels) -> Vec<Route> {
+pub fn Policy.check_direct(direct: Policy) fails { Invalid } {
+    if direct.contact.is_none() { fail Invalid { reason: "the notification settings need a contact point" } }
+    if !direct.children.is_empty() || !direct.matchers.is_empty() {
+        fail Invalid { reason: "the notification settings of a rule have no matcher and no child policy" }
+    }
+    check_times(direct)?
+}
+
+pub fn Policy.route(root: Policy, labels: frame.Labels) -> Vec<Route> { descend(root, first_route(root, "0"), labels) }
+
+pub fn Policy.direct_route(direct: Policy) -> Route {
+    let route = first_route(direct, "")
+    let groups = std.text.join(route.group_by, ",")
+    let timings = "${std.text.join(route.mute, ",")}|${std.text.join(route.active, ",")}"
+    Route { path: "direct|${route.contact}|$groups|${route.wait_ms}|${route.interval_ms}|${route.repeat_ms}|$timings", ..route }
+}
+
+pub fn Policy.contacts(policy: Policy) -> Set<str> {
+    let names: Set<str> = Set.new()
+    if policy.contact is .Some(contact) { names.insert(contact.clone()) }
+    for child in policy.children { for name in child.contacts().items_view() { names.insert(name.clone()) } }
+    names
+}
+
+pub fn Policy.timings(policy: Policy) -> Set<str> {
+    let names: Set<str> = Set.new()
+    for name in policy.mute { names.insert(name.clone()) }
+    for name in policy.active { names.insert(name.clone()) }
+    for child in policy.children { for name in child.timings().items_view() { names.insert(name.clone()) } }
+    names
+}
+
+priv fn first_route(policy: Policy, path: str) -> Route {
     let start = Route {
-        path: "0", contact: "", group_by: ["grafana_folder", "alertname"], wait_ms: GROUP_WAIT_MS
+        path: "", contact: "", group_by: ["grafana_folder", "alertname"], wait_ms: GROUP_WAIT_MS
         interval_ms: GROUP_INTERVAL_MS, repeat_ms: REPEAT_INTERVAL_MS, mute: [], active: []
     }
-    descend(root, inherit(start, root, "0"), labels)
+    inherit(start, policy, path)
 }
 
 pub fn Route.group_labels(route: Route, labels: frame.Labels) -> frame.Labels {
@@ -94,9 +130,17 @@ priv fn inherit(parent: Route, policy: Policy, path: str) -> Route {
     }
 }
 
+priv fn check_tree(policy: Policy, depth: u64, mut count: u64) fails { Invalid } {
+    count += 1
+    if depth > DEEPEST_POLICY || count > MOST_POLICIES { fail Invalid { reason: "the policy tree is too large" } }
+    check_times(policy)?
+    for child in policy.children { check_tree(child, depth + 1, mut count)? }
+}
+
 priv fn check_times(policy: Policy) fails { Invalid } {
-    if (policy.wait_ms ?? 0) < 0 { fail Invalid { reason: "the group wait cannot be negative" } }
-    if (policy.interval_ms ?? 1) <= 0 { fail Invalid { reason: "the group interval must be above zero" } }
-    if (policy.repeat_ms ?? 1) <= 0 { fail Invalid { reason: "the repeat interval must be above zero" } }
-    for child in policy.children { check_times(child)? }
+    check_period(policy.wait_ms ?? 0, "group wait")?
+    check_period(policy.interval_ms ?? 1, "group interval")?
+    check_period(policy.repeat_ms ?? 1, "repeat interval")?
+    if policy.interval_ms == .Some(0) { fail Invalid { reason: "the group interval must be above zero" } }
+    if policy.repeat_ms == .Some(0) { fail Invalid { reason: "the repeat interval must be above zero" } }
 }

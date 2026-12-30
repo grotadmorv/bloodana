@@ -1,0 +1,182 @@
+namespace alerting
+
+@derive(std.Json)
+pub struct InstanceWire {
+    priv labels: Map<str, str>
+    @std.Json(omit_empty) priv annotations: Map<str, str> = Map.new()
+    @std.Json(omit_empty) priv series: Map<str, str> = Map.new()
+    priv state: str
+    @std.Json(omit_empty) priv reason: str = ""
+    @std.Json(omit_empty) priv measures: Vec<MeasureWire> = []
+    priv since_ms: i64
+    priv started_ms: i64
+    priv evaluated_ms: i64
+    priv missing: u64 = 0
+}
+
+@derive(std.Json)
+priv struct MeasureWire {
+    ref_id: str
+    @std.Json(omit_empty) labels: Map<str, str> = Map.new()
+    value: str
+}
+
+@derive(std.Json)
+pub struct AlertWire {
+    priv labels: Map<str, str>
+    @std.Json(omit_empty) priv annotations: Map<str, str> = Map.new()
+    priv firing: bool
+    priv started_ms: i64
+    @std.Json(omit_empty) priv ended_ms: Option<i64> = .None
+    @std.Json(omit_empty) priv measures: Vec<MeasureWire> = []
+    priv rule_uid: str
+}
+
+@derive(std.Json)
+pub struct NotifierWire { priv groups: Vec<WaitingWire> }
+
+@derive(std.Json)
+priv struct WaitingWire {
+    path: str
+    contact: str
+    group_by: Vec<str>
+    wait_ms: i64
+    interval_ms: i64
+    repeat_ms: i64
+    mute: Vec<str> = []
+    active: Vec<str> = []
+    labels: Map<str, str>
+    alerts: Vec<AlertWire>
+    announced: Vec<str> = []
+    next_ms: i64
+    @std.Json(omit_empty) sent_ms: Option<i64> = .None
+}
+
+@derive(std.Json)
+pub struct TransitionWire {
+    priv at_ms: i64
+    priv rule_uid: str
+    priv labels: Map<str, str>
+    priv from: str
+    @std.Json(omit_empty) priv from_reason: str = ""
+    priv to: str
+    @std.Json(omit_empty) priv to_reason: str = ""
+    @std.Json(omit_empty) priv measures: Vec<MeasureWire> = []
+}
+
+pub fn Instance.to_wire(instance: Instance) -> InstanceWire {
+    InstanceWire {
+        labels: labels_to_map(instance.labels), annotations: labels_to_map(instance.annotations)
+        series: labels_to_map(instance.series), state: instance.state.name(), reason: reason_name(instance.reason)
+        measures: measures_to_wire(instance.measures), since_ms: instance.since_ms, started_ms: instance.started_ms
+        evaluated_ms: instance.evaluated_ms, missing: instance.missing
+    }
+}
+
+pub fn InstanceWire.from_wire(wire: InstanceWire) -> Instance fails { Invalid } {
+    Instance {
+        labels: map_to_labels(wire.labels), annotations: map_to_labels(wire.annotations), series: map_to_labels(wire.series)
+        state: read_state(wire.state)?, reason: Reason.from_name(wire.reason), measures: measures_from_wire(wire.measures)
+        since_ms: past(wire.since_ms)?, started_ms: past(wire.started_ms)?, evaluated_ms: past(wire.evaluated_ms)?
+        resolved: false, evicted: false, missing: std.num.min(wire.missing, 1_000_000)
+    }
+}
+
+pub fn Alert.to_wire(alert: Alert) -> AlertWire {
+    AlertWire {
+        labels: labels_to_map(alert.labels), annotations: labels_to_map(alert.annotations), firing: alert.firing
+        started_ms: alert.started_ms, ended_ms: alert.ended_ms, measures: measures_to_wire(alert.measures), rule_uid: alert.rule_uid.clone()
+    }
+}
+
+pub fn AlertWire.from_wire(wire: AlertWire) -> Alert fails { Invalid } {
+    Alert {
+        labels: map_to_labels(wire.labels), annotations: map_to_labels(wire.annotations), firing: wire.firing
+        started_ms: past(wire.started_ms)?, ended_ms: optional_past(wire.ended_ms)?, measures: measures_from_wire(wire.measures)
+        rule_uid: wire.rule_uid.clone()
+    }
+}
+
+pub fn Notifier.to_wire(notifier: Notifier) -> NotifierWire { NotifierWire { groups: [group_to_wire(group) for group in notifier.groups] } }
+
+pub fn NotifierWire.from_wire(wire: NotifierWire) -> Notifier fails { Invalid } {
+    let notifier = Notifier.new()
+    for group in wire.groups { notifier.groups.push(group_from_wire(group)?) }
+    notifier
+}
+
+pub fn Transition.to_wire(change: Transition) -> TransitionWire {
+    TransitionWire {
+        at_ms: change.at_ms, rule_uid: change.rule_uid.clone(), labels: labels_to_map(change.labels), from: change.from.name()
+        from_reason: reason_name(change.from_reason), to: change.to.name(), to_reason: reason_name(change.to_reason)
+        measures: measures_to_wire(change.measures)
+    }
+}
+
+pub fn TransitionWire.from_wire(wire: TransitionWire) -> Transition fails { Invalid } {
+    Transition {
+        at_ms: past(wire.at_ms)?, rule_uid: wire.rule_uid.clone(), labels: map_to_labels(wire.labels), from: read_state(wire.from)?
+        from_reason: Reason.from_name(wire.from_reason), to: read_state(wire.to)?, to_reason: Reason.from_name(wire.to_reason)
+        measures: measures_from_wire(wire.measures)
+    }
+}
+
+priv fn group_to_wire(group: Group) -> WaitingWire {
+    let route = group.route
+    WaitingWire {
+        path: route.path.clone(), contact: route.contact.clone(), group_by: route.group_by.clone(), wait_ms: route.wait_ms
+        interval_ms: route.interval_ms, repeat_ms: route.repeat_ms, mute: route.mute.clone(), active: route.active.clone()
+        labels: labels_to_map(group.labels), alerts: [alert.to_wire() for alert in group.alerts]
+        announced: group.announced.items(), next_ms: group.next_ms, sent_ms: group.sent_ms
+    }
+}
+
+priv fn group_from_wire(wire: WaitingWire) -> Group fails { Invalid } {
+    check_period(wire.wait_ms, "group wait")?
+    check_period(wire.interval_ms, "group interval")?
+    check_period(wire.repeat_ms, "repeat interval")?
+    if wire.interval_ms == 0 { fail Invalid { reason: "the group interval must be above zero" } }
+    let alerts: Vec<Alert> = []
+    for alert in wire.alerts { alerts.push(alert.from_wire()?) }
+    let announced: Set<str> = Set.new()
+    for text in wire.announced { announced.insert(text.clone()) }
+    let route = Route {
+        path: wire.path.clone(), contact: wire.contact.clone(), group_by: wire.group_by.clone(), wait_ms: wire.wait_ms
+        interval_ms: wire.interval_ms, repeat_ms: wire.repeat_ms, mute: wire.mute.clone(), active: wire.active.clone()
+    }
+    Group {
+        route, labels: map_to_labels(wire.labels), alerts, announced, next_ms: past(wire.next_ms)?, sent_ms: optional_past(wire.sent_ms)?
+    }
+}
+
+priv fn measures_to_wire(measures: [Measure]) -> Vec<MeasureWire> {
+    [MeasureWire { ref_id: measure.ref_id.clone(), labels: labels_to_map(measure.labels), value: "${measure.value}" } for measure in measures]
+}
+
+priv fn measures_from_wire(wires: [MeasureWire]) -> Vec<Measure> {
+    let measures: Vec<Measure> = []
+    for wire in wires {
+        let value = std.num.parse_f64(wire.value) ?? std.f64.NAN
+        measures.push(Measure { ref_id: wire.ref_id.clone(), labels: map_to_labels(wire.labels), value })
+    }
+    measures
+}
+
+priv fn reason_name(reason: Option<Reason>) -> str { if reason is .Some(known) { known.name() } else { "" } }
+
+priv fn read_state(name: str) -> State fails { Invalid } {
+    let .Some(state) = State.from_name(name) else { fail Invalid { reason: "unknown state $name" } }
+    state
+}
+
+priv const LATEST_MS: i64 = 253_402_300_799_999
+
+priv fn past(ms: i64) -> i64 fails { Invalid } {
+    if ms < -LATEST_MS || ms > LATEST_MS { fail Invalid { reason: "a date is out of range" } }
+    ms
+}
+
+priv fn optional_past(ms: Option<i64>) -> Option<i64> fails { Invalid } {
+    let .Some(known) = ms else { return .None }
+    .Some(past(known)?)
+}

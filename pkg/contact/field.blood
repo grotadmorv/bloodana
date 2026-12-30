@@ -1,0 +1,119 @@
+namespace contact
+
+@derive(Copy, Eq, Show)
+pub enum Entry { Line, Lines, Link, Truth, Choice, Pairs }
+
+@derive(Eq, Show)
+pub struct Field {
+    pub name: str
+    pub title: str
+    pub entry: Entry
+    pub required: bool
+    pub secret: bool
+    pub otherwise: str
+    pub choices: Vec<str>
+}
+
+priv const TITLE: str = template.TITLE
+priv const MESSAGE: str = template.MESSAGE
+
+pub fn Kind.fields(kind: Kind) -> Vec<Field> {
+    match kind {
+        .Webhook => webhook_fields()
+        .Email => [needed("addresses", "Addresses", .Lines), truth("singleEmail", "Single email", false), line("subject", "Subject", TITLE), lines("message", "Message", MESSAGE)]
+        .Slack => slack_fields()
+        .Discord => [
+            hidden("url", "Webhook URL", .Link, true), line("title", "Title", TITLE), lines("message", "Message", MESSAGE)
+            link("avatar_url", "Avatar URL"), truth("use_discord_username", "Use the Discord username", false)
+        ]
+        .Telegram => [
+            hidden("bottoken", "Bot API token", .Line, true), needed("chatid", "Chat ID", .Line), line("message_thread_id", "Message thread ID", "")
+            lines("message", "Message", MESSAGE), choice("parse_mode", "Parse mode", ["None", "Markdown", "MarkdownV2", "HTML"])
+            truth("disable_web_page_preview", "Disable web page preview", false), truth("protect_content", "Protect content", false)
+            truth("disable_notifications", "Disable notifications", false)
+        ]
+        .Teams => [
+            hidden("url", "URL", .Link, true), line("title", "Title", TITLE), line("sectiontitle", "Section title", "")
+            lines("message", "Message", MESSAGE)
+        ]
+        .PagerDuty => pagerduty_fields()
+        .Opsgenie => [
+            hidden("apiKey", "API key", .Line, true), needed("apiUrl", "Alert API URL", .Link), line("message", "Message", TITLE)
+            lines("description", "Description", MESSAGE), truth("autoClose", "Auto close incidents", true)
+            truth("overridePriority", "Override priority", true), choice("sendTagsAs", "Send notification tags as", ["tags", "details", "both"])
+        ]
+        .Pushover => pushover_fields()
+        .GoogleChat => [hidden("url", "URL", .Link, true), line("title", "Title", TITLE), lines("message", "Message", MESSAGE)]
+    }
+}
+
+pub fn Kind.field(kind: Kind, name: str) -> Option<Field> {
+    for field in kind.fields() {
+        if field.name == name || (field.entry == .Pairs && name.starts_with("${field.name}.") && name.len() > field.name.len() + 1) {
+            return .Some(field.clone())
+        }
+    }
+    .None
+}
+
+priv fn webhook_fields() -> Vec<Field> {
+    [
+        needed("url", "URL", .Link), choice("httpMethod", "HTTP method", ["POST", "PUT"])
+        line("username", "Basic authentication username", ""), hidden("password", "Basic authentication password", .Line, false)
+        line("authorization_scheme", "Authentication header scheme", "Bearer")
+        hidden("authorization_credentials", "Authentication header credentials", .Line, false)
+        Field { entry: .Pairs, secret: true, ..line("headers", "Extra headers", "") }
+        line("maxAlerts", "Max alerts", "0"), line("title", "Title", TITLE), lines("message", "Message", MESSAGE)
+        hidden("hmacConfig.secret", "HMAC secret", .Line, false), line("hmacConfig.header", "HMAC header", "X-Grafana-Alerting-Signature")
+        line("hmacConfig.timestampHeader", "HMAC timestamp header", ""), lines("payload.template", "Payload template", "")
+        Field { entry: .Pairs, ..line("payload.vars", "Payload variables", "") }
+    ]
+}
+
+priv fn slack_fields() -> Vec<Field> {
+    [
+        line("recipient", "Recipient", ""), hidden("token", "Token", .Line, false), hidden("url", "Webhook URL", .Link, false)
+        link("endpointUrl", "Endpoint URL"), line("username", "Username", "Bloodana"), line("icon_emoji", "Icon emoji", "")
+        link("icon_url", "Icon URL"), line("mentionUsers", "Mention users", ""), line("mentionGroups", "Mention groups", "")
+        choice("mentionChannel", "Mention channel", ["", "here", "channel"])
+        line("color", "Color", r##"{{ if eq .Status "firing" }}#D63232{{ else }}#36a64f{{ end }}"##)
+        line("title", "Title", r#"{{ template "slack.default.title" . }}"#), lines("text", "Text body", r#"{{ template "slack.default.text" . }}"#)
+    ]
+}
+
+priv fn pagerduty_fields() -> Vec<Field> {
+    [
+        hidden("integrationKey", "Integration key", .Line, true), line("severity", "Severity", "critical")
+        line("class", "Class", "default"), line("component", "Component", "Bloodana"), line("group", "Group", "default")
+        line("summary", "Summary", TITLE), line("source", "Source", "Bloodana"), line("client", "Client", "Bloodana")
+        line("client_url", "Client URL", "{{ .ExternalURL }}"), link("url", "PagerDuty URL")
+    ]
+}
+
+priv fn pushover_fields() -> Vec<Field> {
+    let priorities = ["", "2", "1", "0", "-1", "-2"]
+    [
+        hidden("apiToken", "API token", .Line, true), hidden("userKey", "User key(s)", .Line, true), line("device", "Device(s)", "")
+        choice("priority", "Alerting priority", priorities), choice("okPriority", "OK priority", priorities)
+        line("retry", "Retry", "30"), line("expire", "Expire", "120"), line("ttl", "TTL", ""), line("sound", "Alerting sound", "")
+        line("okSound", "OK sound", ""), line("title", "Title", TITLE), lines("message", "Message", MESSAGE)
+    ]
+}
+
+priv fn line(name: str, title: str, otherwise: str) -> Field {
+    Field { name: name.clone(), title: title.clone(), entry: .Line, required: false, secret: false, otherwise: otherwise.clone(), choices: [] }
+}
+
+priv fn lines(name: str, title: str, otherwise: str) -> Field { Field { entry: .Lines, ..line(name, title, otherwise) } }
+
+priv fn link(name: str, title: str) -> Field { Field { entry: .Link, ..line(name, title, "") } }
+
+priv fn needed(name: str, title: str, entry: Entry) -> Field { Field { entry, required: true, ..line(name, title, "") } }
+
+priv fn hidden(name: str, title: str, entry: Entry, required: bool) -> Field { Field { entry, required, secret: true, ..line(name, title, "") } }
+
+priv fn truth(name: str, title: str, otherwise: bool) -> Field { Field { entry: .Truth, ..line(name, title, "$otherwise") } }
+
+priv fn choice(name: str, title: str, choices: [str]) -> Field {
+    Field { entry: .Choice, choices: choices.to_vec(), ..line(name, title, choices[0]) }
+}

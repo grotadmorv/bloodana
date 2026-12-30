@@ -1,0 +1,9 @@
+namespace window
+
+pub shareable service Zones {
+    fn find(name: str) -> Option<Zone>
+}
+
+pub layer Zones.Missing: Zones {
+    fn find(_name: str) -> Option<Zone> { .None }
+}

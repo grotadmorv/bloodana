@@ -1,0 +1,252 @@
+namespace watch
+
+priv const SECOND: i64 = 1_000
+priv const START: i64 = 1_700_000_000_000
+
+priv service Lab {
+    fn set_value(value: Option<f64>)
+    fn set_failure(failure: Option<contact.Failure>)
+    fn sent() -> Vec<contact.Delivery>
+    fn samples() -> Vec<alerting.Sample>
+}
+
+priv struct Bench {
+    value: Option<f64>
+    failure: Option<contact.Failure>
+    sent: Vec<contact.Delivery>
+    samples: Vec<alerting.Sample>
+}
+
+layer StoppedClock(at_ms: i64): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: at_ms * 1_000_000 } }
+    fn zone_offset(_at: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_pause: std.time.Duration) { () }
+}
+
+priv fn new_bench() -> std.sync.Shared<std.sync.Mutex<Bench>> {
+    std.sync.Shared.new_mutex<Bench>(Bench { value: .Some(1.0), failure: .None, sent: [], samples: [] })
+}
+
+layer Workshop: Lab, source.Gateway, contact.Sender, Recorder {
+    let bench: std.sync.Shared<std.sync.Mutex<Bench>> = new_bench()
+    fn set_value(value: Option<f64>) { std.sync.Shared.with_mutex(bench, { mut it => { it.value = value } }) }
+    fn set_failure(failure: Option<contact.Failure>) { std.sync.Shared.with_mutex(bench, { mut it => { it.failure = failure.clone() } }) }
+    fn sent() -> Vec<contact.Delivery> { std.sync.Shared.with_mutex(bench, { it => it.sent.clone() }) }
+    fn samples() -> Vec<alerting.Sample> { std.sync.Shared.with_mutex(bench, { it => it.samples.clone() }) }
+    fn sources() -> Vec<source.Config> { [] }
+    fn run(queries: [source.Query], request: source.Request) -> Vec<source.Answer> {
+        let value = std.sync.Shared.with_mutex(bench, { it => it.value })
+        [answer(query, value, request) for query in queries]
+    }
+    fn values(_source_uid: str, _text: str, _request: source.Request) -> Vec<str> fails { source.Failure } { [] }
+    fn check(_source_uid: str) -> str fails { source.Failure } { "ok" }
+    fn send(delivery: contact.Delivery) fails { contact.Failure } {
+        let failure = std.sync.Shared.with_mutex(bench, { mut it =>
+            if it.failure.is_none() { it.sent.push(delivery.clone()) }
+            it.failure.clone()
+        })
+        if failure is .Some(found) { fail found.clone() }
+    }
+    fn write(samples: [alerting.Sample]) fails { contact.Failure } {
+        std.sync.Shared.with_mutex(bench, { mut it => { for sample in samples { it.samples.push(sample.clone()) } } })
+    }
+}
+
+priv fn answer(query: source.Query, value: Option<f64>, request: source.Request) -> source.Answer {
+    let .Some(known) = value else { return source.Answer { ref_id: query.ref_id.clone(), tables: [], failure: .Some(source.Failure { reason: "timeout" }) } }
+    let labels = frame.Labels.from_pairs([("host", "a")])
+    let points = [frame.Point { at_ms: request.range.to_ms, value: .Some(known) }]
+    source.Answer { ref_id: query.ref_id.clone(), tables: [frame.Table.from_series("prom", frame.Series.new("", labels, points))], failure: .None }
+}
+
+priv fn cpu_rule() -> alerting.Rule {
+    let reduce = source.Query { operation: .Some(.Reduce { input: "A", reducer: .Last, mode: .Strict }), ..source.Query.new("B", "", "") }
+    let threshold = source.Query { operation: .Some(.Threshold { input: "B", condition: .Above { limit: 80.0 } }), ..source.Query.new("C", "", "") }
+    alerting.Rule {
+        condition: "C", pending_ms: 20 * SECOND, annotations: frame.Labels.from_pairs([(alerting.SUMMARY, "{{ $$labels.host }} is at {{ $$values.B.Value }}")])
+        queries: [
+            alerting.RuleQuery { query: source.Query.new("A", "prom", "cpu"), from_ms: 600 * SECOND, to_ms: 0 }
+            alerting.RuleQuery { query: reduce, from_ms: 0, to_ms: 0 }, alerting.RuleQuery { query: threshold, from_ms: 0, to_ms: 0 }
+        ]
+        ..alerting.Rule.new("cpu", "High CPU", "infra")
+    }
+}
+
+priv fn ops() -> contact.Point {
+    contact.Point { name: "ops", integrations: [contact.Integration.new("hook", .Webhook, [("url", "https://hook.test"), ("password", "hidden"), ("username", "u")])] }
+}
+
+priv fn furnish() needs { Board } fails { alerting.Invalid } {
+    Board.change(.SaveContact { point: ops(), was: .None }, START)?
+    let policy = alerting.Policy { wait_ms: .Some(0), interval_ms: .Some(30 * SECOND), ..alerting.Policy.root("ops") }
+    Board.change(.SetPolicy { policy }, START)?
+    Board.change(.SaveRule { rule: cpu_rule(), group: "one", interval_ms: 10 * SECOND }, START)?
+}
+
+priv fn tick_at(seconds: u64) needs { Board, source.Gateway, Recorder, contact.Sender } {
+    provide { StoppedClock(START + seconds.to_i64() * SECOND) } { tick("https://b.test") }
+}
+
+priv fn state_now() -> alerting.State needs { Board } { Board.read().rule_views()[0].state }
+
+test "an alert goes from normal to resolved and notifies once" {
+    provide { Workshop, AlertStore.Memory, window.Zones.Missing, Board.Kept } {
+        furnish()?
+        Lab.set_value(.Some(10.0))
+        tick_at(0)
+        assert state_now() == .Normal && Lab.sent().is_empty()
+        Lab.set_value(.Some(95.0))
+        tick_at(5)
+        assert state_now() == .Normal
+        tick_at(10)
+        assert state_now() == .Pending && Lab.sent().is_empty()
+        tick_at(20)
+        assert state_now() == .Pending
+        tick_at(30)
+        let sent = Lab.sent()
+        assert state_now() == .Alerting && sent.len() == 1 && sent[0].contact == "ops" && sent[0].notification.alerts[0].firing
+        assert sent[0].notification.alerts[0].annotations.get(alerting.SUMMARY) == .Some("a is at 95")
+        for step in 4..9 { tick_at(step * 10) }
+        assert Lab.sent().len() == 1
+        Lab.set_value(.Some(10.0))
+        tick_at(90)
+        let after = Lab.sent()
+        assert state_now() == .Normal && after.len() == 2 && !after[1].notification.alerts[0].firing
+        assert after[1].notification.alerts[0].ended_ms == .Some(START + 90 * SECOND)
+        for step in 10..20 { tick_at(step * 10) }
+        assert Lab.sent().len() == 2 && Board.read().notifier.groups().is_empty()
+        let changes = [change.to for change in Board.read().history.for_rule("cpu", 9)]
+        assert changes == [alerting.State.Normal, alerting.State.Alerting, alerting.State.Pending]
+        let reports = Board.read().contact_views()[1].reports
+        assert reports.len() == 1 && reports[0].failure.is_empty()
+    }
+}
+
+test "a silence holds the notification until it is expired" {
+    provide { Workshop, AlertStore.Memory, window.Zones.Missing, Board.Kept } {
+        furnish()?
+        let matchers = [alerting.Matcher.new("host", .Equal, "a")?]
+        let silence = alerting.Silence { uid: "s1", ..alerting.Silence.new(matchers, START, START + 3_600 * SECOND, "work", "me")? }
+        Board.change(.AddSilence { silence }, START)?
+        Lab.set_value(.Some(95.0))
+        for step in 0..7 { tick_at(step * 10) }
+        let desk = Board.read()
+        assert state_now() == .Alerting && Lab.sent().is_empty() && desk.silence_views(START + 60 * SECOND)[0].covered == 1
+        assert desk.group_views(START + 60 * SECOND)[0].alerts[0].suppressed
+        Board.change(.ExpireSilence { uid: "s1" }, START + 70 * SECOND)?
+        for step in 7..12 { tick_at(step * 10) }
+        assert Lab.sent().len() == 1 && Board.read().silence_views(START + 110 * SECOND)[0].phase == .Expired
+    }
+}
+
+test "a restart keeps the alert and does not notify again" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let temp = std.r#test.TempDir.with_prefix("watch")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = temp.join("alerts")?
+        provide { Workshop } {
+            provide { AlertStore.Disk(dir.clone()), window.Zones.Missing, Board.Kept } {
+                furnish()?
+                Lab.set_value(.Some(95.0))
+                for step in 0..4 { tick_at(step * 10) }
+                assert Lab.sent().len() == 1
+            }
+            provide { AlertStore.Disk(dir.clone()), window.Zones.Missing, Board.Kept } {
+                assert state_now() == .Alerting && Board.read().trouble.is_empty() && Board.read().history.all().len() == 2
+                for step in 4..9 { tick_at(step * 10) }
+                assert Lab.sent().len() == 1
+                Lab.set_value(.Some(1.0))
+                for step in 9..13 { tick_at(step * 10) }
+                assert Lab.sent().len() == 2 && !Lab.sent()[1].notification.alerts[0].firing
+            }
+            for name in ["alerting.json", "alert-state.json"] {
+                let stat = std.sys.Fs.stat(std.path.join(dir, name))?
+                assert stat.mode % 512 == 0o600
+            }
+        }
+    }
+}
+
+test "a failed delivery is tried again later, then given up" {
+    provide { Workshop, AlertStore.Memory, window.Zones.Missing, Board.Kept } {
+        furnish()?
+        Lab.set_value(.Some(95.0))
+        Lab.set_failure(.Some(contact.Failure { reason: "busy", retryable: true }))
+        for step in 0..3 { tick_at(step * 10) }
+        assert Board.read().waiting.len() == 1 && Board.read().waiting[0].attempts == 1 && Board.read().reports[0].failure == "busy"
+        Lab.set_failure(.None)
+        tick_at(25)
+        assert Lab.sent().is_empty()
+        tick_at(30)
+        assert Lab.sent().len() == 1 && Board.read().waiting.is_empty()
+        Lab.set_failure(.Some(contact.Failure { reason: "refused", retryable: false }))
+        Lab.set_value(.Some(1.0))
+        for step in 4..8 { tick_at(step * 10) }
+        let reports = Board.read().reports
+        assert Board.read().waiting.is_empty() && reports[reports.len() - 1].given_up
+    }
+}
+
+test "a resolved alert that was never delivered is not lost" {
+    provide { Workshop, AlertStore.Memory, window.Zones.Missing, Board.Kept } {
+        furnish()?
+        Lab.set_failure(.Some(contact.Failure { reason: "busy", retryable: true }))
+        Lab.set_value(.Some(95.0))
+        for step in 0..3 { tick_at(step * 10) }
+        Lab.set_value(.Some(1.0))
+        for step in 3..7 { tick_at(step * 10) }
+        assert Board.read().waiting.len() == 1
+        Lab.set_failure(.None)
+        for step in 7..20 { tick_at(step * 10) }
+        assert Lab.sent().len() == 1 && !Lab.sent()[0].notification.alerts[0].firing
+    }
+}
+
+test "changes to rules release their alerts" {
+    provide { Workshop, AlertStore.Memory, window.Zones.Missing, Board.Kept } {
+        furnish()?
+        Lab.set_value(.Some(95.0))
+        for step in 0..3 { tick_at(step * 10) }
+        assert Lab.sent().len() == 1
+        Board.change(.SaveRule { rule: alerting.Rule { pending_ms: 0, ..cpu_rule() }, group: "two", interval_ms: 20 * SECOND }, START + 25 * SECOND)?
+        assert state_now() == .Alerting && Board.read().rule_views()[0].group == "two" && Board.read().setup.groups.len() == 1
+        Board.change(.PauseRule { uid: "cpu", paused: true }, START + 26 * SECOND)?
+        for step in 3..7 { tick_at(step * 10) }
+        assert Lab.sent().len() == 2 && state_now() == .Normal && Board.read().history.for_rule("cpu", 1)[0].to_reason == .Some(.Paused)
+        assert Lab.sent()[1].notification.alerts[0].annotations.get(alerting.STATE_REASON) == .Some("Paused")
+        Board.change(.DeleteRule { uid: "cpu" }, START + 90 * SECOND)?
+        assert Board.read().rule_views().is_empty() && (try Board.change(.DeleteRule { uid: "cpu" }, START)).is_err()
+    }
+}
+
+test "errors raise their own alert and show the reason" {
+    provide { Workshop, AlertStore.Memory, window.Zones.Missing, Board.Kept } {
+        furnish()?
+        Lab.set_value(.None)
+        for step in 0..3 { tick_at(step * 10) }
+        let view = Board.read().rule_views()[0]
+        assert view.status.health == .Error && view.status.failure == "A: timeout" && view.status.instances[0].state == .Error
+        assert Lab.sent()[0].notification.alerts[0].labels.get("alertname") == .Some("DatasourceError")
+    }
+}
+
+test "recording rules write samples and never alert" {
+    provide { Workshop, AlertStore.Memory, window.Zones.Missing, Board.Kept } {
+        furnish()?
+        let rule = alerting.Rule { condition: "B", recording: .Some(alerting.Recording { metric: "cpu:last", target: "prom" }), ..cpu_rule() }
+        Board.change(.SaveRule { rule, group: "one", interval_ms: 10 * SECOND }, START)?
+        tick_at(0)
+        tick_at(10)
+        assert Lab.samples().len() == 2 && Lab.samples()[0].metric == "cpu:last" && Lab.samples()[1].at_ms == START + 10 * SECOND && Lab.sent().is_empty()
+    }
+}
+
+test "a contact point can be tried with its stored secrets" {
+    provide { Workshop, AlertStore.Memory, window.Zones.Missing, Board.Kept, StoppedClock(START) } {
+        furnish()?
+        let trials = test_contact(ops().redacted(), .None, "https://b.test")?
+        assert trials == [Trial { integration: "hook", failure: .None }] && Lab.sent()[0].integration.setting("password") == "hidden"
+        assert preview_rule(cpu_rule()).health() == .Ok
+    }
+}

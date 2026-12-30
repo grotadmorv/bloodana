@@ -1,0 +1,85 @@
+namespace contact
+
+pub shareable service Mailer { fn post(mail: Mail) fails { Failure } }
+
+pub layer Mailer.Smtp(move config: SmtpConfig): Mailer
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    fn post(mail: Mail) fails { Failure } { deliver(config, mail)? }
+}
+
+pub layer Mailer.Missing: Mailer {
+    fn post(_mail: Mail) fails { Failure } { fail Failure { reason: "no mail server is configured", retryable: false } }
+}
+
+pub fn SmtpConfig.check(config: SmtpConfig) fails { alerting.Invalid } {
+    if config.host.is_empty() || config.port == 0 { refuse("the mail server needs a host and a port")? }
+    if !is_address(config.from) { refuse("the sender address is not valid")? }
+    for i in 0..config.hello.len() {
+        let byte = config.hello.byte(i)
+        if !std.text.is_ascii_alnum(byte) && byte != 46 && byte != 45 { refuse("the EHLO name is not valid")? }
+    }
+    if config.hello.is_empty() { refuse("the EHLO name is missing")? }
+}
+
+priv fn deliver(config: SmtpConfig, mail: Mail)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { Failure } {
+    config.check() catch { alerting.Invalid { reason } => fail Failure { reason: reason.clone(), retryable: false } }
+    if mail.to.is_empty() || mail.to.find_index({ to => !is_address(to) }).is_some() {
+        fail Failure { reason: "an email address is not valid", retryable: false }
+    }
+    let random = std.sys.Random.bytes(16) catch { _ => fail lost("no random bytes") }
+    let at_ms = std.i64.div_floor(std.sys.Clock.wall().ns, 1_000_000)
+    let envelope = Envelope { from: config.from.clone(), sender: config.sender.clone(), at_ms, id: "${std.enc.hex_str(random)}@${config.hello}" }
+    let deadline = std.sys.Clock.now() + PATIENCE_MS * NANOS
+    let fd = dial(config.host, config.port)?
+    let line: Line = if config.security == .Implicit { cover(move fd, config.host, deadline)? } else { Line.Bare { wire: tls.io.Wire.new(move fd) } }
+    converse(move line, config, talk_about(config, mail, mail.to_text(envelope)), deadline)?
+}
+
+priv fn converse(move opened: Line, config: SmtpConfig, move talk: Talk, deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Failure } {
+    let received = std.bytes.Bytes.new()
+    loop (line: Line = opened) {
+        let step = try next_act(mut talk, mut received)
+        match step {
+            .Err(failure) => {
+                close_line(move line)
+                fail failure
+            }
+            .Ok(.None) => continue(receive(move line, mut received, deadline)?)
+            .Ok(.Some(.Say { text })) => continue(send(move line, std.bytes.of_str("$text\r\n"), deadline)?)
+            .Ok(.Some(.Finished)) => {
+                let last = send(move line, std.bytes.of_str("QUIT\r\n"), deadline) catch { Failure { .. } => break }
+                close_line(move last)
+                break
+            }
+            .Ok(.Some(.Secure)) => {
+                let covered = upgrade(move line, received.is_empty(), config.host, deadline)?
+                let .Say { text } = say_hello(mut talk) else { continue(covered) }
+                continue(send(move covered, std.bytes.of_str("$text\r\n"), deadline)?)
+            }
+        }
+    }
+}
+
+priv fn upgrade(move line: Line, is_clean: bool, host: str, deadline: u64) -> Line
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Failure } {
+    match line {
+        .Covered { stream } => {
+            stream.close()
+            fail lost("the connection is already encrypted")
+        }
+        .Bare { wire } => {
+            if !is_clean {
+                wire.close()
+                fail Failure { reason: "the mail server sent data before the encryption", retryable: false }
+            }
+            cover(wire.into_fd(), host, deadline)?
+        }
+    }
+}
+
+priv fn next_act(mut talk: Talk, mut received: std.bytes.Bytes) -> Option<Act> fails { Failure } {
+    let .Some(answered) = take_answer(mut received)? else { return .None }
+    .Some(hear(mut talk, answered)?)
+}

@@ -1,0 +1,58 @@
+namespace alerting
+
+@derive(std.Json)
+pub struct SilenceWire {
+    @std.Json(rename: "id") priv uid: str = ""
+    priv matchers: Vec<Vec<str>>
+    @std.Json(rename: "startsAt") priv starts: str
+    @std.Json(rename: "endsAt") priv ends: str
+    priv comment: str = ""
+    @std.Json(rename: "createdBy") priv author: str = ""
+}
+
+@derive(std.Json)
+pub struct InhibitionWire {
+    priv name: str = ""
+    @std.Json(rename: "source_matchers") priv source: Vec<Vec<str>>
+    @std.Json(rename: "target_matchers") priv target: Vec<Vec<str>>
+    priv equal: Vec<str> = []
+}
+
+pub fn Silence.to_wire(silence: Silence) -> SilenceWire {
+    SilenceWire {
+        uid: silence.uid.clone(), matchers: matchers_to_wire(silence.matchers), starts: template.stamp(silence.starts_ms)
+        ends: template.stamp(silence.ends_ms), comment: silence.comment.clone(), author: silence.author.clone()
+    }
+}
+
+pub fn SilenceWire.from_wire(wire: SilenceWire) -> Silence fails { Invalid } {
+    let matchers = matchers_from_wire(wire.matchers)?
+    let silence = Silence.new(matchers, read_stamp(wire.starts)?, read_stamp(wire.ends)?, wire.comment, wire.author)?
+    silence.uid = wire.uid.clone()
+    silence
+}
+
+pub fn Inhibition.to_wire(rule: Inhibition) -> InhibitionWire {
+    InhibitionWire {
+        name: rule.name.clone(), source: matchers_to_wire(rule.source), target: matchers_to_wire(rule.target), equal: rule.equal.clone()
+    }
+}
+
+pub fn InhibitionWire.from_wire(wire: InhibitionWire) -> Inhibition fails { Invalid } {
+    let rule = Inhibition {
+        name: wire.name.clone(), source: matchers_from_wire(wire.source)?, target: matchers_from_wire(wire.target)?, equal: wire.equal.clone()
+    }
+    rule.check()?
+    rule
+}
+
+pub fn Inhibition.check(rule: Inhibition) fails { Invalid } {
+    if rule.source.is_empty() || rule.target.is_empty() {
+        fail Invalid { reason: "an inhibition rule needs a source and a target matcher" }
+    }
+}
+
+priv fn read_stamp(text: str) -> i64 fails { Invalid } {
+    let instant = std.time.parse_rfc3339(text) catch { _ => fail Invalid { reason: "$text is not a date" } }
+    std.i64.div_floor(instant.ns, 1_000_000)
+}

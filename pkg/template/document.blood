@@ -1,0 +1,88 @@
+namespace template
+
+priv const DEEPEST_DOCUMENT: u64 = 24
+
+priv fn read_document(text: str) -> Value fails { Invalid } {
+    if text.len() > LARGEST_TEXT { fail Invalid { reason: "a JSON text is too long" } }
+    from_document(std.json.decode_value_bytes(std.bytes.of_str(text), DEEPEST_DOCUMENT) catch {
+        bad => fail Invalid { reason: "invalid JSON: $bad" }
+    })
+}
+
+priv fn from_document(document: std.json.Value) -> Value {
+    match document {
+        .Null => .Missing
+        .Bool { value } => .Truth { value }
+        .Number { value } => {
+            if to_whole(value.text) is .Some(whole) { return .Whole { value: whole } }
+            .Number { value: document.as_f64() ?? std.f64.NAN }
+        }
+        .Str { value } => .Text { value: value.clone() }
+        .List { items } => .List { items: [from_document(items[i]) for i in 0..items.len()] }
+        .Object { keys, values } => .Record {
+            entries: [Entry { name: keys[i].clone(), value: from_document(values[i]) } for i in 0..keys.len()]
+        }
+    }
+}
+
+priv fn write_document(value: Value) -> str fails { Invalid } {
+    escape_markup(std.json.encode(to_document(value)?))
+}
+
+priv fn write_pretty(value: Value, indent: str) -> str fails { Invalid } {
+    if indent.len() > 16 || !std.text.trim(indent).is_empty() { fail Invalid { reason: "an indent is made of a few spaces" } }
+    let options = std.json.PrettyOptions { indent: indent.len(), max_output: LARGEST_TEXT * 4 }
+    std.json.format_pretty_with(write_document(value)?, options) catch {
+        _ => fail Invalid { reason: "the JSON text is too long" }
+    }
+}
+
+priv fn escape_markup(json: str) -> str { json.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e") }
+
+priv fn to_document(value: Value) -> std.json.Value fails { Invalid } {
+    match value {
+        .Missing => .Null
+        .Truth { value: truth } => .Bool { value: truth }
+        .Whole { value: whole } => std.json.Value.from_i64(whole)
+        .Number { value: number } | .Measure { value: number, .. } => {
+            if !std.f64.is_finite(number) { fail Invalid { reason: "JSON has no ${show_special(number)}" } }
+            if std.f64.trunc(number) == number && std.f64.abs(number) < LARGEST_WHOLE { return std.json.Value.from_i64(number.to_i64()) }
+            std.json.Value.from_f64(number)
+        }
+        .Text { value: text } => .Str { value: text.clone() }
+        .Time { ms, .. } => {
+            if ms < EARLIEST_MS || ms > LATEST_MS { fail Invalid { reason: "a time is out of range" } }
+            .Str { value: stamp(ms) }
+        }
+        .Span { ms } => std.json.Value.from_i64(std.i64.saturating_mul(ms, 1_000_000))
+        .List { items } => {
+            let list: Vec<std.json.Value> = []
+            for item in items { list.push(to_document(item)?) }
+            std.json.Value.List { items: move list.items }
+        }
+        .Labels { labels } => {
+            let object = std.json.object()
+            for label in labels.all() { object.push(label.name, .Str { value: label.value.clone() }) }
+            object.finish()
+        }
+        .Record { entries } => {
+            let object = std.json.object()
+            for entry in entries { object.push(entry.name, to_document(entry.value)?) }
+            object.finish()
+        }
+    }
+}
+
+priv fn to_dictionary(args: [Value]) -> Value fails { Invalid } {
+    let entries: Vec<Entry> = []
+    let at: u64 = 0
+    while at < args.len() {
+        let name = to_text(args[at])?
+        let value: Value = if at + 1 < args.len() { args[at + 1].clone() } else { Value.text("") }
+        entries.retain({ entry => entry.name != name })
+        entries.push(Entry { name, value })
+        at += 2
+    }
+    entries.sort_by_key({ entry => entry.name.clone() })
+    .Record { entries }
+}

@@ -1,0 +1,41 @@
+namespace contact
+
+priv const SLACK_URL: str = "https://slack.com/api/chat.postMessage"
+
+priv fn to_slack(letter: Letter) -> Outgoing needs { template.Zones } {
+    let title = shorten(written(letter, "title"), 1_024)
+    let attachment = object([
+        ("color", text(written(letter, "color"))), ("title", text(title)), ("fallback", text(title))
+        ("title_link", text("${letter.delivery.external_url}/alerting/list")), ("text", text(shorten(written(letter, "text"), 12_000)))
+        ("mrkdwn_in", list([text("text")])), ("footer", text("Bloodana"))
+        ("ts", std.json.Value.from_i64(std.i64.div_floor(letter.delivery.now_ms, 1_000)))
+    ])
+    let entries: Vec<(str, std.json.Value)> = [("attachments", list([attachment]))]
+    let optional: Vec<(str, str)> = [
+        ("channel", setting(letter, "recipient")), ("username", setting(letter, "username")), ("icon_emoji", setting(letter, "icon_emoji"))
+        ("icon_url", if setting(letter, "icon_emoji").is_empty() { setting(letter, "icon_url") } else { "" }), ("text", mentions(letter))
+    ]
+    for entry in optional { if !entry.1.is_empty() { entries.push((entry.0.clone(), text(entry.1))) } }
+    let webhook = setting(letter, "url")
+    if !webhook.is_empty() { return post_json(webhook, object(entries)) }
+    let endpoint = setting(letter, "endpointUrl")
+    let outgoing = post_json(if endpoint.is_empty() { SLACK_URL } else { endpoint }, object(entries))
+    outgoing.headers.push(("Authorization", "Bearer ${setting(letter, "token")}"))
+    outgoing.reply = .SlackReply
+    outgoing
+}
+
+priv fn mentions(letter: Letter) -> str {
+    let all: Vec<str> = []
+    let channel = setting(letter, "mentionChannel")
+    if !channel.is_empty() { all.push("<!$channel>") }
+    for group in names_in(setting(letter, "mentionGroups")) { all.push("<!subteam^$group>") }
+    for user in names_in(setting(letter, "mentionUsers")) { all.push("<@$user>") }
+    std.text.join(all, " ")
+}
+
+priv fn names_in(list: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for part in std.text.split(list, ",") { if !part.trim().is_empty() { names.push(part.trim()) } }
+    names
+}

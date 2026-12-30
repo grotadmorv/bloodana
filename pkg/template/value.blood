@@ -1,0 +1,79 @@
+namespace template
+
+@derive(Eq, Show)
+pub struct Invalid { pub reason: str }
+
+@derive(Eq, Show)
+pub enum Value {
+    Missing
+    Truth { value: bool }
+    Whole { value: i64 }
+    Number { value: f64 }
+    Text { value: str }
+    Time { ms: i64, zone: str }
+    Span { ms: i64 }
+    List { items: Vec<Value> }
+    Labels { labels: frame.Labels }
+    Measure { value: f64, labels: frame.Labels }
+    Record { entries: Vec<Entry> }
+}
+
+@derive(Eq, Show)
+pub struct Entry {
+    pub name: str
+    pub value: Value
+}
+
+pub fn Entry.new(name: str, value: Value) -> Entry { Entry { name: name.clone(), value: value.clone() } }
+
+pub fn Value.text(text: str) -> Value { .Text { value: text.clone() } }
+
+pub fn Value.utc(ms: i64) -> Value { .Time { ms, zone: UTC } }
+
+pub fn Value.record(pairs: [(str, Value)]) -> Value {
+    .Record { entries: [Entry.new(pair.0, pair.1) for pair in pairs] }
+}
+
+pub fn Value.is_empty(value: Value) -> bool {
+    match value {
+        .Missing => true
+        .Truth { value: truth } => !truth
+        .Whole { value: whole } => whole == 0
+        .Number { value: number } | .Measure { value: number, .. } => number == 0.0
+        .Text { value: text } => text.is_empty()
+        .Span { ms } => ms == 0
+        .Time { .. } => false
+        .List { items } => items.is_empty()
+        .Labels { labels } => labels.is_empty()
+        .Record { entries } => entries.is_empty()
+    }
+}
+
+priv const UTC: str = "UTC"
+priv const DEEPEST_VALUE: u64 = 32
+priv const BYTES_PER_STEP: u64 = 16
+
+priv fn weight(value: Value, depth: u64) -> u64 fails { Invalid } {
+    if depth > DEEPEST_VALUE { fail Invalid { reason: "a value is nested too deeply" } }
+    match value {
+        .Text { value: text } => 1 + text.len() / BYTES_PER_STEP
+        .List { items } => {
+            let total: u64 = 1
+            for item in items { total += weight(item, depth + 1)? }
+            total
+        }
+        .Record { entries } => {
+            let total: u64 = 1
+            for entry in entries { total += 1 + weight(entry.value, depth + 1)? }
+            total
+        }
+        .Labels { labels } | .Measure { labels, .. } => labels_weight(labels)
+        _ => 1
+    }
+}
+
+priv fn labels_weight(labels: frame.Labels) -> u64 {
+    let total: u64 = 1
+    for label in labels.all() { total += 1 + (label.name.len() + label.value.len()) / BYTES_PER_STEP }
+    total
+}

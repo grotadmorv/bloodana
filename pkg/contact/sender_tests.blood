@@ -1,0 +1,48 @@
+namespace contact
+
+priv fn discord() -> Delivery {
+    Delivery {
+        contact: "ops", integration: Integration.new("one", .Discord, [("url", "https://d.test/hook/secret")]), definitions: []
+        notification: sample_notification("ops", 5_000), external_url: "https://b.test", now_ms: 5_000
+    }
+}
+
+priv fn slack_delivery() -> Delivery {
+    Delivery { integration: Integration.new("one", .Slack, [("token", "x"), ("recipient", "c")]), ..discord() }
+}
+
+test "a delivery is posted once" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), template.Zones.Utc, Mailer.Missing, Sender.Live } {
+        http.ClientStubCtrl.on_post("/hook/secret", 204, "")
+        Sender.send(discord())?
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 1 && requests[0].url == "https://d.test/hook/secret"
+    }
+}
+
+test "failures say whether to retry and hide the address" {
+    let cases: Vec<(u16, bool)> = [(400, false), (404, false), (408, true), (429, true), (500, true), (503, true)]
+    for status in cases {
+        provide { http.Client.Stub(http.ClientStubConfig.empty()), template.Zones.Utc, Mailer.Missing, Sender.Live } {
+            http.ClientStubCtrl.on_post("/hook/secret", status.0, "secret body")
+            let .Err(failure) = try Sender.send(discord()) else { return assert false }
+            assert failure.retryable == status.1 && !failure.reason.contains("secret")
+        }
+    }
+}
+
+test "Slack can refuse with a success status" {
+    for reply in [(r#"{"ok":true}"#, true), (r#"{"ok":false,"error":"channel_not_found"}"#, false), ("<html>", false)] {
+        provide { http.Client.Stub(http.ClientStubConfig.empty()), template.Zones.Utc, Mailer.Missing, Sender.Live } {
+            http.ClientStubCtrl.on_post("/api/chat.postMessage", 200, reply.0)
+            assert (try Sender.send(slack_delivery())).is_ok() == reply.1
+        }
+    }
+}
+
+test "emails need a mail server" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), template.Zones.Utc, Mailer.Missing, Sender.Live } {
+        let mail = Delivery { integration: Integration.new("one", .Email, [("addresses", "a@b.test")]), ..discord() }
+        assert (try Sender.send(mail)) is .Err(Failure { retryable: false, .. })
+    }
+}

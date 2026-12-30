@@ -1,0 +1,184 @@
+namespace contact
+
+@derive(Copy, Eq, Show)
+pub enum Security { Implicit, StartTls, Opportunistic, Plain }
+
+@derive(Eq)
+pub struct SmtpConfig {
+    pub host: str
+    pub port: u16
+    pub user: str
+    pub password: str
+    pub from: str
+    pub sender: str
+    pub hello: str
+    pub security: Security
+}
+
+@derive(Eq, Show)
+priv struct Answered {
+    code: u64
+    lines: Vec<str>
+}
+
+@derive(Eq, Show)
+priv enum Act {
+    Say { text: str }
+    Secure
+    Finished
+}
+
+@derive(Copy, Eq, Show)
+priv enum Stage { Greeting, Hello, Upgrading, Authorizing, User, Password, Sender, Recipient, Data, Body }
+
+priv struct Talk {
+    config: SmtpConfig
+    mail: Mail
+    message: str
+    stage: Stage
+    secured: bool
+    recipient: u64
+}
+
+priv fn talk_about(config: SmtpConfig, mail: Mail, message: str) -> Talk {
+    Talk {
+        config: config.clone(), mail: mail.clone(), message: message.clone(), stage: .Greeting
+        secured: config.security == .Implicit, recipient: 0
+    }
+}
+
+priv fn hear(mut talk: Talk, answered: Answered) -> Act fails { Failure } {
+    let wanted = match talk.stage {
+        .Greeting | .Upgrading => 220
+        .Authorizing => if answered.code == 334 { 334 } else { 235 }
+        .User => 334
+        .Password => 235
+        .Data => 354
+        .Hello | .Sender | .Recipient | .Body => 250
+    }
+    let is_forwarded = talk.stage == .Recipient && answered.code == 251
+    if answered.code != wanted && !is_forwarded { fail refused(talk.stage, answered.code) }
+    match talk.stage {
+        .Greeting => say_hello(mut talk)
+        .Hello => after_hello(mut talk, answered.lines)?
+        .Upgrading => {
+            talk.secured = true
+            .Secure
+        }
+        .Authorizing => if answered.code == 235 { say_sender(mut talk) } else {
+            talk.stage = .User
+            .Say { text: base64(talk.config.user) }
+        }
+        .User => {
+            talk.stage = .Password
+            .Say { text: base64(talk.config.password) }
+        }
+        .Password => say_sender(mut talk)
+        .Sender => say_recipient(mut talk)
+        .Recipient => {
+            talk.recipient += 1
+            if talk.recipient < talk.mail.to.len() { return say_recipient(mut talk) }
+            talk.stage = .Data
+            .Say { text: "DATA" }
+        }
+        .Data => {
+            talk.stage = .Body
+            .Say { text: "${stuffed(talk.message)}." }
+        }
+        .Body => .Finished
+    }
+}
+
+priv fn say_hello(mut talk: Talk) -> Act {
+    talk.stage = .Hello
+    .Say { text: "EHLO ${talk.config.hello}" }
+}
+
+priv fn after_hello(mut talk: Talk, lines: [str]) -> Act fails { Failure } {
+    let offers_tls = false
+    let mechanisms: Vec<str> = []
+    for line in lines {
+        let offered = std.text.split(std.text.upper(line).trim().replace("=", " "), " ")
+        if offered[0] == "STARTTLS" { offers_tls = true }
+        if offered[0] == "AUTH" { mechanisms = offered }
+    }
+    let wants_tls = talk.config.security == .StartTls || talk.config.security == .Opportunistic
+    if wants_tls && !talk.secured {
+        if offers_tls {
+            talk.stage = .Upgrading
+            return .Say { text: "STARTTLS" }
+        }
+        if talk.config.security == .StartTls { fail Failure { reason: "the mail server does not offer STARTTLS", retryable: false } }
+    }
+    if talk.config.user.is_empty() { return say_sender(mut talk) }
+    if !talk.secured && !is_local(talk.config.host) {
+        fail Failure { reason: "the mail password is not sent without encryption", retryable: false }
+    }
+    talk.stage = .Authorizing
+    if mechanisms.contains("PLAIN") { return .Say { text: "AUTH PLAIN ${base64("\0${talk.config.user}\0${talk.config.password}")}" } }
+    if mechanisms.contains("LOGIN") { return .Say { text: "AUTH LOGIN" } }
+    fail Failure { reason: "the mail server offers neither PLAIN nor LOGIN", retryable: false }
+}
+
+priv fn say_sender(mut talk: Talk) -> Act {
+    talk.stage = .Sender
+    .Say { text: "MAIL FROM:<${talk.config.from}>" }
+}
+
+priv fn say_recipient(mut talk: Talk) -> Act {
+    talk.stage = .Recipient
+    .Say { text: "RCPT TO:<${talk.mail.to[talk.recipient]}>" }
+}
+
+priv fn stuffed(message: str) -> str {
+    let out = message.replace("\r\n.", "\r\n..")
+    if out.starts_with(".") { ".$out" } else { out }
+}
+
+priv fn is_local(host: str) -> bool { host == "localhost" || host == "127.0.0.1" || host == "::1" }
+
+priv fn refused(stage: Stage, code: u64) -> Failure {
+    let step = match stage {
+        .Greeting | .Hello => "the connection"
+        .Upgrading => "the encryption"
+        .Authorizing | .User | .Password => "the sign in"
+        .Sender => "the sender"
+        .Recipient => "a recipient"
+        .Data | .Body => "the message"
+    }
+    Failure { reason: "the mail server refused $step with the code $code", retryable: code >= 400 && code < 500 }
+}
+
+priv const LONGEST_ANSWER: u64 = 65_536
+
+priv fn take_answer(mut received: std.bytes.Bytes) -> Option<Answered> fails { Failure } {
+    let bytes = received.view_of()
+    let lines: Vec<str> = []
+    let start: u64 = 0
+    for at in 0..bytes.len {
+        if bytes[at] != 10 { continue }
+        let end = if at > start && bytes[at - 1] == 13 { at - 1 } else { at }
+        if end - start < 3 { fail broken_answer() }
+        let code = read_code(bytes[start..start + 3])?
+        let is_last = end == start + 3 || bytes[start + 3] != 45
+        lines.push(if end > start + 4 { std.text.from_utf8_lossy(bytes[start + 4..end]) } else { "" })
+        start = at + 1
+        if is_last {
+            received.consume(start)
+            return .Some(Answered { code, lines })
+        }
+    }
+    if bytes.len > LONGEST_ANSWER { fail broken_answer() }
+    .None
+}
+
+priv fn read_code(digits: [u8]) -> u64 fails { Failure } {
+    let code: u64 = 0
+    for digit in digits {
+        if !std.text.is_ascii_digit(digit) { fail broken_answer() }
+        code = code * 10 + (digit - 48).to_u64()
+    }
+    code
+}
+
+priv fn broken_answer() -> Failure { Failure { reason: "the mail server sent an unreadable answer", retryable: true } }

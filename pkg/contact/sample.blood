@@ -1,0 +1,20 @@
+namespace contact
+
+pub fn sample_notification(contact: str, now_ms: i64) -> alerting.Notification {
+    let labels = frame.Labels.from_pairs([("alertname", "TestAlert"), ("instance", "Bloodana")])
+    let alert = alerting.Alert {
+        labels: labels.clone(), annotations: frame.Labels.from_pairs([(alerting.SUMMARY, "Notification test")]), firing: true
+        started_ms: now_ms, ended_ms: .None, measures: [], rule_uid: ""
+    }
+    alerting.Notification { contact: contact.clone(), key: "test:$contact:$now_ms", group: labels, alerts: [alert] }
+}
+
+pub fn draw_preview(definitions: [str], text: str, notification: alerting.Notification, external_url: str, now_ms: i64) -> str
+    needs { template.Zones } fails { template.Invalid } {
+    let delivery = Delivery {
+        contact: notification.contact.clone(), integration: Integration.new("preview", .Webhook, []), notification: notification.clone()
+        definitions: definitions.to_vec(), external_url: external_url.clone(), now_ms
+    }
+    let letter = to_letter(delivery)
+    draw(letter, text, letter.dot)?
+}

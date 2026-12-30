@@ -1,0 +1,221 @@
+namespace template
+
+@derive(Eq, Show)
+priv enum Token {
+    Raw { text: str }
+    Open
+    Close
+    Text { value: str }
+    Whole { value: i64 }
+    Number { value: f64 }
+    Name { name: str }
+    Variable { name: str }
+    Field { name: str }
+    Member { name: str }
+    Dot
+    Pipe
+    Declare
+    Assign
+    Comma
+    Left
+    Right
+}
+
+priv const LONGEST_SOURCE: u64 = 65_536
+
+priv fn tokenize(source: str) -> Vec<Token> fails { Invalid } {
+    if source.len() > LONGEST_SOURCE { fail Invalid { reason: "a template is too long" } }
+    let tokens: Vec<Token> = []
+    let at: u64 = 0
+    let trims = false
+    while at < source.len() {
+        let open = source.find_from("{{", at) ?? source.len()
+        let raw = source[at..open].clone()
+        if trims { raw = std.text.trim_start(raw) }
+        trims = false
+        if open == source.len() {
+            push_raw(mut tokens, raw)
+            break
+        }
+        let start = open + 2
+        if is_trim_open(source, start) {
+            raw = std.text.trim_end(raw)
+            start += 1
+        }
+        push_raw(mut tokens, raw)
+        if comment_end(source, start)? is .Some(end) {
+            trims = source.byte(end - 3) == 45
+            at = end
+            continue
+        }
+        tokens.push(.Open)
+        let (end, is_trimmed) = scan_action(source, start, mut tokens)?
+        tokens.push(.Close)
+        trims = is_trimmed
+        at = end
+    }
+    tokens
+}
+
+priv fn push_raw(mut tokens: Vec<Token>, raw: str) {
+    if !raw.is_empty() { tokens.push(.Raw { text: raw.clone() }) }
+}
+
+priv fn is_trim_open(source: str, at: u64) -> bool {
+    at + 1 < source.len() && source.byte(at) == 45 && std.text.is_ascii_space(source.byte(at + 1))
+}
+
+priv fn is_trim_close(source: str, at: u64) -> bool {
+    at > 0 && std.text.is_ascii_space(source.byte(at - 1)) && std.text.matches_at(source, at, "-}}")
+}
+
+priv fn comment_end(source: str, start: u64) -> Option<u64> fails { Invalid } {
+    let at = std.text.skip_bytes(source, start, { byte => std.text.is_ascii_space(byte) })
+    if !std.text.matches_at(source, at, "/*") { return .None }
+    let close = source.find_from("*/", at + 2) catch { _ => fail Invalid { reason: "a comment is not closed" } }
+    let after = std.text.skip_bytes(source, close + 2, { byte => std.text.is_ascii_space(byte) })
+    if std.text.matches_at(source, after, "}}") { return .Some(after + 2) }
+    if is_trim_close(source, after) { return .Some(after + 3) }
+    fail Invalid { reason: "a comment must be alone between its braces" }
+}
+
+priv fn scan_action(source: str, start: u64, mut tokens: Vec<Token>) -> (u64, bool) fails { Invalid } {
+    let at = start
+    while at < source.len() {
+        let byte = source.byte(at)
+        if std.text.is_ascii_space(byte) {
+            at += 1
+        } else if std.text.matches_at(source, at, "}}") {
+            return (at + 2, false)
+        } else if is_trim_close(source, at) {
+            return (at + 3, true)
+        } else if byte == 34 {
+            at = scan_quoted(source, at, mut tokens)?
+        } else if byte == 96 {
+            let end = source.find_from("`", at + 1) catch { _ => fail Invalid { reason: "a raw text is not closed" } }
+            tokens.push(.Text { value: source[at + 1..end].clone() })
+            at = end + 1
+        } else if std.text.is_ascii_digit(byte) || (is_sign(byte) && is_digit_at(source, at + 1)) {
+            at = scan_number(source, at, mut tokens)?
+        } else {
+            at = scan_word(source, at, mut tokens)?
+        }
+    }
+    fail Invalid { reason: "an action is not closed" }
+}
+
+priv fn is_namespace(name: str) -> bool { name == "coll" || name == "data" || name == "tmpl" || name == "time" }
+
+priv fn is_sign(byte: u8) -> bool { byte == 45 || byte == 43 }
+
+priv fn is_digit_at(source: str, at: u64) -> bool { at < source.len() && std.text.is_ascii_digit(source.byte(at)) }
+
+priv fn is_word(byte: u8) -> bool { std.text.is_ascii_alnum(byte) || byte == 95 || byte >= 128 }
+
+priv fn word_end(source: str, at: u64) -> u64 { std.text.skip_bytes(source, at, { byte => is_word(byte) }) }
+
+priv fn scan_word(source: str, at: u64, mut tokens: Vec<Token>) -> u64 fails { Invalid } {
+    let byte = source.byte(at)
+    let end = word_end(source, at + 1)
+    if byte == 36 {
+        tokens.push(.Variable { name: source[at + 1..end].clone() })
+        return end
+    }
+    if byte == 46 {
+        let name = source[at + 1..end].clone()
+        let previous = source.byte(at - 1)
+        if name.is_empty() {
+            tokens.push(.Dot)
+        } else if is_word(previous) || previous == 36 || previous == 41 {
+            tokens.push(.Member { name })
+        } else {
+            tokens.push(.Field { name })
+        }
+        return end
+    }
+    if is_word(byte) {
+        let name = source[at..end].clone()
+        if is_namespace(name) && std.text.matches_at(source, end, ".") {
+            end = word_end(source, end + 1)
+            name = source[at..end].clone()
+        }
+        tokens.push(.Name { name })
+        return end
+    }
+    if std.text.matches_at(source, at, ":=") {
+        tokens.push(.Declare)
+        return at + 2
+    }
+    tokens.push(match byte {
+        124 => .Pipe
+        61 => .Assign
+        44 => .Comma
+        40 => .Left
+        41 => .Right
+        _ => fail Invalid { reason: "unexpected character ${std.text.from_scalar(byte.to_u32())}" }
+    })
+    at + 1
+}
+
+priv fn scan_number(source: str, at: u64, mut tokens: Vec<Token>) -> u64 fails { Invalid } {
+    let end = at + 1
+    while end < source.len() {
+        let byte = source.byte(end)
+        let is_exponent_sign = is_sign(byte) && (source.byte(end - 1) == 101 || source.byte(end - 1) == 69)
+        if !is_word(byte) && byte != 46 && !is_exponent_sign { break }
+        end += 1
+    }
+    let digits = source[at..end].clone()
+    let text = digits.replace("_", "")
+    if to_whole(text) is .Some(value) {
+        tokens.push(.Whole { value })
+        return end
+    }
+    let value = std.num.parse_f64(text) catch { _ => fail Invalid { reason: "invalid number $digits" } }
+    tokens.push(.Number { value })
+    end
+}
+
+priv fn scan_quoted(source: str, start: u64, mut tokens: Vec<Token>) -> u64 fails { Invalid } {
+    let value = ""
+    let at = start + 1
+    let kept = at
+    while at < source.len() {
+        let byte = source.byte(at)
+        if byte == 10 { break }
+        if byte == 34 {
+            value.push(source[kept..at])
+            tokens.push(.Text { value })
+            return at + 1
+        }
+        if byte != 92 {
+            at += 1
+            continue
+        }
+        value.push(source[kept..at])
+        let (text, size) = unescape(source, at + 1)?
+        value.push(text)
+        at += 1 + size
+        kept = at
+    }
+    fail Invalid { reason: "a text is not closed" }
+}
+
+priv fn unescape(source: str, at: u64) -> (str, u64) fails { Invalid } {
+    if at >= source.len() { fail Invalid { reason: "a text is not closed" } }
+    match source.byte(at) {
+        110 => ("\n", 1)
+        116 => ("\t", 1)
+        114 => ("\r", 1)
+        34 => ("\"", 1)
+        92 => ("\\", 1)
+        39 => ("'", 1)
+        117 => {
+            let .Some(code) = std.json.decode_hex4(std.bytes.of_str(source), at + 1) else {
+                fail Invalid { reason: "invalid character escape" }
+            }
+            (std.text.from_scalar(code), 5)
+        }
+        _ => fail Invalid { reason: "unknown escape in a text" }
+    }
+}

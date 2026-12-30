@@ -1,7 +1,7 @@
 namespace contact
 
 priv const NANOS: u64 = 1_000_000
-priv const PATIENCE_MS: u64 = 30_000
+priv const PATIENCE_MS: u64 = 20_000
 
 priv enum Line {
     Bare { wire: tls.io.Wire }

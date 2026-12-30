@@ -1,0 +1,241 @@
+namespace transform
+
+priv const COUNTRIES: str = r#"AD|AND|Andorra|1.539|42.548
+AE|ARE|United Arab Emirates|54.547|23.466
+AF|AFG|Afghanistan|66.497|34.164
+AG|ATG|Antigua and Barbuda|-61.791|17.352
+AI|AIA|Anguilla|-63.026|18.243
+AL|ALB|Albania|20.114|40.655
+AM|ARM|Armenia|44.801|40.459
+AO|AGO|Angola|17.984|-12.183
+AQ|ATA|Antarctica|35.885|-79.843
+AR|ARG|Argentina|-64.173|-33.501
+AS|ASM|American Samoa|-170.747|-14.327
+AT|AUT|Austria|14.131|47.519
+AU|AUS|Australia|134.05|-24.13
+AW|ABW|Aruba|-69.973|12.517
+AX|ALA|Åland Islands|19.87|60.156
+AZ|AZE|Azerbaijan|47.211|40.402
+BA|BIH|Bosnia and Herzegovina|18.068|44.091
+BB|BRB|Barbados|-59.569|13.164
+BD|BGD|Bangladesh|89.685|24.215
+BE|BEL|Belgium|4.8|50.785
+BF|BFA|Burkina Faso|-1.364|12.673
+BG|BGR|Bulgaria|25.157|42.509
+BH|BHR|Bahrain|50.555|26.056
+BI|BDI|Burundi|29.917|-3.333
+BJ|BEN|Benin|2.352|10.325
+BL|BLM|Saint-Barthélemy|-62.833|17.902
+BM|BMU|Bermuda|-64.764|32.297
+BN|BRN|Brunei Darussalam|114.552|4.448
+BO|BOL|Bolivia|-64.593|-16.666
+BR|BRA|Brazil|-49.559|-12.099
+BS|BHS|Bahamas|-77.147|26.402
+BT|BTN|Bhutan|90.04|27.537
+BW|BWA|Botswana|24.179|-22.103
+BY|BLR|Belarus|28.418|53.822
+BZ|BLZ|Belize|-88.713|17.202
+CA|CAN|Canada|-101.911|60.324
+CD|COD|Democratic Republic of the Congo|23.459|-1.858
+CF|CAF|Central African Republic|20.907|6.99
+CG|COG|Republic of the Congo|15.9|0.142
+CH|CHE|Switzerland|7.464|46.719
+CI|CIV|Côte d'Ivoire|-5.569|7.491
+CK|COK|Cook Islands|-159.786|-21.216
+CL|CHL|Chile|-72.319|-38.152
+CM|CMR|Cameroon|12.473|4.585
+CN|CHN|China|106.337|32.498
+CO|COL|Colombia|-73.174|3.373
+CR|CRI|Costa Rica|-84.078|10.065
+CU|CUB|Cuba|-77.976|21.334
+CV|CPV|Republic of Cabo Verde|-23.639|15.075
+CW|CUW|Curaçao|-68.921|12.145
+CY|CYP|Cyprus|33.084|34.913
+CZ|CZE|Czech Republic|15.378|49.882
+DE|DEU|Germany|9.678|50.962
+DJ|DJI|Djibouti|42.499|11.976
+DK|DNK|Denmark|9.018|55.967
+DM|DMA|Dominica|-61.345|15.459
+DO|DOM|Dominican Republic|-70.654|19.104
+DZ|DZA|Algeria|2.808|27.397
+EC|ECU|Ecuador|-78.188|-1.259
+EE|EST|Estonia|25.867|58.725
+EG|EGY|Egypt|29.446|26.186
+EH|ESH|Western Sahara|-12.63|23.968
+ER|ERI|Eritrea|38.286|15.787
+ES|ESP|Spain|-3.465|40.091
+ET|ETH|Ethiopia|39.089|8.033
+FI|FIN|Finland|27.276|63.252
+FJ|FJI|Fiji|177.975|-17.826
+FK|FLK|Falkland Islands / Malvinas|-58.739|-51.609
+FM|FSM|Federated States of Micronesia|158.234|6.888
+FO|FRO|Faeroe Islands|-7.058|62.186
+FR|FRA|France|2.552|46.696
+GA|GAB|Gabon|11.836|-0.438
+GB|GBR|United Kingdom|-2.116|54.403
+GD|GRD|Grenada|-61.68|12.113
+GE|GEO|Georgia|43.736|41.87
+GG|GGY|Guernsey|-2.562|49.464
+GH|GHA|Ghana|-1.037|7.718
+GI|GIB|Gibraltar|-5.347|36.129
+GL|GRL|Greenland|-39.335|74.319
+GM|GMB|The Gambia|-14.998|13.642
+GN|GIN|Guinea|-10.016|10.619
+GQ|GNQ|Equatorial Guinea|8.99|2.333
+GR|GRC|Greece|21.726|39.493
+GS|SGS|South Georgia and the Islands|-31.063|-55.683
+GT|GTM|Guatemala|-90.497|14.982
+GU|GUM|Guam|144.704|13.354
+GW|GNB|Guinea-Bissau|-14.524|12.164
+GY|GUY|Guyana|-58.943|5.124
+HK|HKG|Hong Kong|114.098|22.449
+HM|HMD|Heard I. and McDonald Islands|73.505|-53.103
+HN|HND|Honduras|-86.888|14.795
+HR|HRV|Croatia|16.372|45.806
+HT|HTI|Haiti|-72.224|19.264
+HU|HUN|Hungary|19.448|47.087
+ID|IDN|Indonesia|101.893|-0.954
+IE|IRL|Ireland|-7.799|53.079
+IL|ISR|Israel|34.848|30.911
+IM|IMN|Isle of Man|-4.53|54.221
+IN|IND|India|79.358|22.687
+IO|IOT|British Indian Ocean Territory|71.348|-6.191
+IQ|IRQ|Iraq|43.262|33.094
+IR|IRN|Iran|54.931|32.166
+IS|ISL|Iceland|-18.674|64.779
+IT|ITA|Italy|11.077|44.732
+JE|JEY|Jersey|-2.09|49.221
+JM|JAM|Jamaica|-77.319|18.137
+JO|JOR|Jordan|36.376|30.805
+JP|JPN|Japan|138.442|36.143
+KE|KEN|Kenya|37.908|0.549
+KG|KGZ|Kyrgyzstan|74.533|41.669
+KH|KHM|Cambodia|104.505|12.648
+KI|KIR|Kiribati|-157.385|1.82
+KM|COM|Comoros|43.318|-11.728
+KN|KNA|Saint Kitts and Nevis|-62.758|17.337
+KP|PRK|Dem. Rep. Korea|126.445|39.885
+KR|KOR|Republic of Korea|128.13|36.385
+KW|KWT|Kuwait|47.314|29.414
+KY|CYM|Cayman Islands|-81.241|19.32
+KZ|KAZ|Kazakhstan|68.686|49.054
+LA|LAO|Lao PDR|102.534|19.432
+LB|LBN|Lebanon|35.993|34.133
+LC|LCA|Saint Lucia|-60.98|13.892
+LI|LIE|Liechtenstein|9.559|47.111
+LK|LKA|Sri Lanka|80.705|7.581
+LR|LBR|Liberia|-9.46|6.447
+LS|LSO|Lesotho|28.247|-29.48
+LT|LTU|Lithuania|24.09|55.104
+LU|LUX|Luxembourg|6.078|49.734
+LV|LVA|Latvia|25.459|57.067
+LY|LBY|Libya|18.011|26.639
+MA|MAR|Morocco|-7.187|31.651
+MC|MCO|Monaco|7.398|43.74
+MD|MDA|Moldova|28.488|47.435
+ME|MNE|Montenegro|19.144|42.803
+MF|MAF|Saint-Martin|-63.049|18.081
+MG|MDG|Madagascar|46.704|-18.628
+MH|MHL|Marshall Islands|171.194|7.083
+MK|MKD|North Macedonia|21.556|41.558
+ML|MLI|Mali|-2.038|18.693
+MM|MMR|Myanmar|95.804|21.574
+MN|MNG|Mongolia|104.15|45.997
+MO|MAC|Macao|113.556|22.13
+MP|MNP|Northern Mariana Islands|145.734|15.188
+MR|MRT|Mauritania|-9.74|19.587
+MS|MSR|Montserrat|-62.188|16.737
+MT|MLT|Malta|14.433|35.893
+MU|MUS|Mauritius|57.566|-20.3
+MV|MDV|Maldives|73.508|4.174
+MW|MWI|Malawi|33.608|-13.387
+MX|MEX|Mexico|-102.289|23.92
+MY|MYS|Malaysia|113.837|2.529
+MZ|MOZ|Mozambique|37.838|-13.943
+NA|NAM|Namibia|17.108|-20.575
+NC|NCL|New Caledonia|165.084|-21.065
+NE|NER|Niger|9.504|17.446
+NF|NFK|Norfolk Island|167.955|-29.033
+NG|NGA|Nigeria|7.503|9.44
+NI|NIC|Nicaragua|-85.069|12.671
+NL|NLD|Netherlands|5.611|52.422
+NO|NOR|Norway|9.68|61.357
+NP|NPL|Nepal|83.64|28.298
+NR|NRU|Nauru|166.933|-0.52
+NU|NIU|Niue|-169.863|-19.046
+NZ|NZL|New Zealand|172.787|-39.759
+OM|OMN|Oman|57.337|22.12
+PA|PAN|Panama|-80.352|8.722
+PE|PER|Peru|-72.9|-12.977
+PF|PYF|French Polynesia|-149.462|-17.628
+PG|PNG|Papua New Guinea|143.91|-5.695
+PH|PHL|Philippines|122.465|11.198
+PK|PAK|Pakistan|68.546|29.328
+PL|POL|Poland|19.49|51.99
+PM|SPM|Saint Pierre and Miquelon|-56.332|47.04
+PN|PCN|Pitcairn Islands|-128.318|-24.365
+PR|PRI|Puerto Rico|-66.481|18.235
+PS|PSE|Palestine|35.291|32.047
+PT|PRT|Portugal|-8.272|39.607
+PW|PLW|Palau|134.58|7.518
+PY|PRY|Paraguay|-60.146|-21.675
+QA|QAT|Qatar|51.144|25.237
+RO|ROU|Romania|24.973|45.733
+RS|SRB|Serbia|20.788|44.19
+RU|RUS|Russian Federation|44.686|58.249
+RW|RWA|Rwanda|30.104|-1.897
+SA|SAU|Saudi Arabia|44.7|23.807
+SB|SLB|Solomon Islands|159.17|-8.03
+SC|SYC|Seychelles|55.48|-4.677
+SD|SDN|Sudan|29.261|16.331
+SE|SWE|Sweden|19.017|65.859
+SG|SGP|Singapore|103.817|1.367
+SH|SHN|Saint Helena|-5.713|-15.95
+SI|SVN|Slovenia|14.915|46.061
+SK|SVK|Slovakia|19.05|48.734
+SL|SLE|Sierra Leone|-11.764|8.617
+SM|SMR|San Marino|12.441|43.934
+SN|SEN|Senegal|-14.779|15.138
+SO|SOM|Somalia|45.192|3.569
+SR|SUR|Suriname|-55.911|4.144
+SS|SSD|South Sudan|30.39|7.23
+ST|STP|São Tomé and Principe|7.021|0.971
+SV|SLV|El Salvador|-88.89|13.685
+SX|SXM|Sint Maarten|-63.07|18.041
+SY|SYR|Syria|38.278|35.007
+SZ|SWZ|Kingdom of eSwatini|31.467|-26.534
+TC|TCA|Turks and Caicos Islands|-71.753|21.817
+TD|TCD|Chad|18.645|15.143
+TF|ATF|French Southern and Antarctic Lands|69.122|-49.304
+TG|TGO|Togo|1.058|8.807
+TH|THA|Thailand|101.073|15.46
+TJ|TJK|Tajikistan|72.587|38.2
+TL|TLS|Timor-Leste|125.855|-8.804
+TM|TKM|Turkmenistan|58.677|39.855
+TN|TUN|Tunisia|9.008|33.687
+TO|TON|Tonga|-175.163|-21.21
+TR|TUR|Turkey|34.508|39.345
+TT|TTO|Trinidad and Tobago|-60.918|10.999
+TV|TUV|Tuvalu|179.21|-8.514
+TW|TWN|Taiwan|120.868|23.652
+TZ|TZA|Tanzania|34.959|-6.052
+UA|UKR|Ukraine|32.141|49.725
+UG|UGA|Uganda|32.949|1.973
+UM|UMI|United States Minor Outlying Islands|166.645|19.286
+US|USA|United States|-97.483|39.538
+UY|URY|Uruguay|-55.967|-32.961
+UZ|UZB|Uzbekistan|64.005|41.694
+VA|VAT|Vatican|12.453|41.903
+VC|VCT|Saint Vincent and the Grenadines|-61.336|13.088
+VE|VEN|Venezuela|-64.599|7.182
+VG|VGB|British Virgin Islands|-64.637|18.427
+VI|VIR|United States Virgin Islands|-64.779|17.747
+VN|VNM|Vietnam|105.387|21.715
+VU|VUT|Vanuatu|166.909|-15.372
+WF|WLF|Wallis and Futuna Islands|-178.137|-14.286
+WS|WSM|Samoa|-172.438|-13.639
+XK|XKX|Kosovo|20.861|42.594
+YE|YEM|Yemen|45.874|15.328
+ZA|ZAF|South Africa|23.666|-29.709
+ZM|ZMB|Zambia|26.395|-14.661
+ZW|ZWE|Zimbabwe|29.925|-18.912"#

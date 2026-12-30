@@ -1,0 +1,74 @@
+namespace dashboard
+
+impl Coded for frame.Kind {
+    fn blank() -> frame.Kind { .Time }
+    fn code(x: frame.Kind, mut coder: Coder) -> frame.Kind fails { Unreadable } { coder.one_of(x, [.Time, .Number, .Text, .Truth])? }
+}
+
+impl Coded for frame.Calculation {
+    fn blank() -> frame.Calculation { .Last }
+    fn code(x: frame.Calculation, mut coder: Coder) -> frame.Calculation fails { Unreadable } {
+        let all = frame.Calculation.all()
+        all.push(.Percentile { rank: 0 })
+        match coder.variant(x, all)? {
+            .Percentile { rank } => .Percentile { rank: coder.needed("rank", rank)? }
+            other => other
+        }
+    }
+}
+
+impl Coded for frame.Labels {
+    fn blank() -> frame.Labels { frame.Labels.empty() }
+    fn code(x: frame.Labels, mut coder: Coder) -> frame.Labels fails { Unreadable } {
+        frame.Labels.from_pairs(named_texts(mut coder, [(label.name.clone(), label.value.clone()) for label in x.all()])?)
+    }
+}
+
+impl Coded for frame.Cell {
+    fn blank() -> frame.Cell { .Null }
+    fn code(x: frame.Cell, mut coder: Coder) -> frame.Cell fails { Unreadable } {
+        if coder.writes { return write_cell(x, mut coder)? }
+        if coder.keys.contains("time") { return .Time { ms: coder.field("time", 0)? } }
+        if coder.keys.contains("number") { return .Number { value: coder.field("number", 0.0)? } }
+        match coder.value {
+            .Null => .Null
+            .Bool { value } => .Truth { value }
+            .Str { value } => .Text { value: value.clone() }
+            .Number { .. } => .Number { value: same(mut coder, 0.0)? }
+            _ => fail Unreadable { reason: "a cell is expected" }
+        }
+    }
+}
+
+priv fn write_cell(x: frame.Cell, mut coder: Coder) -> frame.Cell fails { Unreadable } {
+    match x {
+        .Null => .Null
+        .Truth { value } => .Truth { value: same(mut coder, value)? }
+        .Text { value } => .Text { value: same(mut coder, value)? }
+        .Time { ms } => .Time { ms: coder.field("time", ms)? }
+        .Number { value } => .Number { value: if std.f64.is_finite(value) { same(mut coder, value)? } else { coder.field("number", value)? } }
+    }
+}
+
+impl Coded for frame.Field {
+    fn blank() -> frame.Field { frame.Field.new("", .Text, []) }
+    fn code(x: frame.Field, mut coder: Coder) -> frame.Field fails { Unreadable } {
+        frame.Field {
+            name: coder.needed("name", x.name)?
+            kind: coder.needed("kind", x.kind)?
+            labels: coder.field("labels", x.labels)?
+            cells: coder.field("cells", x.cells)?
+        }
+    }
+}
+
+impl Coded for frame.Table {
+    fn blank() -> frame.Table { frame.Table.new("", []) }
+    fn code(x: frame.Table, mut coder: Coder) -> frame.Table fails { Unreadable } {
+        frame.Table {
+            source: coder.field("source", x.source)?
+            name: coder.field("name", x.name)?
+            fields: coder.field("fields", x.fields)?
+        }
+    }
+}

@@ -1,0 +1,74 @@
+namespace dashboard
+
+pub fn resolve_variables(board: Dashboard, address: Address, request: source.Request) -> Vec<Chosen> needs { source.Gateway } {
+    let sources = source.Gateway.sources()
+    let ordered = in_dependency_order(board.variables) catch { Invalid { reason } => return unresolved(board.variables, reason) }
+    let bindings = Bindings.at(request.range, request.interval_ms, 0)
+    let resolved: Map<str, Chosen> = Map.new()
+    for asked in ordered {
+        let chosen = resolve_one(asked, address.picks.lookup(asked.name), bindings, sources, request)
+        bindings.bind(chosen)
+        resolved.insert(asked.name.clone(), chosen)
+    }
+    let all: Vec<Chosen> = []
+    for asked in board.variables { if resolved.lookup(asked.name) is .Some(chosen) { all.push(chosen.clone()) } }
+    all
+}
+
+pub fn address_of(address: Address, chosen: [Chosen]) -> Address {
+    let settled = Address { from: address.from.clone(), to: address.to.clone(), picks: Map.new() }
+    for one in chosen {
+        if one.asked.kind != .Constant { settled.picks.insert(one.asked.name.clone(), one.address_values()) }
+    }
+    settled
+}
+
+pub fn find_source(sources: [source.Config], uid: str) -> Option<source.Config> {
+    for one in sources { if one.uid == uid { return .Some(one.clone()) } }
+    for one in sources {
+        if one.name == uid || (one.is_default && (uid.is_empty() || uid == "default")) { return .Some(one.clone()) }
+    }
+    .None
+}
+
+priv fn resolve_one(asked: Variable, requested: Option<Vec<str>>, bindings: Bindings, sources: [source.Config], request: source.Request) -> Chosen
+    needs { source.Gateway } {
+    let filled = asked.clone()
+    filled.pattern = bindings.fill(asked.pattern, "regex")
+    let failure = ""
+    let values: Vec<str> = []
+    if asked.kind == .Query {
+        let uid = bindings.fill(asked.source_uid, "raw")
+        let found = find_source(sources, uid)
+        let shape = if found is .Some(config) { list_shape_of(config.kind) } else { "glob" }
+        let target = if found is .Some(config) { config.uid.clone() } else { uid }
+        values = source.Gateway.values(target, bindings.fill(asked.text, shape), request) catch {
+            source.Failure { reason } => {
+                failure = reason.clone()
+                []
+            }
+        }
+    } else {
+        filled.text = bindings.fill(asked.text, "raw")
+    }
+    let choices = filled.choices(values, sources, request.range) catch {
+        Invalid { reason } => {
+            failure = reason.clone()
+            []
+        }
+    }
+    let chosen = filled.choose(choices, requested)
+    chosen.asked = asked.clone()
+    chosen.failure = failure
+    chosen
+}
+
+priv fn unresolved(variables: [Variable], reason: str) -> Vec<Chosen> {
+    let all: Vec<Chosen> = []
+    for asked in variables {
+        let chosen = asked.choose([], .None)
+        chosen.failure = reason.clone()
+        all.push(chosen)
+    }
+    all
+}

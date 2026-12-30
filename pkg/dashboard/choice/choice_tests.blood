@@ -1,0 +1,194 @@
+namespace dashboard
+
+priv const HOUR_RANGE: window.TimeRange = window.TimeRange { from_ms: 1_700_000_000_000, to_ms: 1_700_003_600_000 }
+
+priv fn asked_for(name: str, kind: VariableKind, text: str) -> Variable {
+    Variable {
+        name: name.clone(), label: "", kind, source_uid: "", text: text.clone(), pattern: "", sort: .Unsorted, multi: false
+        includes_all: false, all_value: "", current: [], hide: .Nothing
+    }
+}
+
+priv fn config(uid: str, name: str, kind: source.Kind, is_default: bool) -> source.Config {
+    source.Config { uid: uid.clone(), name: name.clone(), kind, url: "", user: "", secret: "", scrape_ms: 15_000, is_default, options: Map.new() }
+}
+
+priv fn known_sources() -> Vec<source.Config> {
+    [config("p1", "prom-prod", .Prometheus, true), config("p2", "prom-test", .Prometheus, false), config("l1", "logs", .Loki, false)]
+}
+
+pub layer source.Gateway.Canned: source.Gateway {
+    fn sources() -> Vec<source.Config> { known_sources() }
+    fn run(_queries: [source.Query], _request: source.Request) -> Vec<source.Answer> { [] }
+    fn values(source_uid: str, text: str, _request: source.Request) -> Vec<str> fails { source.Failure } {
+        if text == "down" { fail source.Failure { reason: "no answer" } }
+        ["$source_uid/$text/1", "$source_uid/$text/2"]
+    }
+    fn check(_source_uid: str) -> str fails { source.Failure } { "ok" }
+}
+
+priv fn texts(choices: [Choice]) -> Vec<str> { [choice.text.clone() for choice in choices] }
+
+priv fn filtered_pairs(names: [str], expression: str) -> Vec<(str, str)> fails { Invalid } {
+    [(choice.text.clone(), choice.value.clone()) for choice in filtered(names, expression)?]
+}
+
+test "custom values, pairs and escaped commas" {
+    let choices = asked_for("a", .Custom, r#"1, two words ,key : value,a\,b,,"#).choices([], [], HOUR_RANGE)?
+    assert choices == [Choice.plain("1"), Choice.plain("two words"), Choice { text: "key", value: "value" }, Choice.plain("a,b")]
+    assert asked_for("a", .Custom, "").choices([], [], HOUR_RANGE)? == []
+}
+
+test "a regex keeps, captures and names" {
+    let names: Vec<str> = ["web-1", "db-2", "web-1"]
+    assert filtered_pairs(names, "")? == [("web-1", "web-1"), ("db-2", "db-2")]
+    assert filtered_pairs(names, "/web/")? == [("web", "web")]
+    assert filtered_pairs(names, "/WEB-(.*)/i")? == [("1", "1")]
+    assert filtered_pairs(names, r#"/(?<text>\w+)-(?<value>\d+)/"#)? == [("web", "1"), ("db", "2")]
+    assert filtered_pairs(names, r#"/(?<value>\d+)/"#)? == [("1", "1"), ("2", "2")]
+    assert filtered_pairs([r#"x{chip="c1",chip_name="Chip one"}"#], r#"/chip_name="(?<text>[^"]+)|chip="(?<value>[^"]+)/g"#)? == [("Chip one", "c1")]
+    assert (try filtered(names, "/(/")).is_err()
+}
+
+test "sorting" {
+    let choices: Vec<Choice> = [Choice.plain("a10"), Choice.plain("b9"), Choice.plain("none"), Choice.plain("a2")]
+    assert texts(sorted(choices, .Unsorted)) == ["a10", "b9", "none", "a2"]
+    assert texts(sorted(choices, .Ascending)) == ["a10", "a2", "b9", "none"]
+    assert texts(sorted(choices, .Descending)) == ["none", "b9", "a2", "a10"]
+    assert texts(sorted(choices, .NumberAscending)) == ["none", "a2", "b9", "a10"]
+    assert texts(sorted(choices, .NumberDescending)) == ["a10", "b9", "a2", "none"]
+    assert first_number("x99999999999999999999999") == 999_999_999_999_999
+}
+
+test "intervals and the automatic one" {
+    let choices = asked_for("i", .Interval, "1m,1h,auto,auto 6 2m,auto 100000 30s").choices([], [], HOUR_RANGE)?
+    assert [choice.value.clone() for choice in choices] == ["1m", "1h", "2m", "10m", "30s"]
+    let asked = asked_for("i", .Interval, "1m,auto")
+    let chosen = asked.choose(asked.choices([], [], HOUR_RANGE)?, .Some(["auto"]))
+    assert chosen.values() == ["2m"] && chosen.address_values() == ["auto"]
+}
+
+test "data sources by kind and name" {
+    let asked = asked_for("ds", .Datasource, "prometheus")
+    asked.pattern = "/prod/"
+    assert asked.choices([], known_sources(), HOUR_RANGE)? == [Choice { text: "prom-prod", value: "p1" }]
+    asked.pattern = ""
+    let choices = asked.choices([], known_sources(), HOUR_RANGE)?
+    assert asked.choose(choices, .Some(["prom-test"])).values() == ["p2"]
+    assert asked.choose(choices, .Some(["l1"])).values() == ["p1"]
+}
+
+test "a switch has two states" {
+    let asked = asked_for("s", .Switch, "on,off")
+    let choices = asked.choices([], [], HOUR_RANGE)?
+    assert asked.choose(choices, .None).values() == ["off"]
+    assert asked.choose(choices, .Some(["on"])).values() == ["on"]
+    assert asked.choose(choices, .Some(["other"])).values() == ["off"]
+    assert asked_for("s", .Switch, "").choices([], [], HOUR_RANGE)?.len() == 2
+}
+
+test "text boxes and constants" {
+    assert asked_for("t", .TextBox, "start").choose([], .None).values() == ["start"]
+    assert asked_for("t", .TextBox, "start").choose([], .Some([""])).values() == [""]
+    assert asked_for("c", .Constant, "fixed").choose([], .Some(["other"])).values() == ["fixed"]
+}
+
+test "one, many and all" {
+    let choices = [Choice.plain("a"), Choice.plain("b"), Choice.plain("c")]
+    let asked = asked_for("v", .Custom, "")
+    assert asked.choose(choices, .None).values() == ["a"]
+    assert asked.choose(choices, .Some(["b", "c"])).values() == ["b"]
+    assert asked.choose(choices, .Some(["typed"])).values() == ["typed"]
+    asked.multi = true
+    assert asked.choose(choices, .Some(["b", "c", "b"])).text() == "b + c"
+    asked.current = ["gone", "c"]
+    assert asked.choose(choices, .None).values() == ["c"]
+    assert asked.choose([], .None).values() == ["gone", "c"]
+    asked.current = []
+    asked.includes_all = true
+    let every = asked.choose(choices, .None)
+    assert every.all && every.text() == "All" && every.values() == ["a", "b", "c"] && every.address_values() == [ALL]
+    asked.hide = .Everything
+    assert asked.choose(choices, .None).values() == ["a"]
+    asked.all_value = ".*"
+    let custom = asked.choose(choices, .Some([ALL]))
+    assert custom.values() == [".*"] && custom.picked.len() == 3
+    assert asked.choose([], .Some([])).values() == [""]
+}
+
+test "a list is escaped, a single value and a custom all are not" {
+    let choices = [Choice.plain("a.b"), Choice.plain("c")]
+    let asked = asked_for("v", .Custom, "")
+    let bindings = Bindings.empty()
+    bindings.bind(asked.choose(choices, .None))
+    assert bindings.fill("x=~\"$$v\"", "regex") == "x=~\"a.b\""
+    asked.multi = true
+    asked.includes_all = true
+    bindings = Bindings.empty()
+    bindings.bind(asked.choose(choices, .None))
+    assert bindings.fill("$$v", "regex") == r#"(a\.b|c)"#
+    assert bindings.fill_title("$$v") == "All" && bindings.fill_title("$${v}, $${v:csv}") == "a.b + c, a.b,c"
+    assert bindings.narrowed("v", choices[0]).fill("$$v", "regex") == r#"a\.b"#
+    asked.all_value = ".*"
+    bindings = Bindings.empty()
+    bindings.bind(asked.choose(choices, .None))
+    assert bindings.fill("$$v", "regex") == ".*"
+    assert bindings.narrowed("v", choices[1]).fill("$$v", "regex") == "c"
+}
+
+test "label filters" {
+    let asked = asked_for("filters", .AdHoc, "")
+    let chosen = asked.choose([], .Some(["app|=|web", "bad", "path|=~|a__gfp__b\"", "x|drop|1"]))
+    assert chosen.values() == ["app=\"web\"", "path=~\"a|b\\\"\""]
+    let bindings = Bindings.empty()
+    bindings.bind(chosen)
+    assert bindings.fill("up{$$filters}", "regex") == "up{app=\"web\",path=~\"a|b\\\"\"}"
+    assert chosen.filters()[1].address_value() == "path|=~|a__gfp__b\""
+}
+
+test "the address keeps time and picks" {
+    let address = Address.parse("from=now-1h&to=now&var-host=a%20b&var-host=c%26d&var-e=&orgId=1&%zz")
+    assert address.from == "now-1h" && address.to == "now"
+    assert address.picks.lookup("host") == .Some(["a b", "c&d"])
+    assert address.picks.lookup("e") == .Some([""])
+    assert address.query() == "from=now-1h&to=now&var-host=a%20b&var-host=c%26d&var-e="
+    assert Address.parse(address.query()) == address
+    assert Address.empty().query() == ""
+}
+
+test "order follows the references" {
+    let ordered = in_dependency_order([asked_for("c", .Query, "$$b"), asked_for("b", .Query, "$${a:csv} $$other"), asked_for("a", .Custom, "1")])?
+    assert [one.name.clone() for one in ordered] == ["a", "b", "c"]
+    assert (try in_dependency_order([asked_for("a", .Query, "$$b"), asked_for("b", .Query, "$$a")])).is_err()
+    assert (try in_dependency_order([asked_for("a", .Query, "$$a")])).is_err()
+}
+
+test "chained variables ask the source in order" {
+    provide { source.Gateway.Canned } {
+        let board = Dashboard.new("a", "A")
+        let host = asked_for("host", .Query, "hosts($$app)")
+        host.source_uid = "$$ds"
+        host.multi = true
+        host.includes_all = true
+        let app = asked_for("app", .Custom, "web,db")
+        let ds = asked_for("ds", .Datasource, "prometheus")
+        let broken = asked_for("broken", .Query, "down")
+        broken.current = ["kept"]
+        board.variables = [host, app, ds, broken]
+        let request = source.Request { range: HOUR_RANGE, interval_ms: 60_000, max_points: 100 }
+        let chosen = resolve_variables(board, Address.parse("var-app=db&var-ds=p2"), request)
+        assert [one.asked.name.clone() for one in chosen] == ["host", "app", "ds", "broken"]
+        assert chosen[0].values() == ["p2/hosts(db)/1", "p2/hosts(db)/2"]
+        assert chosen[3].failure == "no answer" && chosen[3].values() == ["kept"]
+        assert address_of(Address.empty(), chosen).query() == "var-host=%24__all&var-app=db&var-ds=p2&var-broken=kept"
+    }
+}
+
+test "variables that depend on each other are reported" {
+    provide { source.Gateway.Canned } {
+        let board = Dashboard.new("a", "A")
+        board.variables = [asked_for("a", .Query, "$$b"), asked_for("b", .Query, "$$a")]
+        let chosen = resolve_variables(board, Address.empty(), source.Request { range: HOUR_RANGE, interval_ms: 1_000, max_points: 1 })
+        assert chosen[0].failure.contains("depend on each other")
+    }
+}

@@ -1,0 +1,90 @@
+namespace dashboard
+
+priv fn board_of(uid: str, title: str, folder_uid: str, tags: [str], updated_ms: i64) -> Dashboard {
+    Dashboard { folder_uid: folder_uid.clone(), tags: tags.to_vec(), updated_ms, ..Dashboard.new(uid, title) }
+}
+
+priv fn folder_of(uid: str, parent_uid: str) -> Folder { Folder { uid: uid.clone(), title: "F $uid", parent_uid: parent_uid.clone() } }
+
+priv fn some_boards() -> Vec<Dashboard> {
+    [
+        board_of("a", "Web servers", "ops", ["prod", "web"], 3), board_of("b", "database Été", "disk", ["prod"], 1)
+        board_of("c", "Home", "", [], 2)
+    ]
+}
+
+priv fn uids(found: [Found]) -> Vec<str> { [one.uid.clone() for one in found] }
+
+priv fn note_of(id: u64, panel_id: Option<u64>, from_ms: i64, tags: [str]) -> Annotation {
+    Annotation { id, dashboard_uid: "d", panel_id, from_ms, to_ms: from_ms + 2, text: "", tags: tags.to_vec(), author: "" }
+}
+
+priv fn ids(annotations: [Annotation]) -> Vec<u64> { [one.id for one in annotations] }
+
+test "two versions are compared part by part" {
+    let before = Dashboard.new("a", "A")
+    before.panels = [tile_at(1, 0, 0, 5, 5), tile_at(2, 5, 0, 5, 5)]
+    before.tags = ["x"]
+    let after = before.clone()
+    assert before.changes_to(after) == []
+    after.version = 9
+    after.message = "why"
+    after.title = "B"
+    after.tags = ["x", "y"]
+    after.panels = [tile_at(3, 0, 0, 1, 1), tile_at(2, 5, 0, 6, 5)]
+    let changes = before.changes_to(after)
+    assert [(change.kind, change.path.clone()) for change in changes] == [
+        (.Changed, "title"), (.Added, "tags[#2]"), (.Removed, "panels[1]"), (.Changed, "panels[2].place.w"), (.Added, "panels[3]")
+    ]
+    assert changes[0].before == "\"A\"" && changes[0].after == "\"B\"" && changes[3].after == "6"
+}
+
+test "an old version comes back as a new one" {
+    let old = Dashboard { version: 2, ..board_of("a", "Old", "gone", [], 1) }
+    let current = Dashboard { version: 7, ..board_of("a", "New", "ops", [], 9) }
+    let restored = old.restored(current)
+    assert restored.title == "Old" && restored.version == 7 && restored.folder_uid == "ops"
+    assert restored.message == "Restored from version 2"
+}
+
+test "search by words, tags and folder" {
+    let folders = [folder_of("ops", ""), folder_of("disk", "ops")]
+    let boards = some_boards()
+    assert uids(Search {}.run(boards, folders)) == ["b", "c", "a"]
+    assert uids(Search { text: " SERV  web" }.run(boards, folders)) == ["a"]
+    assert uids(Search { text: "ÉTÉ" }.run(boards, folders)) == ["b"]
+    assert uids(Search { tags: ["prod", "web"] }.run(boards, folders)) == ["a"]
+    assert uids(Search { folder_uid: .Some("ops"), order: .NewestFirst }.run(boards, folders)) == ["a", "b"]
+    assert uids(Search { folder_uid: .Some("") }.run(boards, folders)) == ["c"]
+    assert Search { folder_uid: .Some("disk") }.run(boards, folders)[0].folder_path == "F ops / F disk"
+    assert count_tags(boards) == [("prod", 2), ("web", 1)]
+}
+
+test "folders in a circle do not hang the path" {
+    assert folder_line([folder_of("a", "b"), folder_of("b", "a")], "a").len() == 5
+}
+
+test "annotations by tag, panel and time" {
+    let annotations = [note_of(1, .None, 5, ["deploy"]), note_of(2, .Some(7), 10, ["deploy", "web"]), note_of(3, .Some(8), 50, ["web"])]
+    let range = window.TimeRange { from_ms: 6, to_ms: 20 }
+    let all = window.TimeRange { from_ms: 0, to_ms: 100 }
+    assert ids(AnnotationFilter {}.run(annotations, range)) == [2, 1]
+    assert ids(AnnotationFilter { tags: ["deploy", "web"] }.run(annotations, all)) == [2]
+    assert ids(AnnotationFilter { tags: ["deploy", "web"], any_tag: true }.run(annotations, all)) == [3, 2, 1]
+    assert ids(AnnotationFilter { panel_id: .Some(8), dashboard_uid: .Some("d") }.run(annotations, all)) == [3]
+    assert ids(AnnotationFilter { dashboard_uid: .Some("x") }.run(annotations, all)) == []
+    assert ids(AnnotationFilter { most: 1 }.run(annotations, all)) == [3]
+    assert ids(annotations_on(annotations, 7)) == [1, 2]
+}
+
+test "a playlist follows its list, then its tags" {
+    let playlist = Playlist { uid: "p", name: "P", every_ms: 1_000, dashboards: ["c", "gone", "c"], tags: ["web", "prod"] }
+    assert playlist.sequence(some_boards()) == ["c", "a", "b"]
+}
+
+test "a snapshot expires" {
+    let snapshot = Snapshot { key: "k", dashboard: Dashboard.new("a", "A"), answers: [], created_ms: 0, expires_ms: .Some(5) }
+    assert !snapshot.is_expired(4) && snapshot.is_expired(5)
+    snapshot.expires_ms = .None
+    assert !snapshot.is_expired(std.i64.MAX)
+}

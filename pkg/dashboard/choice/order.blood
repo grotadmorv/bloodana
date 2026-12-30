@@ -1,0 +1,28 @@
+namespace dashboard
+
+pub fn in_dependency_order(variables: [Variable]) -> Vec<Variable> fails { Invalid } {
+    let names = [one.name.clone() for one in variables]
+    let waiting = variables.to_vec()
+    let ordered: Vec<Variable> = []
+    while !waiting.is_empty() {
+        let settled = [one.name.clone() for one in ordered]
+        let blocked: Vec<Variable> = []
+        for one in waiting {
+            if waits_for(one, names, settled) { blocked.push(one.clone()) } else { ordered.push(one.clone()) }
+        }
+        if blocked.len() == waiting.len() {
+            fail Invalid { reason: "the variables ${std.text.join([one.name.clone() for one in blocked], ", ")} depend on each other" }
+        }
+        waiting = blocked
+    }
+    ordered
+}
+
+pub fn Variable.depends_on(asked: Variable) -> Vec<str> {
+    variable.Scope.names_in("${asked.source_uid} ${asked.text} ${asked.pattern}")
+}
+
+priv fn waits_for(asked: Variable, names: Vec<str>, settled: Vec<str>) -> bool {
+    for name in asked.depends_on() { if names.contains(name) && !settled.contains(name) { return true } }
+    false
+}

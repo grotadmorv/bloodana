@@ -1,0 +1,107 @@
+namespace filedata
+
+pub const MOST_ROWS: u64 = 100_000
+pub const MOST_COLUMNS: u64 = 256
+pub const MOST_CELLS: u64 = 2_000_000
+
+priv const LEAST_SECONDS: f64 = 1.0e8
+priv const LEAST_MILLIS: f64 = 1.0e11
+priv const MOST_MILLIS: f64 = 2.5e14
+
+pub fn build_table(source: str, names: [str], columns: [Vec<frame.Cell>]) -> frame.Table {
+    let fields: Vec<frame.Field> = []
+    for i in 0..std.num.min(names.len(), columns.len()) { fields.push(typed(names[i], columns[i])) }
+    frame.Table.new(source, fields)
+}
+
+pub fn parse_date(text: str) -> Option<i64> {
+    if text.len() < 10 || text.len() > 40 || !text.is_ascii() || text.byte(4) != 45 || text.byte(7) != 45 { return .None }
+    let day = text[0..10].clone()
+    let clock = if text.len() == 10 { "00:00:00" } else { text[11..text.len()].clone() }
+    let zone = if clock.ends_with("Z") || clock.contains("+") || clock.contains("-") { "" } else { "Z" }
+    let time = std.time.parse_rfc3339("${day}T$clock$zone") catch { std.Malformed { .. } => return .None }
+    .Some(time.ns / 1_000_000)
+}
+
+priv fn typed(name: str, cells: [frame.Cell]) -> frame.Field {
+    if is_all_null(cells) { return frame.Field.new(name, .Text, cells) }
+    if convert(cells, { cell => to_number(cell) }) is .Some(numbers) {
+        if is_time_name(name) && convert(numbers, { cell => to_moment(cell) }) is .Some(moments) {
+            return frame.Field.new(name, .Time, moments)
+        }
+        return frame.Field.new(name, .Number, numbers)
+    }
+    if convert(cells, { cell => to_truth(cell) }) is .Some(truths) { return frame.Field.new(name, .Truth, truths) }
+    if convert(cells, { cell => to_date(cell) }) is .Some(dates) { return frame.Field.new(name, .Time, dates) }
+    frame.Field.new(name, .Text, [to_text(cell) for cell in cells])
+}
+
+priv fn is_all_null(cells: [frame.Cell]) -> bool {
+    for cell in cells { if cell is .Null { continue } else { return false } }
+    true
+}
+
+priv fn convert(cells: [frame.Cell], change: frame.Cell -> Option<frame.Cell>) -> Option<Vec<frame.Cell>> {
+    let out: Vec<frame.Cell> = []
+    for cell in cells {
+        if cell is .Null {
+            out.push(.Null)
+            continue
+        }
+        let .Some(changed) = change(cell) else { return .None }
+        out.push(changed)
+    }
+    .Some(out)
+}
+
+priv fn to_number(cell: frame.Cell) -> Option<frame.Cell> {
+    match cell {
+        .Number { value } => .Some(.Number { value })
+        .Text { value } => {
+            let trimmed = value.trim()
+            if trimmed.is_empty() || !"+-.0123456789".contains(trimmed[0..trimmed.floor_char_boundary(1)]) { return .None }
+            let number = std.num.parse_f64(trimmed) catch { std.Malformed { .. } => return .None }
+            if std.f64.is_finite(number) { .Some(.Number { value: number }) } else { .None }
+        }
+        .Null | .Truth { .. } | .Time { .. } => .None
+    }
+}
+
+priv fn to_truth(cell: frame.Cell) -> Option<frame.Cell> {
+    match cell {
+        .Truth { value } => .Some(.Truth { value })
+        .Text { value } => match value.trim().lower() {
+            "true" => .Some(.Truth { value: true })
+            "false" => .Some(.Truth { value: false })
+            _ => .None
+        }
+        .Null | .Number { .. } | .Time { .. } => .None
+    }
+}
+
+priv fn to_date(cell: frame.Cell) -> Option<frame.Cell> {
+    let .Text { value } = cell else { return .None }
+    let .Some(ms) = parse_date(value.trim()) else { return .None }
+    .Some(.Time { ms })
+}
+
+priv fn to_moment(cell: frame.Cell) -> Option<frame.Cell> {
+    let .Number { value } = cell else { return .None }
+    if value >= LEAST_MILLIS && value <= MOST_MILLIS { return .Some(.Time { ms: value.to_i64() }) }
+    if value >= LEAST_SECONDS && value < LEAST_MILLIS { return .Some(.Time { ms: (value * 1_000.0).to_i64() }) }
+    .None
+}
+
+priv fn to_text(cell: frame.Cell) -> frame.Cell {
+    match cell {
+        .Number { value } => .Text { value: "$value" }
+        .Truth { value } => .Text { value: "$value" }
+        .Time { ms } => .Text { value: "$ms" }
+        .Null | .Text { .. } => cell.clone()
+    }
+}
+
+priv fn is_time_name(name: str) -> bool {
+    let known: Vec<str> = ["time", "timestamp", "ts", "date", "datetime", "at"]
+    known.contains(name.trim().lower())
+}

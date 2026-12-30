@@ -1,0 +1,81 @@
+namespace filedata
+
+priv fn kinds(table: frame.Table) -> Vec<frame.Kind> { [field.kind for field in table.fields] }
+
+test "csv columns find their types" {
+    let text = "day,n,ok,who,note\n2026-01-02,1.5,true,ann,\n2026-01-03,,false,\"b,c\",\n"
+    let table = read_csv(text, ",", "A")?
+    assert kinds(table) == [.Time, .Number, .Truth, .Text, .Text]
+    assert table.fields[0].cells[0] == .Time { ms: 1_767_312_000_000 }
+    assert table.fields[1].cells == [frame.Cell.Number { value: 1.5 }, .Null]
+    assert table.fields[3].cells[1] == .Text { value: "b,c" }
+}
+
+test "short and long rows stay aligned" {
+    let table = read_csv("a;b\n1\n2;3;4\n\n", ";", "A")?
+    assert table.rows() == 2
+    assert table.fields[1].cells == [frame.Cell.Null, .Number { value: 3.0 }]
+}
+
+test "broken csv is explained" {
+    assert (try read_csv("a\n\"x", ",", "A")) == .Err(source.Failure { reason: "the CSV is broken: a quote is not closed at line 2" })
+    assert (try read_csv("a", "é", "A")) is .Err
+    assert read_csv("", ",", "A")?.fields.is_empty()
+}
+
+test "epoch columns become times by their name" {
+    let table = read_csv("time,ts,n\n1767312000000,1767312000,1767312000\n", ",", "A")?
+    assert kinds(table) == [.Time, .Time, .Number]
+    assert table.fields[1].cells[0] == .Time { ms: 1_767_312_000_000 }
+}
+
+test "dates come in a few shapes" {
+    assert parse_date("1970-01-01") == .Some(0)
+    assert parse_date("1970-01-01 00:00:01") == .Some(1_000)
+    assert parse_date("1970-01-01T01:00:01+01:00") == .Some(1_000)
+    assert parse_date("1970-13-01") == .None
+    assert parse_date("9999-01-01") == .None
+    assert parse_date("not a date") == .None
+}
+
+test "json rows become columns" {
+    let text = r#"{"data":{"items":[{"n":1,"who":{"name":"ann"}},{"n":null,"tags":["x"]},{"who":{"name":"bob"},"n":2.5}]}}"#
+    let table = read_json(text, "$$.data.items", "A")?
+    assert [field.name.clone() for field in table.fields] == ["n", "who.name", "tags"]
+    assert table.fields[0].cells == [frame.Cell.Number { value: 1.0 }, .Null, .Number { value: 2.5 }]
+    assert table.fields[2].cells[1] == .Text { value: r#"["x"]"# }
+    assert table.rows() == 3
+}
+
+test "json selectors reach lists and single objects" {
+    let text = r#"{"a.b":[[1,"x"],[2,"y"]],"one":{"n":3},"list":[4,5]}"#
+    let table = read_json(text, r#"["a.b"]"#, "A")?
+    assert [field.name.clone() for field in table.fields] == ["column 1", "column 2"]
+    assert read_json(text, "one", "A")?.fields[0].cells == [frame.Cell.Number { value: 3.0 }]
+    assert read_json(text, "list", "A")?.fields[0].name == "value"
+    assert read_json(text, "list[1]", "A")?.fields[0].cells == [frame.Cell.Number { value: 5.0 }]
+    assert (try read_json(text, "list[9]", "A")) == .Err(source.Failure { reason: "the JSON has nothing at [9]" })
+    assert (try read_json(text, "list[x]", "A")) is .Err
+    assert (try read_json("{", "", "A")) is .Err
+}
+
+test "a deeply nested json is refused" {
+    assert (try read_json("[".repeat(100_000), "", "A")) is .Err
+}
+
+priv layer Fixture(text: str): Reader {
+    fn read(_config: source.Config) -> str fails { source.Failure } { text.clone() }
+}
+
+test "a file answers queries, values and checks" {
+    provide { Fixture("time,zone\n1970-01-01,eu\n1970-01-02,us\n1970-01-03,eu\n") } {
+        let config = source.Config.new("f", "File", .Csv)
+        let request = source.Request { range: window.TimeRange { from_ms: 0, to_ms: 1_000 }, interval_ms: 1_000, max_points: 10 }
+        let query = source.Query.new("A", "f", "")
+        assert answer(config, query, request)?[0].rows() == 3
+        query.options.insert("in_range", "true")
+        assert answer(config, query, request)?[0].rows() == 1
+        assert values(config, "zone")? == ["eu", "us"]
+        assert check(config)? == "3 rows and 2 columns"
+    }
+}

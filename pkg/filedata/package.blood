@@ -1,0 +1,11 @@
+Package {
+    name: "filedata"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "csv", source: .Blood }
+        Dep { name: "frame" }
+        Dep { name: "source" }
+        Dep { name: "window" }
+    ]
+}

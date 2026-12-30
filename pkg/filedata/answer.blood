@@ -18,7 +18,7 @@ pub fn values(config: source.Config, column: str) -> Vec<str> needs { Reader } f
     for cell in field.cells {
         let text = match cell {
             .Text { value } => value.clone()
-            .Number { value } => "$value"
+            .Number { value } => source.show_number(value)
             .Truth { value } => "$value"
             .Time { ms } => "$ms"
             _ => continue

@@ -49,3 +49,7 @@ priv fn api_in(zone: str) -> frame.Table {
     let labels = frame.Labels.from_pairs([("job", "api"), ("zone", zone.clone())])
     frame.Table.from_series("A", frame.Series.new("", labels, []))
 }
+
+test "numbers are written without a useless decimal" {
+    assert [show_number(value) for value in [3.0f64, 0.25, -12.0, 1.0e21]] == ["3", "0.25", "-12", "1e21"]
+}

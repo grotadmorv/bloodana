@@ -1,0 +1,134 @@
+namespace prometheus
+
+priv const REQUEST: source.Request = source.Request {
+    range: window.TimeRange { from_ms: 1_000_007_500, to_ms: 1_000_300_000 }, interval_ms: 30_000, max_points: 100
+}
+
+priv const MATRIX: str = r#"{"status":"success","data":{"resultType":"matrix","result":[
+    {"metric":{"__name__":"up","job":"api","zone":"eu"},"values":[[1000000,"1"],[1000030,"NaN"],[1000120.5,"2.5"]]},
+    {"metric":{"__name__":"up","job":"db","zone":"eu"},"values":[[1000000,"+Inf"]]}]}}"#
+
+priv fn sample() -> source.Config { source.Config { url: "http://prom:9090", ..source.Config.new("p", "Metrics", .Prometheus) } }
+
+priv fn asking(text: str) -> source.Query { source.Query.new("A", "p", text) }
+
+test "a range query becomes one table per series" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/api/v1/query_range", 200, MATRIX)
+        let query = asking("up{job=~\"a|b\"}")
+        query.legend = "{{job}} of {{__name__}}"
+        let tables = answer(sample(), query, REQUEST)?
+        assert [table.name.clone() for table in tables] == ["api of up", "db of up"]
+        assert tables[0].fields[1].title() == "api of up"
+        assert tables[0].fields[1].labels.get("zone") == .Some("eu")
+        assert tables[0].to_series()[0].points == [
+            frame.Point { at_ms: 1_000_000_000, value: .Some(1.0) }, frame.Point { at_ms: 1_000_030_000, value: .None }
+            frame.Point { at_ms: 1_000_060_000, value: .None }, frame.Point { at_ms: 1_000_120_500, value: .Some(2.5) }
+        ]
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].body == .Text { data: "query=up%7Bjob%3D%7E%22a%7Cb%22%7D&start=999990&end=1000290&step=30" }
+    }
+}
+
+test "titles without a legend show the metric" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/api/v1/query_range", 200, MATRIX)
+        assert answer(sample(), asking("up"), REQUEST)?[0].name == "up{job=\"api\", zone=\"eu\"}"
+        let query = asking("up")
+        query.legend = source.AUTO_LEGEND
+        assert answer(sample(), query, REQUEST)?[1].name == "db"
+        query.format = .Table
+        let flat = answer(sample(), query, REQUEST)?[0].clone()
+        assert [field.name.clone() for field in flat.fields] == ["Time", "__name__", "job", "zone", "Value"]
+        assert flat.rows() == 4
+    }
+}
+
+test "instant queries read vectors, scalars and strings" {
+    provide { http.Client.Stub(.empty()) } {
+        let config = sample()
+        config.options.insert("http_method", "GET")
+        let query = asking("up")
+        query.instant = true
+        for reply in [
+            r#"{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[5,"3"]}]}}"#
+            r#"{"status":"success","data":{"resultType":"scalar","result":[5,"3"]}}"#
+        ] {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_get("/api/v1/query", 200, reply)
+            let tables = answer(config, query, REQUEST)?
+            assert tables[0].name == "up"
+            assert tables[0].to_series()[0].points == [frame.Point { at_ms: 5_000, value: .Some(3.0) }]
+        }
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get("/api/v1/query", 200, r#"{"status":"success","data":{"resultType":"string","result":[5,"hey"]}}"#)
+        assert answer(config, query, REQUEST)?[0].fields[0].cells == [frame.Cell.Text { value: "hey" }]
+        assert http.ClientStubCtrl.requests()[0].url == "http://prom:9090/api/v1/query?query=up&time=1000300"
+    }
+}
+
+test "buckets become a heatmap" {
+    let reply = r#"{"status":"success","data":{"resultType":"matrix","result":[
+        {"metric":{"le":"+Inf"},"values":[[60,"9"]]},{"metric":{"le":"10"},"values":[[60,"7"]]},{"metric":{"le":"5"},"values":[[60,"4"],[90,"1"]]}]}}"#
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/api/v1/query_range", 200, reply)
+        let query = asking("b")
+        query.options.insert("format", "heatmap")
+        let table = answer(sample(), query, REQUEST)?[0].clone()
+        assert [field.name.clone() for field in table.fields] == ["Time", "5", "10", "+Inf"]
+        assert table.fields[2].cells == [frame.Cell.Number { value: 3.0 }, .Null]
+        assert table.fields[3].cells[0] == .Number { value: 2.0 }
+    }
+}
+
+test "failures and odd answers are told" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/api/v1/query_range", 400, r#"{"status":"error","errorType":"bad_data","error":"parse error"}"#)
+        assert (try answer(sample(), asking("("), REQUEST)) == .Err(source.Failure { reason: "the data source answered 400: parse error" })
+        for reply in ["", "[]", "{}", r#"{"status":"success"}"#, r#"{"status":"success","data":{"resultType":"x","result":[]}}"#] {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_post("/api/v1/query_range", 200, reply)
+            assert (try answer(sample(), asking("up"), REQUEST)) is .Err
+        }
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/api/v1/query_range", 200, r#"{"status":"success","data":{"resultType":"matrix","result":[1,{"values":[[1e300,"1"],[],["x"],3,[-1e300,"1"]]},{"metric":3}]}}"#)
+        for table in answer(sample(), asking("up"), REQUEST)? { assert table.rows() == 0 }
+    }
+}
+
+test "variables ask for labels, names and results" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/v1/label/job/values", 200, r#"{"status":"success","data":["api","db"]}"#)
+        http.ClientStubCtrl.on_get("/api/v1/label/__name__/values", 200, r#"{"status":"success","data":["up","node_load1"]}"#)
+        http.ClientStubCtrl.on_get("/api/v1/labels", 200, r#"{"status":"success","data":["job"]}"#)
+        http.ClientStubCtrl.on_post("/api/v1/query", 200, r#"{"status":"success","data":{"resultType":"vector","result":[{"metric":{"job":"api"},"value":[5,"3"]}]}}"#)
+        assert values(sample(), "label_values(up, job)", REQUEST)? == ["api", "db"]
+        assert values(sample(), "metrics(^node)", REQUEST)? == ["node_load1"]
+        assert values(sample(), "label_names()", REQUEST)? == ["job"]
+        assert values(sample(), "query_result(up)", REQUEST)? == ["{job=\"api\"} 3 5000"]
+        assert (try values(sample(), "metrics([)", REQUEST)) is .Err
+        assert http.ClientStubCtrl.requests()[0].url == "http://prom:9090/api/v1/label/job/values?start=1000007.500&end=1000300&match%5B%5D=up"
+    }
+}
+
+test "series, metadata and health are read" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/v1/series", 200, r#"{"status":"success","data":[{"__name__":"up","job":"api"}]}"#)
+        http.ClientStubCtrl.on_get("/api/v1/metadata", 200, r#"{"status":"success","data":{"up":[{"type":"gauge","help":"Alive","unit":""}]}}"#)
+        http.ClientStubCtrl.on_post("/api/v1/query", 200, r#"{"status":"success","data":{"resultType":"scalar","result":[5,"2"]}}"#)
+        assert series(sample(), "up", REQUEST.range)? == [frame.Labels.from_pairs([("__name__", "up"), ("job", "api")])]
+        assert metadata(sample(), "up")? == [Metadata { metric: "up", kind: "gauge", help: "Alive", unit: "" }]
+        assert values(sample(), "series(up)", REQUEST)? == ["up{job=\"api\"}"]
+        assert values(sample(), "metadata(up)", REQUEST)? == ["up (gauge): Alive"]
+        assert check(sample())? == "Prometheus of an unknown version answers queries"
+    }
+}
+
+test "the step respects the scrape interval and the point limit" {
+    let query = asking("up")
+    assert step_of(sample(), query, source.Request { interval_ms: 1_000, ..REQUEST }) == 15_000
+    query.options.insert("min_step", "1m")
+    assert step_of(sample(), query, REQUEST) == 60_000
+    let year = source.Request { range: window.TimeRange { from_ms: 0, to_ms: window.YEAR }, interval_ms: 1, max_points: 1 }
+    assert year.range.length_ms() / step_of(sample(), query, year) <= 11_000
+}

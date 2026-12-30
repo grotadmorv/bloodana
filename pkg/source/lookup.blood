@@ -5,6 +5,8 @@ pub enum Lookup {
     LabelNames { metric: str }
     LabelValues { metric: str, label: str }
     Metrics { pattern: str }
+    Series { selector: str }
+    Metadata { metric: str }
     QueryResult { text: str }
 }
 
@@ -12,6 +14,8 @@ pub fn Lookup.parse(text: str) -> Lookup {
     let trimmed = text.trim()
     if arguments_of(trimmed, "label_names") is .Some(inside) { return .LabelNames { metric: inside } }
     if arguments_of(trimmed, "metrics") is .Some(inside) { return .Metrics { pattern: inside } }
+    if arguments_of(trimmed, "series") is .Some(inside) { return .Series { selector: inside } }
+    if arguments_of(trimmed, "metadata") is .Some(inside) { return .Metadata { metric: inside } }
     if arguments_of(trimmed, "query_result") is .Some(inside) { return .QueryResult { text: inside } }
     if arguments_of(trimmed, "label_values") is .Some(inside) {
         let comma = inside.rfind(",") catch { std.NotFound { .. } => return .LabelValues { metric: "", label: inside } }

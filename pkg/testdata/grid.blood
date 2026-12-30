@@ -98,7 +98,7 @@ pub fn heatmap(query: source.Query, request: source.Request, exponential: bool) 
         let limit = if exponential { std.f64.exp2(bucket.to_f64()) } else { (bucket + 1).to_f64() * 10.0 }
         let seed = mix(seed_of(query.ref_id), bucket)
         let middle = 1.0 - std.f64.abs(bucket.to_f64() - 4.5) / 6.0
-        fields.push(numbers("$limit", [std.f64.floor(chance(seed, at.to_u64()) * 40.0 * middle) for at in all]))
+        fields.push(numbers(source.show_number(limit), [std.f64.floor(chance(seed, at.to_u64()) * 40.0 * middle) for at in all]))
     }
     frame.Table.new(query.ref_id, fields)
 }

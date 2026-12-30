@@ -94,7 +94,7 @@ priv fn to_moment(cell: frame.Cell) -> Option<frame.Cell> {
 
 priv fn to_text(cell: frame.Cell) -> frame.Cell {
     match cell {
-        .Number { value } => .Text { value: "$value" }
+        .Number { value } => .Text { value: source.show_number(value) }
         .Truth { value } => .Text { value: "$value" }
         .Time { ms } => .Text { value: "$ms" }
         _ => cell.clone()

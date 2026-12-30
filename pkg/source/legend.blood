@@ -48,3 +48,9 @@ priv fn distinct_text(labels: frame.Labels, shared: frame.Labels) -> str {
     }
     if left.len() == 1 { left.all()[0].value.clone() } else if left.is_empty() { "" } else { left.text() }
 }
+
+pub fn show_number(value: f64) -> str {
+    let out = ""
+    std.text.push_f64_shortest_compact(mut out, value)
+    out
+}

@@ -1,0 +1,147 @@
+namespace prometheus
+
+priv const MOST_STEPS: u64 = 11_000
+
+pub fn answer(config: source.Config, query: source.Query, request: source.Request) -> Vec<frame.Table>
+    needs { http.Client } fails { source.Failure } {
+    if query.instant { return shape(read_instant(config, query.text, request.range.to_ms)?, query, .None)? }
+    let step = step_of(config, query, request)
+    let params: Vec<(str, str)> = [
+        ("query", query.text.clone()), ("start", show_seconds(request.range.from_ms / step * step))
+        ("end", show_seconds(request.range.to_ms / step * step)), ("step", show_seconds(step))
+    ]
+    let doc = upstream.parse_reply(upstream.send(config, call_of(config, "/api/v1/query_range", params))?)?
+    shape(read_data(doc)?, query, .Some(step))?
+}
+
+pub fn step_of(config: source.Config, query: source.Query, request: source.Request) -> i64 {
+    let least = window.parse_duration(query.option("min_step", "")) catch { std.Malformed { .. } => config.scrape_ms }
+    request.step_ms(std.num.max(least, 1), MOST_STEPS)
+}
+
+pub fn values(config: source.Config, text: str, request: source.Request) -> Vec<str> needs { http.Client } fails { source.Failure } {
+    match source.Lookup.parse(text) {
+        .LabelNames { metric } => list(config, "/api/v1/labels", metric, request.range)?
+        .LabelValues { metric, label } => list(config, "/api/v1/label/${upstream.encode_segment(label)}/values", metric, request.range)?
+        .Metrics { pattern: text_pattern } => {
+            let wanted = pattern.Pattern.compile(text_pattern) catch {
+                pattern.Invalid { reason } => fail source.Failure { reason: "invalid pattern: $reason" }
+            }
+            [name.clone() for name in list(config, "/api/v1/label/$NAME/values", "", request.range)? if wanted.is_match(name)]
+        }
+        .Series { selector } => [show_metric(labels) for labels in series(config, selector, request.range)?]
+        .Metadata { metric } => [entry.text() for entry in metadata(config, metric)?]
+        .QueryResult { text: wanted } => {
+            let reading = read_instant(config, wanted, request.range.to_ms)?
+            if reading.text is .Some(said) { return [said.clone()] }
+            [show_sample(series) for series in reading.series if !series.points.is_empty()]
+        }
+    }
+}
+
+pub fn series(config: source.Config, selector: str, range: window.TimeRange) -> Vec<frame.Labels>
+    needs { http.Client } fails { source.Failure } {
+    let doc = upstream.parse_reply(upstream.send(config, upstream.Call.get("/api/v1/series", bounded(selector, range)))?)?
+    let all: Vec<frame.Labels> = []
+    let .Some(data) = doc.root().get("data") else { return all }
+    if !data.is_array() { return all }
+    let walk = data.elems()
+    while walk.next(data) is .Some(item) { all.push(upstream.labels_in(item)) }
+    all
+}
+
+@derive(Eq, Show)
+pub struct Metadata {
+    pub metric: str
+    pub kind: str
+    pub help: str
+    pub unit: str
+}
+
+pub fn Metadata.text(entry: Metadata) -> str {
+    "${entry.metric} (${entry.kind}${if entry.unit.is_empty() { "" } else { ", ${entry.unit}" }}): ${entry.help}"
+}
+
+pub fn metadata(config: source.Config, metric: str) -> Vec<Metadata> needs { http.Client } fails { source.Failure } {
+    let params: Vec<(str, str)> = if metric.is_empty() { [("limit", "10000")] } else { [("metric", metric.clone())] }
+    let doc = upstream.parse_reply(upstream.send(config, upstream.Call.get("/api/v1/metadata", params))?)?
+    let all: Vec<Metadata> = []
+    let .Some(data) = doc.root().get("data") else { return all }
+    if !data.is_object() { return all }
+    let walk = data.fields()
+    while walk.next(data) is .Some(field) {
+        if !field.value.is_array() { continue }
+        let .Some(first) = field.value.at(0) else { continue }
+        all.push(Metadata {
+            metric: field.key_str(), kind: upstream.text_at(first, "type"), help: upstream.text_at(first, "help")
+            unit: upstream.text_at(first, "unit")
+        })
+    }
+    all
+}
+
+pub fn check(config: source.Config) -> str needs { http.Client } fails { source.Failure } {
+    let version = version_of(config) catch { source.Failure { .. } => "of an unknown version" }
+    let _ = read_instant(config, "1+1", 0)?
+    "Prometheus $version answers queries"
+}
+
+priv fn version_of(config: source.Config) -> str needs { http.Client } fails { source.Failure } {
+    let doc = upstream.parse_reply(upstream.send(config, upstream.Call.get("/api/v1/status/buildinfo", []))?)?
+    let .Some(data) = doc.root().get("data") else { return "" }
+    upstream.text_at(data, "version")
+}
+
+priv fn read_instant(config: source.Config, text: str, at_ms: i64) -> Reading needs { http.Client } fails { source.Failure } {
+    let params: Vec<(str, str)> = [("query", text.clone())]
+    if at_ms > 0 { params.push(("time", show_seconds(at_ms))) }
+    let doc = upstream.parse_reply(upstream.send(config, call_of(config, "/api/v1/query", params))?)?
+    read_data(doc)?
+}
+
+priv fn read_data(doc: std.json.Doc) -> Reading fails { source.Failure } {
+    let .Some(data) = doc.root().get("data") else { fail source.Failure { reason: "the answer has no data" } }
+    read_result(data)?
+}
+
+priv fn call_of(config: source.Config, path: str, params: [(str, str)]) -> upstream.Call {
+    if config.option("http_method", "POST").upper() == "GET" { upstream.Call.get(path, params) } else { upstream.Call.post(path, params) }
+}
+
+priv fn shape(reading: Reading, query: source.Query, step_ms: Option<i64>) -> Vec<frame.Table> fails { source.Failure } {
+    if reading.text is .Some(said) {
+        return [frame.Table.new(query.ref_id, [frame.Field.new(frame.VALUE, .Text, [.Text { value: said.clone() }])])]
+    }
+    if reading.series.is_empty() { return [] }
+    if query.option("format", "") == "heatmap" { return [to_heatmap(reading.series, query.ref_id)] }
+    if query.format == .Table { return [to_flat_table(reading.series, query.ref_id)?] }
+    to_series_tables(reading.series, query, step_ms)
+}
+
+priv fn list(config: source.Config, path: str, selector: str, range: window.TimeRange) -> Vec<str>
+    needs { http.Client } fails { source.Failure } {
+    let doc = upstream.parse_reply(upstream.send(config, upstream.Call.get(path, bounded(selector, range)))?)?
+    let .Some(data) = doc.root().get("data") else { return [] }
+    upstream.texts_in(data)
+}
+
+priv fn bounded(selector: str, range: window.TimeRange) -> Vec<(str, str)> {
+    let params: Vec<(str, str)> = [("start", show_seconds(range.from_ms)), ("end", show_seconds(range.to_ms))]
+    if !selector.is_empty() { params.push(("match[]", selector.clone())) }
+    params
+}
+
+priv fn show_sample(series: frame.Series) -> str {
+    let point = series.points[0]
+    let value = if point.value is .Some(number) { source.show_number(number) } else { "NaN" }
+    "${show_metric(series.labels)} $value ${point.at_ms}"
+}
+
+pub fn show_seconds(ms: i64) -> str {
+    let kept = std.num.max(ms, 0)
+    let out = "${kept / 1_000}"
+    if kept % 1_000 == 0 { return out }
+    out.push(".")
+    std.text.push_u64_pad_start(mut out, (kept % 1_000).to_u64(), 3, std.text.Char(48))
+    out
+}

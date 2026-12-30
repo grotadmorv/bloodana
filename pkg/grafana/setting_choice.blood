@@ -61,6 +61,8 @@ priv fn settings_of(visual: dashboard.Visual) -> Vec<Setting> {
         }
         .FlameGraph | .Row => {}
     }
+    let unread = unread_keys(visual)
+    for i in 0..all.len() { if unread.contains(all[i].key) { all[i].key = "" } }
     all
 }
 

@@ -128,6 +128,11 @@ priv fn read_looks(mut draft: Draft, item: Node, written: str, mut panel: dashbo
     if draft.has(item, "fieldConfig") && !is_old(draft, item, written) { draft.ignore_all(item, FORGOTTEN) }
     if panel.visual == .Heatmap { read_heat(mut draft, item, mut panel) }
     if panel.visual == .XyChart { read_points(mut draft, item, mut panel) }
+    if panel.visual == .Traces { read_span_filters(mut draft, item, mut panel) }
+    if panel.visual == .Geomap || panel.visual == .Canvas {
+        draft.note(draft.at(item, "type"), "a ${panel.visual.name()} is not drawn yet, its options are kept")
+    }
+    if panel.options.lookup("time_zones") is .Some(zones) { panel.options.insert("time_zones", read_time_zones(mut draft, item, zones)) }
     if panel.visual == .NodeGraph { read_arcs(mut draft, item, mut panel) }
     if written == "heatmap" { read_old_heatmap(mut draft, item, mut panel) }
     if is_old(draft, item, written) { read_old_looks(mut draft, item, written, settings, mut panel) }

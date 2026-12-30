@@ -1,0 +1,53 @@
+namespace grafana
+
+priv const SPAN_PARTS: [(str, str, str); 4] = [
+    ("serviceName", "service.name", "="), ("spanName", "name", "="), ("from", "duration", ">"), ("to", "duration", "<")
+]
+
+priv fn read_span_filters(mut draft: Draft, item: Node, mut panel: dashboard.Panel) {
+    let filters = draft.reach(item, "options.spanFilters")
+    if !draft.is_object(filters) { return }
+    let all: Vec<str> = []
+    for part in SPAN_PARTS {
+        let sign = draft.text(filters, "${part.0}Operator")
+        add_span_filter(mut draft, filters, part.1, if sign.is_empty() { part.2 } else { sign }, draft.text(filters, part.0), mut all)
+    }
+    for tag in draft.items(filters, "tags", 50) {
+        draft.ignore(draft.at(tag, "id"))
+        let key = draft.text(tag, "key")
+        let sign = draft.text(tag, "operator")
+        add_span_filter(mut draft, tag, key, if sign.is_empty() { "=" } else { sign }, draft.text(tag, "value"), mut all)
+    }
+    if !all.is_empty() { panel.options.insert("filters", std.text.join(all, ", ")) }
+}
+
+priv fn add_span_filter(mut draft: Draft, node: Node, key: str, sign: str, value: str, mut all: Vec<str>) {
+    if key.is_empty() || value.is_empty() { return }
+    if value.contains(",") || value.contains("\n") || key.contains(",") {
+        draft.note(node, "a span filter cannot hold a comma, ${quoted(key)} is left out")
+        return
+    }
+    all.push("$key$sign$value")
+}
+
+priv fn write_span_filters(mut sheet: Sheet, filters: str) {
+    let tags: Vec<str> = []
+    for part in filters.split(",") {
+        let item = part.trim()
+        let found: Option<(str, str, str)> = .None
+        for sign in [">=", "<=", "!=", "=~", "!~", "=", ">", "<"] {
+            let sides = item.splitn(sign, 2)
+            if found.is_none() && sides.len() == 2 { found = .Some((sides[0].trim(), sign.clone(), sides[1].trim())) }
+        }
+        let .Some((key, sign, value)) = found else { continue }
+        let written = false
+        for known in SPAN_PARTS {
+            if written || known.1 != key || (key == "duration" && !sign.starts_with(known.2)) { continue }
+            sheet.say("options.spanFilters.${known.0}", value)
+            sheet.say("options.spanFilters.${known.0}Operator", sign)
+            written = true
+        }
+        if !written { tags.push(named([("key", std.json.encode(key)), ("operator", std.json.encode(sign)), ("value", std.json.encode(value))])) }
+    }
+    if !tags.is_empty() { sheet.put("options.spanFilters.tags", listed(tags)) }
+}

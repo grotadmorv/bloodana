@@ -68,6 +68,7 @@ priv fn read_combined(mut draft: Draft, item: Node, mut panel: dashboard.Panel) 
     draft.ignore_all(defaults, ["nullValueMode", "unitScale", "writeable", "filterable", "path"])
     let legend = draft.reach(item, "options.legend")
     if draft.is_object(legend) { read_legend(mut draft, legend, mut options) }
+    if panel.visual == .Gauge || panel.visual == .Stat { let _ = options.remove("legend") }
     let sorts = [read_sorting(mut draft, sort) for sort in draft.items(draft.at(item, "options"), "sortBy", 5)]
     if !sorts.is_empty() { options.insert("sort_by", pack_names(sorts)) }
     if panel.visual == .Table { read_old_footer(mut draft, draft.reach(item, "options.footer"), mut options) }
@@ -87,6 +88,27 @@ priv fn read_old_footer(mut draft: Draft, footer: Node, mut options: Map<str, st
         return
     }
     draft.ignore(footer)
+}
+
+priv fn read_time_zones(mut draft: Draft, item: Node, written: str) -> str {
+    let zones: Vec<str> = []
+    for zone in written.split(",") {
+        match zone {
+            "" | "browser" => {}
+            "utc" | "UTC" | "Etc/UTC" => zones.push("UTC")
+            _ => if clock_offset(zone) is .Some(offset) { zones.push(offset) } else {
+                draft.note(draft.reach(item, "options.timezone"), "the time zone ${quoted(zone)} is not kept, write its offset as +02:00")
+            }
+        }
+    }
+    std.text.join(zones, ",")
+}
+
+priv fn clock_offset(zone: str) -> Option<str> {
+    if zone.len() == 6 && zone.is_ascii() && (zone.starts_with("+") || zone.starts_with("-")) && zone[3..4] == ":" { return .Some(zone.clone()) }
+    let .Some(minutes) = fixed_offset(zone) else { return .None }
+    let hours = std.num.max(minutes, -minutes) / 60
+    .Some("${if minutes < 0 { "-" } else { "+" }}${if hours < 10 { "0" } else { "" }}$hours:00")
 }
 
 priv fn read_arcs(mut draft: Draft, item: Node, mut panel: dashboard.Panel) {

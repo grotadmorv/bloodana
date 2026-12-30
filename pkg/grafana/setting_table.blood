@@ -342,14 +342,9 @@ priv const NODES_SETTINGS: [Setting; 6] = [
     Setting { path: "options.edges.secondaryStatUnit", key: "", usual: "", words: "" }
 ]
 
-priv const TRACES_SETTINGS: [Setting; 7] = [
-    Setting { path: "options.spanFilters.matchesOnly", key: "matches_only", usual: "", words: "" }
+priv const TRACES_SETTINGS: [Setting; 2] = [
+    Setting { path: "options.spanFilters.matchesOnly", key: "show_matches_only", usual: "", words: "" }
     Setting { path: "options.spanFilters.criticalPathOnly", key: "critical_path", usual: "", words: "" }
-    Setting { path: "options.spanFilters.serviceName", key: "service", usual: "", words: "" }
-    Setting { path: "options.spanFilters.spanName", key: "span", usual: "", words: "" }
-    Setting { path: "options.spanFilters.from", key: "duration_from", usual: "", words: "" }
-    Setting { path: "options.spanFilters.to", key: "duration_to", usual: "", words: "" }
-    Setting { path: "options.spanFilters.tags", key: "tags", usual: "", words: "json" }
 ]
 
 priv const MAP_SETTINGS: [Setting; 19] = [

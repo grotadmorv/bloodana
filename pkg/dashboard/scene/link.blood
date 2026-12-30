@@ -1,0 +1,57 @@
+namespace dashboard
+
+priv const SCHEMES: [str; 3] = ["http", "https", "mailto"]
+
+@derive(Eq, Show)
+pub struct Shortcut {
+    pub title: str
+    pub url: str
+    pub new_tab: bool
+}
+
+pub fn open_links(links: [Link], dashboards: [Dashboard], address: Address, bindings: Bindings) -> Vec<Shortcut> {
+    let shortcuts: Vec<Shortcut> = []
+    for link in links {
+        if !link.url.is_empty() {
+            let url = link.address(bindings.fill(link.url, "glob"), address)
+            if is_safe_url(url) { shortcuts.push(Shortcut { title: bindings.fill_title(link.title), url, new_tab: link.new_tab }) }
+            continue
+        }
+        if link.tags.is_empty() { continue }
+        for board in dashboards {
+            if !has_tags(board.tags, link.tags) { continue }
+            let url = link.address("/d/${board.uid}", address)
+            shortcuts.push(Shortcut { title: board.title.clone(), url, new_tab: link.new_tab })
+        }
+    }
+    shortcuts
+}
+
+pub fn Link.address(link: Link, url: str, address: Address) -> str {
+    let time = if link.keeps_time { address.time_query() } else { "" }
+    let picks = if link.keeps_variables { address.pick_query() } else { "" }
+    let query = joined_queries([time, picks])
+    let trimmed = url.trim()
+    if query.is_empty() { return trimmed }
+    let mark = trimmed.find("#") ?? trimmed.len()
+    let joint = if trimmed[0..mark].contains("?") { "&" } else { "?" }
+    "${trimmed[0..mark]}$joint$query${trimmed[mark..trimmed.len()]}"
+}
+
+pub fn is_safe_url(url: str) -> bool {
+    if url.is_empty() { return false }
+    for byte in std.bytes.of_str(url) { if byte < 32 || byte == 127 { return false } }
+    let end: u64 = 0
+    while end < url.len() && !is_url_mark(url.byte(end)) { end += 1 }
+    if end == url.len() || url.byte(end) != 58 { return true }
+    let scheme = std.text.lower(url[0..end])
+    for known in SCHEMES { if known == scheme { return true } }
+    false
+}
+
+priv fn is_url_mark(byte: u8) -> bool { byte == 58 || byte == 47 || byte == 63 || byte == 35 }
+
+priv fn has_tags(tags: Vec<str>, wanted: [str]) -> bool {
+    for tag in wanted { if !tags.contains(tag) { return false } }
+    true
+}

@@ -1,0 +1,83 @@
+namespace dashboard
+
+impl Coded for expression.Reducer {
+    fn blank() -> expression.Reducer { .Last }
+    fn code(x: expression.Reducer, mut coder: Coder) -> expression.Reducer fails { Unreadable } { coder.one_of(x, expression.Reducer.all())? }
+}
+
+impl Coded for expression.Upsample {
+    fn blank() -> expression.Upsample { .Pad }
+    fn code(x: expression.Upsample, mut coder: Coder) -> expression.Upsample fails { Unreadable } { coder.one_of(x, [.Pad, .Backfill, .FillNan])? }
+}
+
+impl Coded for expression.ReduceMode {
+    fn blank() -> expression.ReduceMode { .Strict }
+    fn code(x: expression.ReduceMode, mut coder: Coder) -> expression.ReduceMode fails { Unreadable } {
+        let all: Vec<expression.ReduceMode> = [
+            .Strict
+            .DropNonNumeric
+            .ReplaceNonNumeric { value: 0.0 }
+        ]
+        match coder.variant(x, all)? {
+            .Strict => .Strict
+            .DropNonNumeric => .DropNonNumeric
+            .ReplaceNonNumeric { value } => .ReplaceNonNumeric { value: coder.needed("value", value)? }
+        }
+    }
+}
+
+impl Coded for expression.Condition {
+    fn blank() -> expression.Condition { .Above { limit: 0.0 } }
+    fn code(x: expression.Condition, mut coder: Coder) -> expression.Condition fails { Unreadable } {
+        let all: Vec<expression.Condition> = [
+            .Above { limit: 0.0 }
+            .Below { limit: 0.0 }
+            .AtLeast { limit: 0.0 }
+            .AtMost { limit: 0.0 }
+            .EqualTo { limit: 0.0 }
+            .DifferentFrom { limit: 0.0 }
+            .Within { low: 0.0, high: 0.0 }
+            .Outside { low: 0.0, high: 0.0 }
+        ]
+        match coder.variant(x, all)? {
+            .Above { limit } => .Above { limit: coder.needed("limit", limit)? }
+            .Below { limit } => .Below { limit: coder.needed("limit", limit)? }
+            .AtLeast { limit } => .AtLeast { limit: coder.needed("limit", limit)? }
+            .AtMost { limit } => .AtMost { limit: coder.needed("limit", limit)? }
+            .EqualTo { limit } => .EqualTo { limit: coder.needed("limit", limit)? }
+            .DifferentFrom { limit } => .DifferentFrom { limit: coder.needed("limit", limit)? }
+            .Within { low, high } => .Within { low: coder.needed("low", low)?, high: coder.needed("high", high)? }
+            .Outside { low, high } => .Outside { low: coder.needed("low", low)?, high: coder.needed("high", high)? }
+        }
+    }
+}
+
+impl Coded for expression.Operation {
+    fn blank() -> expression.Operation { .Math { formula: "" } }
+    fn code(x: expression.Operation, mut coder: Coder) -> expression.Operation fails { Unreadable } {
+        let all: Vec<expression.Operation> = [
+            .Math { formula: "" }
+            .Reduce { input: "", reducer: .Last, mode: .Strict }
+            .Resample { input: "", step_ms: 0, down: .Last, up: .Pad }
+            .Threshold { input: "", condition: .Above { limit: 0.0 } }
+        ]
+        match coder.variant(x, all)? {
+            .Math { formula } => .Math { formula: coder.needed("formula", formula)? }
+            .Reduce { input, reducer, mode } => .Reduce {
+                input: coder.needed("input", input)?
+                reducer: coder.needed("reducer", reducer)?
+                mode: coder.needed("mode", mode)?
+            }
+            .Resample { input, step_ms, down, up } => .Resample {
+                input: coder.needed("input", input)?
+                step_ms: coder.needed("step_ms", step_ms)?
+                down: coder.needed("down", down)?
+                up: coder.needed("up", up)?
+            }
+            .Threshold { input, condition } => .Threshold {
+                input: coder.needed("input", input)?
+                condition: coder.needed("condition", condition)?
+            }
+        }
+    }
+}

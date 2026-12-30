@@ -1,0 +1,138 @@
+namespace dashboard
+
+priv const MOST_TILES: u64 = 500
+
+@derive(Eq, Show)
+pub struct Tile {
+    pub key: str
+    pub panel: Panel
+    pub narrowings: Vec<Narrowing>
+}
+
+pub fn Tile.bindings(tile: Tile, bindings: Bindings) -> Bindings {
+    let narrow = bindings.clone()
+    for one in tile.narrowings { narrow = narrow.narrowed(one.name, one.choice) }
+    narrow
+}
+
+priv struct Section {
+    row: Option<Panel>
+    panels: Vec<Panel>
+}
+
+pub fn lay_out(panels: [Panel], chosen: [Chosen], bindings: Bindings) -> Vec<Tile> {
+    let tiles: Vec<Tile> = []
+    let top: i64 = 0
+    for section in sections_of(settle(panels)) {
+        let .Some(row) = section.row else {
+            top = put_panels(mut tiles, section.panels, chosen, bindings, "", top)
+            continue
+        }
+        let values = repeated_values(row, chosen)
+        for i in 0..std.num.max(values.len(), 1) {
+            if tiles.len() >= MOST_TILES { break }
+            let inner = narrowed_at(bindings, row, values, i)
+            let suffix = clone_mark("-r", i)
+            let place = Place { x: 0, y: top, w: COLUMNS, h: row.place.h }
+            tiles.push(tile_of(row, place, inner, suffix))
+            top += row.place.h
+            if !row.collapsed { top = put_panels(mut tiles, section.panels, chosen, inner, suffix, top) }
+        }
+    }
+    settled_tiles(tiles)
+}
+
+priv fn sections_of(panels: [Panel]) -> Vec<Section> {
+    let sections: Vec<Section> = [Section { row: .None, panels: [] }]
+    for panel in panels {
+        if panel.visual == .Row {
+            sections.push(Section { row: .Some(panel.clone()), panels: [] })
+        } else {
+            let last = sections.len() - 1
+            sections[last].panels.push(panel.clone())
+        }
+    }
+    sections
+}
+
+priv fn put_panels(mut tiles: Vec<Tile>, panels: [Panel], chosen: [Chosen], bindings: Bindings, suffix: str, top: i64) -> i64 {
+    if panels.is_empty() { return top }
+    let start = panels[0].place.y
+    let grown: Vec<(i64, i64)> = []
+    let bottom = top
+    for panel in panels {
+        let y = panel.place.y - start + top
+        for growth in grown { if panel.place.y >= growth.0 { y += growth.1 } }
+        let values = narrow_values(panel, chosen, bindings)
+        let places = clone_places(Place { y, ..panel.place }, panel, values.len())
+        for i in 0..places.len() {
+            if tiles.len() >= MOST_TILES { break }
+            let inner = narrowed_at(bindings, panel, values, i)
+            tiles.push(tile_of(panel, places[i], inner, "$suffix${clone_mark("-", i)}"))
+        }
+        let last = places[places.len() - 1]
+        bottom = std.num.max(bottom, last.y + last.h)
+        grown.push((panel.place.y + panel.place.h, last.y + last.h - y - panel.place.h))
+    }
+    bottom
+}
+
+priv fn clone_places(place: Place, panel: Panel, count: u64) -> Vec<Place> {
+    let total = std.num.min(count, MOST_TILES).to_i64()
+    let .Some(repeat) = panel.repeat else { return [place] }
+    if total == 0 { return [place] }
+    if repeat.direction == .Vertical { return [Place { y: place.y + i * place.h, ..place } for i in 0..total] }
+    let per_row = std.num.min(std.num.clamp(repeat.most_per_row, 1, COLUMNS), total)
+    let w = COLUMNS / per_row
+    [Place { x: i % per_row * w, y: place.y + i / per_row * place.h, w, h: place.h } for i in 0..total]
+}
+
+priv fn repeated_values(panel: Panel, chosen: [Chosen]) -> Vec<Choice> {
+    let .Some(repeat) = panel.repeat else { return [] }
+    for one in chosen { if one.asked.name == repeat.variable { return one.picked.clone() } }
+    []
+}
+
+priv fn narrow_values(panel: Panel, chosen: [Chosen], bindings: Bindings) -> Vec<Choice> {
+    let .Some(repeat) = panel.repeat else { return [] }
+    if narrowed_choice(bindings, repeat.variable) is .Some(only) { return [only.clone()] }
+    repeated_values(panel, chosen)
+}
+
+priv fn narrowed_at(bindings: Bindings, panel: Panel, values: [Choice], at: u64) -> Bindings {
+    let .Some(repeat) = panel.repeat else { return bindings.clone() }
+    if at < values.len() { bindings.narrowed(repeat.variable, values[at]) } else { bindings.clone() }
+}
+
+priv fn clone_mark(prefix: str, at: u64) -> str { if at == 0 { "" } else { "$prefix$at" } }
+
+priv fn settled_tiles(tiles: [Tile]) -> Vec<Tile> {
+    let numbered: Vec<Panel> = []
+    for tile in tiles { numbered.push(Panel.new(numbered.len(), "", .Row, tile.panel.place)) }
+    let settled: Vec<Tile> = []
+    for moved in settle(numbered) {
+        let tile = tiles[moved.id].clone()
+        tile.panel.place = moved.place
+        settled.push(tile)
+    }
+    settled
+}
+
+priv fn tile_of(panel: Panel, place: Place, bindings: Bindings, suffix: str) -> Tile {
+    let filled = panel.clone()
+    filled.place = place
+    filled.repeat = .None
+    filled.title = bindings.fill_title(panel.title)
+    filled.description = bindings.fill_title(panel.description)
+    filled.time_from = bindings.fill(panel.time_from, "raw")
+    filled.time_shift = bindings.fill(panel.time_shift, "raw")
+    filled.options = filled_settings(panel.options, bindings)
+    for rule in mut filled.overrides { rule.settings = filled_settings(rule.settings, bindings) }
+    Tile { key: "${panel.id}$suffix", panel: filled, narrowings: bindings.narrowings.clone() }
+}
+
+priv fn filled_settings(settings: Map<str, str>, bindings: Bindings) -> Map<str, str> {
+    let filled: Map<str, str> = Map.new()
+    for entry in settings.entries() { filled.insert(entry.0.clone(), bindings.fill(entry.1, "glob")) }
+    filled
+}

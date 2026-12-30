@@ -1,0 +1,43 @@
+namespace filestore
+
+priv const DEEPEST: u64 = 4
+priv const MOST_FILES: u64 = 1_000
+
+priv fn provision(mut shelf: dashboard.Shelf, dir: str) needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    if !dir.is_empty() { provision_folder(mut shelf, dir, "", "", 0)? }
+}
+
+priv fn provision_folder(mut shelf: dashboard.Shelf, root: str, inner: str, folder_uid: str, depth: u64)
+    needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    let dir = "$root$inner"
+    for entry in entries_of(dir)? {
+        if entry.name.starts_with(".") { continue }
+        if shelf.fixed.len() >= MOST_FILES { fail broken(root, "more than $MOST_FILES files and folders to provision") }
+        let path = "$dir/${entry.name}"
+        if entry.kind == .Dir {
+            if depth == DEEPEST { fail broken(path, "folders nest up to $DEEPEST levels") }
+            let place = "$inner/${entry.name}"
+            let folder = dashboard.Folder { uid: folder_uid_of(place), title: entry.name.clone(), parent_uid: folder_uid.clone() }
+            folder.check() catch { dashboard.Invalid { reason } => fail broken(path, reason) }
+            shelf.put_folder(folder)
+            shelf.fixed.push(folder.uid.clone())
+            provision_folder(mut shelf, root, place, folder.uid, depth + 1)?
+        } else if entry.name.ends_with(ENDING) {
+            let board = read_provisioned(path, folder_uid)?
+            if shelf.fixed.contains(board.uid) { fail broken(path, "another file already has the uid ${board.uid}") }
+            shelf.put_dashboard(board)
+            shelf.fixed.push(board.uid.clone())
+        }
+    }
+}
+
+priv fn read_provisioned(path: str, folder_uid: str) -> dashboard.Dashboard needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    let board = read_record<dashboard.Dashboard>(path, MOST_RECORD_BYTES)?
+    board.folder_uid = folder_uid.clone()
+    board.editable = false
+    board.version = 1
+    board.check() catch { dashboard.Invalid { reason } => fail broken(path, reason) }
+    board
+}
+
+priv fn folder_uid_of(place: str) -> str { "dir-${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(place)))[0..16]}" }

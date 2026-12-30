@@ -1,0 +1,68 @@
+namespace dashboard
+
+priv const LONGEST_ADDRESS: u64 = 65_536
+priv const MOST_PAIRS: u64 = 1_000
+
+@derive(Eq, Show)
+pub struct Address {
+    pub from: str
+    pub to: str
+    pub picks: Map<str, Vec<str>>
+}
+
+pub fn Address.empty() -> Address { Address { from: "", to: "", picks: Map.new() } }
+
+pub fn Address.parse(query: str) -> Address {
+    let address = Address.empty()
+    if query.len() > LONGEST_ADDRESS { return address }
+    let count: u64 = 0
+    for pair in query.split("&") {
+        count += 1
+        if count > MOST_PAIRS { break }
+        let at = pair.find("=") ?? pair.len()
+        let name = decoded(pair[0..at])
+        let value = if at < pair.len() { decoded(pair[at + 1..pair.len()]) } else { "" }
+        address.put(name, value)
+    }
+    address
+}
+
+pub fn Address.put(mut address: Address, name: str, value: str) {
+    match name {
+        "from" => address.from = value.clone()
+        "to" => address.to = value.clone()
+        _ => if name.starts_with("var-") {
+            let key = name[4..name.len()].clone()
+            let values = address.picks.lookup(key) ?? []
+            values.push(value.clone())
+            address.picks.insert(key, values)
+        }
+    }
+}
+
+pub fn Address.time_query(address: Address) -> str {
+    let pairs: Vec<str> = []
+    if !address.from.is_empty() { pairs.push(query_pair("from", address.from)) }
+    if !address.to.is_empty() { pairs.push(query_pair("to", address.to)) }
+    std.text.join(pairs, "&")
+}
+
+pub fn Address.pick_query(address: Address) -> str {
+    let pairs: Vec<str> = []
+    for entry in address.picks.entries() {
+        for value in entry.1 { pairs.push(query_pair("var-${entry.0}", value)) }
+    }
+    std.text.join(pairs, "&")
+}
+
+pub fn Address.query(address: Address) -> str { joined_queries([address.time_query(), address.pick_query()]) }
+
+priv fn joined_queries(queries: [str]) -> str { std.text.join([query.clone() for query in queries if !query.is_empty()], "&") }
+
+priv fn query_pair(name: str, value: str) -> str { "${variable.percent_encode(name)}=${variable.percent_encode(value)}" }
+
+priv fn decoded(text: str) -> str {
+    let out = ""
+    std.enc.push_percent_decode_form_lossy(mut out, text)
+    out
+}

@@ -1,0 +1,93 @@
+namespace dashboard
+
+priv const DEEPEST_FOLDER: u64 = 4
+
+@derive(Copy, Eq, Show)
+pub enum SearchOrder { ByTitle, ByTitleReversed, NewestFirst, OldestFirst }
+
+@derive(Eq, Show)
+pub struct Search {
+    pub text: str = ""
+    pub tags: Vec<str> = []
+    pub folder_uid: Option<str> = .None
+    pub order: SearchOrder = .ByTitle
+}
+
+@derive(Eq, Show)
+pub struct Found {
+    pub uid: str
+    pub title: str
+    pub description: str
+    pub tags: Vec<str>
+    pub folder_uid: str
+    pub folder_path: str
+    pub updated_ms: i64
+}
+
+pub fn Search.run(search: Search, dashboards: [Dashboard], folders: [Folder]) -> Vec<Found> {
+    let words = [word.clone() for word in std.text.lower(search.text).split(" ") if !word.is_empty()]
+    let found: Vec<Found> = []
+    for board in dashboards {
+        if !has_tags(board.tags, search.tags) || !has_words("${board.title} ${board.description}", words) { continue }
+        if search.folder_uid is .Some(uid) { if !is_inside(folders, board.folder_uid, uid) { continue } }
+        found.push(Found {
+            uid: board.uid.clone(), title: board.title.clone(), description: board.description.clone(), tags: board.tags.clone()
+            folder_uid: board.folder_uid.clone(), folder_path: folder_path(folders, board.folder_uid), updated_ms: board.updated_ms
+        })
+    }
+    found.sort_by({ (a: Found, b: Found) -> std.Ordering => search.order.compare(a, b) })
+    found
+}
+
+pub fn count_tags(dashboards: [Dashboard]) -> Vec<(str, u64)> {
+    let counts: Map<str, u64> = Map.new()
+    for board in dashboards {
+        for tag in board.tags { counts.insert(tag.clone(), (counts.lookup(tag) ?? 0) + 1) }
+    }
+    let all = counts.entries()
+    all.sort_by({ (a: (str, u64), b: (str, u64)) -> std.Ordering => a.0.cmp(b.0) })
+    all
+}
+
+pub fn folder_path(folders: [Folder], uid: str) -> str {
+    std.text.join([folder.title.clone() for folder in folder_line(folders, uid)], " / ")
+}
+
+pub fn folder_line(folders: [Folder], uid: str) -> Vec<Folder> {
+    let line: Vec<Folder> = []
+    let next = uid.clone()
+    while !next.is_empty() && line.len() <= DEEPEST_FOLDER {
+        let .Some(folder) = find_folder(folders, next) else { break }
+        next = folder.parent_uid.clone()
+        line.push(folder)
+    }
+    line.reverse()
+    line
+}
+
+priv fn find_folder(folders: [Folder], uid: str) -> Option<Folder> {
+    for folder in folders { if folder.uid == uid { return .Some(folder.clone()) } }
+    .None
+}
+
+priv fn is_inside(folders: [Folder], uid: str, wanted: str) -> bool {
+    if uid == wanted { return true }
+    if wanted.is_empty() { return false }
+    for folder in folder_line(folders, uid) { if folder.uid == wanted { return true } }
+    false
+}
+
+priv fn has_words(text: str, words: [str]) -> bool {
+    let lowered = std.text.lower(text)
+    for word in words { if !lowered.contains(word) { return false } }
+    true
+}
+
+priv fn SearchOrder.compare(order: SearchOrder, a: Found, b: Found) -> std.Ordering {
+    match order {
+        .ByTitle => std.text.lower(a.title).cmp(std.text.lower(b.title))
+        .ByTitleReversed => std.text.lower(b.title).cmp(std.text.lower(a.title))
+        .NewestFirst => b.updated_ms.cmp(a.updated_ms)
+        .OldestFirst => a.updated_ms.cmp(b.updated_ms)
+    }
+}

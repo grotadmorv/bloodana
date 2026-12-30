@@ -5,13 +5,13 @@ priv fn timings_page(visit: Visit) -> http.Response needs { watch.Board } { timi
 priv fn timing_list(visit: Visit, status: u16, reason: str) -> http.Response needs { watch.Board } {
     let timings = watch.Board.read().setup.timings
     let items = [timing_item(visit, timing) for timing in timings]
-    let list = if items.is_empty() { html"<p class='quiet section'>No timing yet. A timing names some hours, for example nights or weekends. The routing can stop messages during it.</p>" } else { html"<ul class='list section'>$items</ul>" }
+    let list = if items.is_empty() { html"<p class='quiet section'>No time interval yet. A time interval names some hours, for example nights or weekends. A notification policy can stop messages during it.</p>" } else { html"<ul class='list section'>$items</ul>" }
     let was = if visit.has_sent("was") { visit.sent("was") } else { visit.asked("name") }
     let form = html"""
         ${hidden("was", was)}${timing_fields(visit, known_timing(timings, was))}
         <div class="actions"><button class="button main">Save</button></div>
         """
-    page_with(visit, status, alert_frame("Timings"), html"${alert_tabs(visit, "/alerts/timings")}${error_box(reason)}$list<section class='section narrow'><h2>${if was.is_empty() { "New timing" } else { "Edit $was" }}</h2>${post_form(visit, "/alerts/timings", form)}</section>")
+    page_with(visit, status, alert_frame("Time intervals"), html"${alert_tabs(visit, "/alerts/timings")}${error_box(reason)}$list<section class='section narrow'><h2>${if was.is_empty() { "New time interval" } else { "Edit $was" }}</h2>${post_form(visit, "/alerts/timings", form)}</section>")
 }
 
 priv fn known_timing(timings: [alerting.Timing], name: str) -> alerting.Timing {

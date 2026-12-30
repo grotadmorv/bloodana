@@ -93,7 +93,7 @@ priv fn panel_fields(panel: dashboard.Panel, configs: [source.Config], variables
         <div class="editor"><div class="stack">
         <fieldset class="stack"><legend>Queries</legend>${query_rows(panel.queries, configs)}
         <div class="row">${submit("Add a query", "add-q-0")}
-        ${select("Calculation", "new_operation", pairs_to_choices(OPERATIONS), "math")}${submit("Add a calculation", "add-e-0")}</div>
+        ${select("Expression", "new_operation", pairs_to_choices(OPERATIONS), "math")}${submit("Add an expression", "add-e-0")}</div>
         </fieldset>
         <details class="fold" ${html.flag("open", !panel.transforms.is_empty())}><summary>Transformations (${panel.transforms.len()})</summary><div class="stack">
         ${transform_rows(panel.transforms)}

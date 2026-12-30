@@ -6,7 +6,7 @@ priv fn silence_list(visit: Visit, status: u16, reason: str) -> http.Response ne
     let can_edit = visit.can(.Edit, .Alerting)
     let views = watch.Board.read().silence_views(visit.now_ms)
     let items = [silence_item(visit, view, can_edit) for view in views]
-    let list = if items.is_empty() { html"<p class='quiet section'>No silence. Alerts are sent as the routing says.</p>" } else { html"<ul class='list section'>$items</ul>" }
+    let list = if items.is_empty() { html"<p class='quiet section'>No silence. Alerts are sent as the notification policies say.</p>" } else { html"<ul class='list section'>$items</ul>" }
     let conditions = if visit.has_sent("match") { visit.sent("match") } else { visit.asked("match") }
     let form = if can_edit {
         html"<section class='section narrow'><h2>Silence some alerts</h2><p class='quiet'>Rules are still checked. Only the messages stop.</p>${post_form(visit, "/alerts/silences", html"""

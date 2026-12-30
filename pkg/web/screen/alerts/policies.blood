@@ -66,7 +66,7 @@ priv fn policy_page(visit: Visit, status: u16, root: alerting.Policy, reason: st
         <div class="actions">${submit("Save", "save", "main")}${link_button("Cancel", "/alerts/policies")}${submit("Start again from one contact", "reset", "risk")}</div>
         """
     let intro = html"<p class='quiet section'>An alert starts at the top and goes down to the first branch whose conditions it meets. That branch decides who is told, and how often.</p>"
-    page_with(visit, status, alert_frame("Routing"), html"${alert_tabs(visit, "/alerts/policies")}${error_box(reason)}$intro${post_form(visit, "/alerts/policies", form)}")
+    page_with(visit, status, alert_frame("Notification policies"), html"${alert_tabs(visit, "/alerts/policies")}${error_box(reason)}$intro${post_form(visit, "/alerts/policies", form)}")
 }
 
 priv fn policy_tree(root: alerting.Policy) -> html.Html needs { watch.Board } {
@@ -87,7 +87,7 @@ priv fn policy_node(policy: alerting.Policy, name: str, contacts: [Choice], timi
     }
     let branch_only = if is_root { html.Html.empty() } else {
         html"""
-            <div class="row">${input("Never during", "$name.mute", commas(policy.mute), help: if timings.is_empty() { "Names of timings" } else { "Timings: $timings" })}
+            <div class="row">${input("Never during", "$name.mute", commas(policy.mute), help: if timings.is_empty() { "Names of time intervals" } else { "Time intervals: $timings" })}
             ${input("Only during", "$name.active", commas(policy.active))}</div>
             ${check("Then keep looking at the next branches", "$name.continues", policy.continues)}
             """

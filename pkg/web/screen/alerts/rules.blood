@@ -50,7 +50,7 @@ priv fn told_now(visit: Visit) -> html.Html needs { watch.Board } {
         items.push(html"<li><span><strong>${group.contact}</strong> <span class='meta'>${label_text(group.labels)}</span></span><span class='actions'>$mark${badge("$firing firing", "bad")}</span></li>")
     }
     if items.is_empty() { return html.Html.empty() }
-    html"<section class='section'><h2>Who is being told now</h2><ul class='list'>$items</ul></section>"
+    html"<section class='section'><h2>Notifications being sent</h2><ul class='list'>$items</ul></section>"
 }
 
 priv fn matches_rule(view: watch.RuleView, wanted: str, text: str) -> bool {

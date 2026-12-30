@@ -6,7 +6,7 @@ pub fn starter() -> dashboard.Dashboard {
     let board = dashboard.Dashboard.new(STARTER_UID, "This machine")
     board.description = "Live metrics of the machine that runs Bloodana"
     board.tags = ["host"]
-    board.from = "now-15m"
+    board.from = "now-5m"
     board.refresh_ms = 30_000
     let share = percent_style(70.0, 90.0)
     board.panels = [

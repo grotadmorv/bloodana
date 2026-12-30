@@ -50,7 +50,7 @@ priv fn wide(visit: Visit) -> f64 { std.num.max(room_of(visit) - 24, 60).to_f64(
 
 priv fn beside_options(visit: Visit) -> f64 {
     let room = room_of(visit)
-    std.num.max(if visit.screen > 1_100 || visit.screen == 0 { room - 436 } else { room - 24 }, 60).to_f64()
+    std.num.max(if visit.screen > 1_100 || visit.screen == 0 { room - 516 } else { room - 24 }, 60).to_f64()
 }
 
 priv fn halved(visit: Visit) -> f64 {

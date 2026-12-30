@@ -1,0 +1,146 @@
+namespace grafana
+
+priv const LONGEST_TEXT: u64 = 4_194_304
+priv const MOST_VALUES: u64 = 400_000
+priv const DEEPEST: u64 = 64
+
+@derive(Copy, Eq, Show)
+pub struct Node { priv at: u64 }
+
+@derive(Eq, Show)
+pub enum Value {
+    Nothing
+    Truth { value: bool }
+    Number { value: f64 }
+    Text { value: str }
+    List { items: Vec<Node> }
+    Object { names: Vec<str>, items: Vec<Node> }
+}
+
+pub struct Branch { priv value: Value, priv name: str, priv parent: Node }
+
+pub struct Tree { priv branches: Vec<Branch> }
+
+priv const ABSENT: Node = Node { at: 0 }
+priv const ROOT: Node = Node { at: 1 }
+
+pub fn Tree.parse(text: str) -> Tree fails { Invalid } {
+    if text.len() > LONGEST_TEXT { fail Invalid { reason: "the file is longer than ${LONGEST_TEXT / 1_048_576} MiB" } }
+    let parsed = std.json.Doc.parse_with(text, std.json.ParseOptions { max_depth: DEEPEST }) catch {
+        bad => fail Invalid { reason: "this is not valid JSON: ${bad.format()}" }
+    }
+    let tree = Tree { branches: [Branch { value: .Nothing, name: "", parent: ABSENT }] }
+    tree.grow(parsed.root(), "", ABSENT)?
+    tree
+}
+
+pub fn Tree.grow(mut tree: Tree, from: std.json.DocNode, name: str, parent: Node) -> Node fails { Invalid } {
+    if tree.branches.len() > MOST_VALUES { fail Invalid { reason: "the file holds more than $MOST_VALUES values" } }
+    let node = Node { at: tree.branches.len() }
+    tree.branches.push(Branch { value: scalar_of(from), name: name.clone(), parent })
+    if from.is_array() {
+        let items: Vec<Node> = []
+        let walk = from.elems()
+        while walk.next(from) is .Some(item) { items.push(tree.grow(item, "${items.len()}", node)?) }
+        tree.branches[node.at].value = .List { items }
+    }
+    if from.is_object() {
+        let names: Vec<str> = []
+        let items: Vec<Node> = []
+        let walk = from.fields()
+        while walk.next(from) is .Some(field) {
+            let key = field.key_str()
+            items.push(tree.grow(field.value, key, node)?)
+            names.push(key)
+        }
+        tree.branches[node.at].value = .Object { names, items }
+    }
+    node
+}
+
+priv fn scalar_of(from: std.json.DocNode) -> Value {
+    if from.as_bool() is .Some(value) { return .Truth { value } }
+    if from.as_f64() is .Some(value) { return .Number { value } }
+    if from.is_number() { return .Text { value: "a number too large" } }
+    if from.as_str() is .Some(value) { return .Text { value } }
+    .Nothing
+}
+
+pub fn Tree.value(tree: Tree, node: Node) -> view Value from { tree } { tree.branches[node.at].value }
+
+pub fn Tree.child(tree: Tree, node: Node, name: str) -> Node {
+    if tree.value(node) is .Object { names, items } {
+        let at = names.len()
+        while at > 0 {
+            at -= 1
+            if names[at] == name { return items[at] }
+        }
+    }
+    ABSENT
+}
+
+pub fn Tree.children(tree: Tree, node: Node) -> Vec<Node> {
+    match tree.value(node) {
+        .List { items } | .Object { items, .. } => items.clone()
+        _ => []
+    }
+}
+
+pub fn Tree.is_blank(tree: Tree, node: Node) -> bool {
+    match tree.value(node) {
+        .Nothing => true
+        .Truth { value } => !value
+        .Number { .. } => false
+        .Text { value } => value.trim().is_empty()
+        .List { items } | .Object { items, .. } => items.all { item => tree.is_blank(item) }
+    }
+}
+
+pub fn Tree.path(tree: Tree, node: Node, from: Node) -> str {
+    let parts: Vec<str> = []
+    let at = node
+    while at != from && at != ROOT && at != ABSENT {
+        parts.push(tree.branches[at.at].name.clone())
+        at = tree.branches[at.at].parent
+    }
+    parts.reverse()
+    std.text.join(parts, ".")
+}
+
+pub fn Tree.write(tree: Tree, node: Node) -> str {
+    let out = ""
+    tree.write_into(node, mut out)
+    out
+}
+
+pub fn Tree.write_into(tree: Tree, node: Node, mut out: str) {
+    match tree.value(node) {
+        .Nothing => out.push("null")
+        .Truth { value } => out.push(if value { "true" } else { "false" })
+        .Number { value } => out.push(plain_number(value))
+        .Text { value } => out.push(std.json.encode(value))
+        .List { items } => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                tree.write_into(items[i], mut out)
+            }
+            out.push("]")
+        }
+        .Object { names, items } => {
+            out.push("{")
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                out.push(std.json.encode(names[i]))
+                out.push(":")
+                tree.write_into(items[i], mut out)
+            }
+            out.push("}")
+        }
+    }
+}
+
+priv fn plain_number(value: f64) -> str {
+    if value == std.f64.floor(value) && std.f64.abs(value) < 9_000_000_000_000_000.0 { return "${value.to_i64()}" }
+    "$value"
+}

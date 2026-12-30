@@ -1,0 +1,93 @@
+namespace grafana
+
+priv const MOST_OVERRIDES: u64 = 300
+
+priv fn read_overrides(mut draft: Draft, item: Node, settings: [Setting]) -> Vec<dashboard.Override> {
+    let all: Vec<dashboard.Override> = []
+    for rule in draft.items(draft.at(item, "fieldConfig"), "overrides", MOST_OVERRIDES) {
+        draft.ignore_all(rule, ["__systemRef", "$$$$hashKey"])
+        let found = read_matches(mut draft, draft.at(rule, "matcher"))
+        if found.is_empty() {
+            draft.ignore(rule)
+            continue
+        }
+        let changes: Map<str, str> = Map.new()
+        for property in draft.items(rule, "properties", 100) { read_property(mut draft, property, settings, mut changes) }
+        if changes.is_empty() { continue }
+        for when in found { all.push(dashboard.Override { when: when.clone(), settings: changes.clone() }) }
+    }
+    all
+}
+
+priv fn read_matches(mut draft: Draft, matcher: Node) -> Vec<dashboard.FieldMatch> {
+    let options = draft.at(matcher, "options")
+    let id = draft.text(matcher, "id")
+    match id {
+        "byName" => [.Named { name: draft.scalar(options) }]
+        "byRegexp" => [.Like { pattern: bare_pattern(draft.scalar(options)) }]
+        "byFrameRefID" => [.FromQuery { ref_id: draft.scalar(options) }]
+        "byNames" => {
+            let names = draft.texts(options, "names", 100)
+            if draft.text(options, "mode") == "exclude" {
+                draft.note(matcher, "a rule for every field except some does not exist here")
+                return []
+            }
+            if names.is_empty() { return [] }
+            [.Like { pattern: "^(?:${std.text.join([pattern.escape(name) for name in names], "|")})$$" }]
+        }
+        "byType" => {
+            let written = draft.scalar(options)
+            let kind: frame.Kind = match written {
+                "time" => .Time
+                "number" => .Number
+                "string" => .Text
+                "boolean" => .Truth
+                _ => {
+                    draft.note(options, "the field type ${quoted(written)} does not exist here")
+                    return []
+                }
+            }
+            [.OfKind { kind }]
+        }
+        _ => {
+            draft.note(matcher, "the rule ${quoted(id)} does not exist here, its settings are left out: ${quoted(draft.tree.write(options))}")
+            []
+        }
+    }
+}
+
+priv fn read_property(mut draft: Draft, property: Node, settings: [Setting], mut changes: Map<str, str>) {
+    let id = draft.text(property, "id")
+    let value = draft.at(property, "value")
+    if draft.tree.value(value) is .Nothing { return }
+    match id {
+        "unit" => changes.insert("unit", read_unit(mut draft, value))
+        "displayName" => changes.insert("display_name", draft.scalar(value))
+        "noValue" => changes.insert("no_value", draft.scalar(value))
+        "decimals" | "min" | "max" => {
+            if draft.number_at(value) is .Some(number) { changes.insert(id, plain_number(number)) }
+        }
+        "color" => read_color_mode(mut draft, value, mut changes)
+        "thresholds" => write_thresholds(read_thresholds(mut draft, value), mut changes)
+        "mappings" => write_mappings(read_mappings(mut draft, value), mut changes)
+        "links" => write_links([read_link(mut draft, item) for item in draft.items_of(value, MOST_LINKS)], mut changes)
+        _ => if !read_custom(mut draft, id, value, settings, mut changes) {
+            draft.note_as("override $id", "$UNKNOWN, it was ${quoted(draft.tree.write(value))}")
+        }
+    }
+    draft.ignore(value)
+}
+
+priv fn read_custom(mut draft: Draft, id: str, value: Node, settings: [Setting], mut changes: Map<str, str>) -> bool {
+    if read_shared(mut draft, id, value, mut changes) { return true }
+    let path = "$FIELD$id"
+    let fates: Vec<Fate> = []
+    if draft.is_object(value) {
+        for member in draft.members(value) {
+            fates.push(put_setting(mut changes, settings, "$path.${member.0}", setting_text(draft, member.1)))
+        }
+    } else {
+        fates.push(put_setting(mut changes, settings, path, setting_text(draft, value)))
+    }
+    fates.all { fate => fate != .Unknown }
+}

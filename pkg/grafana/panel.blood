@@ -1,0 +1,135 @@
+namespace grafana
+
+priv const MOST_TARGETS: u64 = 100
+priv const LARGEST_LIBRARY_PANEL: u64 = 65_536
+
+priv fn read_panel(mut draft: Draft, given: Node, otherwise: dashboard.Place) -> Option<dashboard.Panel> {
+    draft.place = clip(draft.text(given, "title"))
+    draft.base = given
+    if draft.has(given, "repeatPanelId") {
+        draft.ignore(given)
+        draft.note_as("repeatPanelId", "this copy of a repeated panel is left out, it is made again when shown")
+        return .None
+    }
+    let place = read_place(mut draft, given, otherwise)
+    let id = draft.whole(given, "id", 0, 1_000_000_000) ?? 0
+    let library = draft.at(given, "libraryPanel")
+    let library_uid = draft.text(library, "uid")
+    draft.ignore(library)
+    let item = given
+    if !library_uid.is_empty() {
+        if library_model(mut draft, library_uid) is .Some(model) {
+            item = model
+            draft.base = model
+        } else if !draft.has(given, "type") {
+            draft.note_as("libraryPanel", "the library panel ${quoted(library_uid)} is not in this file")
+        }
+    }
+    let panel = read_content(mut draft, item, place)
+    panel.id = id.to_u64()
+    panel.library_uid = library_uid
+    draft.leftovers(given)
+    if item != given { draft.leftovers(item) }
+    draft.place = ""
+    draft.base = ROOT
+    .Some(panel)
+}
+
+priv fn library_model(mut draft: Draft, uid: str) -> Option<Node> {
+    let element = draft.at(draft.at(ROOT, "__elements"), uid)
+    let model = draft.at(element, "model")
+    if !draft.is_object(model) { return .None }
+    if draft.tree.write(model).len() > LARGEST_LIBRARY_PANEL {
+        draft.note_as("libraryPanel", "the library panel ${quoted(uid)} is too large")
+        return .None
+    }
+    .Some(model)
+}
+
+priv fn read_library(mut draft: Draft) -> Vec<dashboard.Panel> {
+    let panels: Vec<dashboard.Panel> = []
+    let elements = draft.at(ROOT, "__elements")
+    for member in draft.members(elements) {
+        draft.ignore_all(member.1, ["kind", "name", "uid"])
+        if panels.len() == 100 { break }
+        let .Some(model) = library_model(mut draft, member.0) else { continue }
+        draft.place = clip(draft.text(member.1, "name"))
+        draft.base = model
+        let panel = read_content(mut draft, model, dashboard.Place { x: 0, y: 0, w: 12, h: 8 })
+        panel.id = panels.len() + 1
+        panel.library_uid = member.0.clone()
+        if panel.title.is_empty() { panel.title = draft.place.clone() }
+        draft.leftovers(model)
+        panels.push(panel)
+    }
+    draft.place = ""
+    draft.base = ROOT
+    panels
+}
+
+priv fn read_content(mut draft: Draft, item: Node, place: dashboard.Place) -> dashboard.Panel {
+    draft.ignore_all(item, [
+        "pluginVersion", "id", "gridPos", "libraryPanel", "$$$$hashKey", "isNew", "editable", "error", "renderer", "scopedVars"
+        "repeatIteration", "repeatRowId", "span", "height", "cacheTimeout", "queryCachingTTL", "version", "schemaVersion"
+    ])
+    let written = draft.text(item, "type")
+    let visual = read_visual(mut draft, item, written)
+    let panel = dashboard.Panel.new(0, clip(draft.text(item, "title")), visual, place)
+    panel.description = draft.text(item, "description")
+    panel.transparent = draft.flag(item, "transparent")
+    panel.collapsed = draft.flag(item, "collapsed")
+    panel.links = read_links(mut draft, item)
+    panel.repeat = read_repeat(mut draft, item)
+    panel.time_from = draft.text(item, "timeFrom")
+    panel.time_shift = draft.text(item, "timeShift")
+    let origin = read_origin(mut draft, draft.at(item, "datasource"), Origin { uid: "", plugin: "" })
+    if visual == .Row {
+        draft.ignore_all(item, ["targets", "showTitle", "titleSize", "fieldConfig", "options"])
+        return panel
+    }
+    let inherited = if origin.uid == MIXED_SOURCE { Origin { uid: "", plugin: "" } } else { origin }
+    for target in draft.items(item, "targets", MOST_TARGETS) {
+        panel.queries.push(read_target(mut draft, target, inherited, visual, panel.queries.len()))
+    }
+    panel.transforms = read_transforms(mut draft, item)
+    read_looks(mut draft, item, written, mut panel)
+    if draft.has(item, "maxDataPoints") { panel.options.insert("max_points", draft.text(item, "maxDataPoints")) }
+    if draft.has(item, "interval") { panel.options.insert("min_interval", draft.text(item, "interval")) }
+    panel
+}
+
+priv fn read_looks(mut draft: Draft, item: Node, written: str, mut panel: dashboard.Panel) {
+    let settings = settings_of(panel.visual)
+    panel.style = read_style(mut draft, draft.reach(item, "fieldConfig.defaults"))
+    panel.options = read_settings(mut draft, item, settings)
+    read_combined(mut draft, item, mut panel)
+    panel.overrides = read_overrides(mut draft, item, settings)
+    if is_old(written) { read_old_looks(mut draft, item, written, settings, mut panel) }
+}
+
+priv fn read_visual(mut draft: Draft, item: Node, written: str) -> dashboard.Visual {
+    if dashboard.Visual.from_name(written) is .Some(visual) { return visual }
+    let has_queries = draft.has(item, "targets")
+    match written {
+        "graph" => old_graph_visual(mut draft, item)
+        "singlestat" => if draft.flag(draft.at(item, "gauge"), "show") { .Gauge } else { .Stat }
+        "table-old" => .Table
+        "grafana-piechart-panel" => .PieChart
+        "heatmap-new" => .Heatmap
+        "" if draft.has(item, "libraryPanel") => .Text
+        _ => {
+            let visual: dashboard.Visual = if has_queries { .Table } else { .Text }
+            draft.note(draft.at(item, "type"), "the visualization ${quoted(written)} does not exist here, it is shown as a ${visual.name()}")
+            draft.ignore_all(item, ["options"])
+            visual
+        }
+    }
+}
+
+priv fn read_repeat(mut draft: Draft, item: Node) -> Option<dashboard.Repeat> {
+    let variable = draft.text(item, "repeat")
+    let direction: dashboard.Direction = if draft.text(item, "repeatDirection") == "v" { .Vertical } else { .Horizontal }
+    let least = draft.whole(item, "minSpan", 1, 24) ?? 0
+    let most = draft.whole(item, "maxPerRow", 1, 24) ?? if least > 0 { std.num.max(24 / least, 1) } else { 4 }
+    if variable.is_empty() { .None } else { .Some(dashboard.Repeat { variable, direction, most_per_row: most }) }
+}

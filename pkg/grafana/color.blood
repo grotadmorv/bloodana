@@ -1,0 +1,80 @@
+namespace grafana
+
+priv const SHADES: [str; 4] = ["super-light-", "semi-dark-", "light-", "dark-"]
+
+priv fn read_color(mut draft: Draft, node: Node) -> Option<display.Color> {
+    let text = std.text.ascii_lower_str(draft.scalar(node).trim())
+    if text.is_empty() { return .None }
+    if display.Color.from_name(text) is .Some(color) { return .Some(color) }
+    let base = text.clone()
+    for shade in SHADES { if base.starts_with(shade) { base = base[shade.len()..base.len()].clone() } }
+    let .Some(color) = near_color(base, text) else {
+        draft.note(node, "the color ${quoted(text)} is not understood")
+        return .None
+    }
+    if base != "text" { draft.note(node, "the color ${quoted(text)} becomes ${color.name()}") }
+    .Some(color)
+}
+
+priv fn near_color(base: str, text: str) -> Option<display.Color> {
+    if base == "text" { return .Some(.White) }
+    if display.Color.from_name(base) is .Some(color) { .Some(color) } else { painted(text) }
+}
+
+priv fn painted(text: str) -> Option<display.Color> {
+    let .Some((red, green, blue)) = if text.starts_with("#") { from_hex(text) } else { from_rgb(text) } else { return .None }
+    let high = std.f64.max(red, std.f64.max(green, blue))
+    let low = std.f64.min(red, std.f64.min(green, blue))
+    let gap = high - low
+    if gap < 30.0 { return .Some(if low > 190.0 { .White } else { .Gray }) }
+    let turn = if high == red {
+        (green - blue) / gap * 60.0
+    } else if high == green {
+        (blue - red) / gap * 60.0 + 120.0
+    } else {
+        (red - green) / gap * 60.0 + 240.0
+    }
+    let hue = if turn < 0.0 { turn + 360.0 } else { turn }
+    .Some(near_hue(hue))
+}
+
+priv fn near_hue(hue: f64) -> display.Color {
+    if hue < 15.0 || hue >= 340.0 { return .Red }
+    if hue < 42.0 { return .Orange }
+    if hue < 66.0 { return .Yellow }
+    if hue < 170.0 { return .Green }
+    if hue < 252.0 { .Blue } else { .Purple }
+}
+
+priv fn from_hex(text: str) -> Option<(f64, f64, f64)> {
+    let step: u64 = if text.len() == 4 || text.len() == 5 { 1 } else { 2 }
+    if text.len() < 1 + step * 3 || text.len() > 9 { return .None }
+    let parts: Vec<f64> = []
+    for at in 0..3 {
+        let value: u64 = 0
+        for place in 0..step {
+            let digit = hex_digit(text.byte(1 + at * step + place)) ?? return .None
+            value = value * 16 + digit
+        }
+        parts.push(if step == 1 { value * 17 } else { value }.to_f64())
+    }
+    .Some((parts[0], parts[1], parts[2]))
+}
+
+priv fn hex_digit(byte: u8) -> Option<u64> {
+    if byte >= 48 && byte <= 57 { return .Some((byte - 48).to_u64()) }
+    if byte >= 97 && byte <= 102 { .Some((byte - 87).to_u64()) } else { .None }
+}
+
+priv fn from_rgb(text: str) -> Option<(f64, f64, f64)> {
+    if !text.starts_with("rgb") || !text.ends_with(")") { return .None }
+    let open = text.find("(") ?? return .None
+    let parts: Vec<f64> = []
+    let inside = text[open + 1..text.len() - 1].clone()
+    for part in inside.split(",") {
+        let value = std.num.parse_f64(part.trim()) catch { std.Malformed { .. } => return .None }
+        parts.push(std.f64.clamp(value, 0.0, 255.0))
+    }
+    if parts.len() < 3 { return .None }
+    .Some((parts[0], parts[1], parts[2]))
+}

@@ -1,0 +1,41 @@
+namespace grafana
+
+priv fn read_row_filter(mut draft: Draft, options: Node) -> Vec<transform.Transform> {
+    let conditions: Vec<transform.RowCondition> = []
+    for item in draft.items(options, "filters", 100) {
+        let config = draft.at(item, "config")
+        let field = draft.text(item, "fieldName")
+        if read_test(mut draft, config) is .Some(test_is) {
+            conditions.push(transform.RowCondition { field, test_is })
+        }
+        draft.ignore(config)
+    }
+    let all = draft.text(options, "match") == "all"
+    let exclude = draft.text(options, "type") == "exclude"
+    if conditions.is_empty() { [] } else { [.FilterByValue { conditions, all, exclude }] }
+}
+
+priv fn read_test(mut draft: Draft, config: Node) -> Option<transform.Test> {
+    let options = draft.at(config, "options")
+    match draft.text(config, "id") {
+        "isNull" => .Some(.IsNull)
+        "isNotNull" => .Some(.IsNotNull)
+        "equal" => .Some(.Equal { value: draft.text(options, "value") })
+        "notEqual" => .Some(.NotEqual { value: draft.text(options, "value") })
+        "regex" => .Some(.Regex { pattern: bare_pattern(draft.text(options, "value")) })
+        "substring" => .Some(.Contains { value: draft.text(options, "value") })
+        "notSubstring" => .Some(.NotContains { value: draft.text(options, "value") })
+        "greater" => .Some(.Greater { value: draft.number(options, "value") ?? 0.0 })
+        "greaterOrEqual" => .Some(.GreaterOrEqual { value: draft.number(options, "value") ?? 0.0 })
+        "lower" => .Some(.Lower { value: draft.number(options, "value") ?? 0.0 })
+        "lowerOrEqual" => .Some(.LowerOrEqual { value: draft.number(options, "value") ?? 0.0 })
+        "between" => {
+            let low = draft.number(options, "from") ?? 0.0
+            .Some(.Between { low, high: draft.number(options, "to") ?? 0.0 })
+        }
+        id => {
+            draft.note(config, "the condition ${quoted(id)} is not known, it is left out")
+            .None
+        }
+    }
+}

@@ -1,0 +1,186 @@
+namespace grafana
+
+priv const OLD_CALCULATIONS: [(str, str); 5] = [("min", "min"), ("max", "max"), ("avg", "mean"), ("current", "lastNotNull"), ("total", "sum")]
+
+priv struct OldLooks {
+    settings: Vec<Setting>
+    options: Map<str, str>
+}
+
+priv fn keep(mut looks: OldLooks, path: str, value: str) {
+    if value.is_empty() { return }
+    let full = if path.starts_with("custom.") { "$FIELD$path" } else { path.clone() }
+    let _ = put_setting(mut looks.options, looks.settings, full, value)
+}
+
+priv fn is_old(written: str) -> bool {
+    ["graph", "singlestat", "table-old", "grafana-piechart-panel"].any { name => name == written }
+}
+
+priv fn read_old_looks(mut draft: Draft, item: Node, written: str, move settings: Vec<Setting>, mut panel: dashboard.Panel) {
+    let looks = OldLooks { settings, options: Map.new() }
+    match written {
+        "graph" => read_old_graph(mut draft, item, mut looks, mut panel)
+        "singlestat" => read_single_stat(mut draft, item, mut looks, mut panel)
+        "table-old" => read_old_table(mut draft, item, mut looks, mut panel)
+        _ => read_old_pie(mut draft, item, mut looks, mut panel)
+    }
+    for entry in looks.options.entries() { panel.options.insert(entry.0.clone(), entry.1.clone()) }
+}
+
+priv fn old_graph_visual(mut draft: Draft, item: Node) -> dashboard.Visual {
+    match draft.text(draft.at(item, "xaxis"), "mode") {
+        "histogram" => .Histogram
+        "series" => .BarChart
+        _ => .TimeSeries
+    }
+}
+
+priv fn read_old_graph(mut draft: Draft, item: Node, mut looks: OldLooks, mut panel: dashboard.Panel) {
+    if draft.is_object(draft.at(item, "alert")) {
+        draft.note(draft.at(item, "alert"), "an alert kept inside a panel is not imported, write it as an alert rule")
+        draft.ignore(draft.at(item, "alert"))
+    }
+    draft.ignore_all(item, [
+        "paceLength", "hiddenSeries", "timeRegions", "yaxis", "grid", "x-axis", "y-axis", "alerting", "dashLength", "spaceLength", "options"
+    ])
+    let axes = draft.items(item, "yaxes", 2)
+    if !axes.is_empty() { read_old_axis(mut draft, axes[0], mut looks, mut panel.style) }
+    let right = if axes.len() > 1 { axes[1] } else { ABSENT }
+    for format in draft.items(item, "y_formats", 2) { if axes.is_empty() && panel.style.unit == "none" { panel.style.unit = read_unit(mut draft, format) } }
+    read_old_strokes(mut draft, item, mut looks)
+    let fill = draft.number(item, "fill") ?? 1.0
+    keep(mut looks, "custom.fillOpacity", plain_number(std.f64.clamp(fill * 10.0, 0.0, 100.0)))
+    if (draft.number(item, "fillGradient") ?? 0.0) > 0.0 { keep(mut looks, "custom.gradientMode", "opacity") }
+    let stacked = draft.flag(item, "stack")
+    let percent = draft.flag(item, "percentage")
+    keep(mut looks, "custom.stacking.mode", if !stacked { "none" } else if percent { "percent" } else { "normal" })
+    read_old_legend(mut draft, draft.at(item, "legend"), mut looks)
+    let tooltip = draft.at(item, "tooltip")
+    draft.ignore_all(tooltip, ["value_type", "msResolution"])
+    keep(mut looks, "options.tooltip.mode", if draft.flag(tooltip, "shared") { "multi" } else { "single" })
+    let sort = draft.text(tooltip, "sort")
+    keep(mut looks, "options.tooltip.sort", if sort == "1" { "asc" } else if sort == "2" { "desc" } else { "none" })
+    draft.ignore_all(draft.at(item, "xaxis"), ["mode", "values", "name", "buckets", "format", "logBase"])
+    if !draft.flag_or(draft.at(item, "xaxis"), "show", true) { panel.options.insert("x_axis", "false") }
+    read_old_thresholds(mut draft, item, mut looks, mut panel.style)
+    read_series_overrides(mut draft, item, looks.settings, right, mut panel.overrides)
+    draft.ignore(right)
+}
+
+priv fn read_old_axis(mut draft: Draft, axis: Node, mut looks: OldLooks, mut style: display.Style) {
+    draft.ignore_all(axis, ["$$$$hashKey"])
+    let unit = draft.at(axis, "format")
+    if !draft.tree.is_blank(unit) { style.unit = read_unit(mut draft, unit) }
+    if draft.number(axis, "min") is .Some(low) { style.low = .Some(low) }
+    if draft.number(axis, "max") is .Some(high) { style.high = .Some(high) }
+    keep(mut looks, "custom.axisLabel", draft.text(axis, "label"))
+    if !draft.flag_or(axis, "show", true) { keep(mut looks, "custom.axisPlacement", "hidden") }
+    let base = draft.number(axis, "logBase") ?? 1.0
+    if base > 1.0 {
+        keep(mut looks, "custom.scaleDistribution.type", "log")
+        keep(mut looks, "custom.scaleDistribution.log", plain_number(base))
+    }
+    if read_decimals(mut draft, axis, "decimals") is .Some(count) { style.decimals = .Some(count) }
+}
+
+priv fn read_old_strokes(mut draft: Draft, item: Node, mut looks: OldLooks) {
+    let has_lines = draft.flag_or(item, "lines", true)
+    let has_bars = draft.flag(item, "bars")
+    let has_points = draft.flag(item, "points")
+    if draft.has(item, "lines") || has_bars || has_points {
+        keep(mut looks, "custom.drawStyle", if has_bars { "bars" } else if has_lines || !has_points { "line" } else { "points" })
+        keep(mut looks, "custom.showPoints", if has_points { "always" } else { "never" })
+    }
+    keep(mut looks, "custom.lineWidth", draft.text(item, "linewidth"))
+    if draft.number(item, "pointradius") is .Some(radius) { keep(mut looks, "custom.pointSize", plain_number(radius * 2.0)) }
+    if draft.flag(item, "steppedLine") { keep(mut looks, "custom.lineInterpolation", "stepAfter") }
+    if draft.flag(item, "dashes") { keep(mut looks, "custom.lineStyle.fill", "dash") }
+    let joining = draft.text(item, "nullPointMode")
+    if joining == "connected" { keep(mut looks, "custom.spanNulls", "true") }
+    if joining == "null as zero" { draft.note(draft.at(item, "nullPointMode"), "missing values are not drawn as zero here") }
+}
+
+priv fn read_old_legend(mut draft: Draft, legend: Node, mut looks: OldLooks) {
+    if !draft.is_object(legend) { return }
+    draft.ignore_all(legend, ["values", "sort", "sortDesc", "hideEmpty", "hideZero", "avg", "current", "max", "min", "total"])
+    let is_table = draft.flag(legend, "alignAsTable")
+    let is_right = draft.flag(legend, "rightSide")
+    looks.options.insert("legend", if !draft.flag_or(legend, "show", true) { "hidden" } else if is_table { "table" } else { "list" })
+    keep(mut looks, "options.legend.placement", if is_right { "right" } else { "bottom" })
+    keep(mut looks, "options.legend.width", draft.text(legend, "sideWidth"))
+    let calculations = [known.1.clone() for known in OLD_CALCULATIONS if draft.flag(legend, known.0)]
+    if draft.flag(legend, "values") { keep(mut looks, "options.legend.calcs", std.text.join(calculations, ",")) }
+}
+
+priv fn read_old_thresholds(mut draft: Draft, item: Node, mut looks: OldLooks, mut style: display.Style) {
+    let has_line = false
+    let has_area = false
+    for step in draft.items(item, "thresholds", MOST_STEPS) {
+        draft.ignore_all(step, ["$$$$hashKey", "yaxis", "visible"])
+        let start = draft.number(step, "value")
+        let color: display.Color = match draft.text(step, "colorMode") {
+            "warning" => .Orange
+            "ok" => .Green
+            "custom" => read_color(mut draft, draft.at(step, "lineColor")) ?? .Red
+            _ => .Red
+        }
+        draft.ignore_all(step, ["fillColor", "lineColor"])
+        if draft.text(step, "op") == "lt" { draft.note(step, "a threshold starts at its value and goes up here") }
+        has_line = draft.flag(step, "line") || has_line
+        has_area = draft.flag(step, "fill") || has_area
+        if start is .Some(value) { style.thresholds.steps.push(display.Step { start: value, color }) }
+    }
+    if has_line || has_area {
+        keep(mut looks, "custom.thresholdsStyle.mode", if has_line && has_area { "line+area" } else if has_area { "area" } else { "line" })
+    }
+}
+
+priv fn read_series_overrides(mut draft: Draft, item: Node, settings: [Setting], right: Node, mut overrides: Vec<dashboard.Override>) {
+    for member in draft.members(draft.at(item, "aliasColors")) {
+        if overrides.len() == MOST_OVERRIDES { break }
+        let changes: Map<str, str> = Map.new()
+        if read_color(mut draft, member.1) is .Some(color) { changes.insert("color", color.name()) }
+        overrides.push(dashboard.Override { when: .Named { name: member.0.clone() }, settings: changes })
+    }
+    for rule in draft.items(item, "seriesOverrides", MOST_OVERRIDES) {
+        let alias = draft.text(rule, "alias")
+        let when: dashboard.FieldMatch = if alias.len() > 1 && alias.starts_with("/") && alias.ends_with("/") {
+            .Like { pattern: bare_pattern(alias) }
+        } else {
+            .Named { name: alias }
+        }
+        let looks = OldLooks { settings: copied(settings), options: Map.new() }
+        read_series_override(mut draft, rule, right, mut looks)
+        if !looks.options.is_empty() { overrides.push(dashboard.Override { when, settings: looks.options.clone() }) }
+    }
+}
+
+priv fn copied(settings: [Setting]) -> Vec<Setting> {
+    let all: Vec<Setting> = []
+    for setting in settings { if setting_at(settings, setting.path) is .Some(copy) { all.push(copy) } }
+    all
+}
+
+priv fn read_series_override(mut draft: Draft, rule: Node, right: Node, mut looks: OldLooks) {
+    draft.ignore_all(rule, ["$$$$hashKey", "zindex", "dashLength", "spaceLength", "pointradius"])
+    read_old_strokes(mut draft, rule, mut looks)
+    if draft.number(rule, "fill") is .Some(fill) { keep(mut looks, "custom.fillOpacity", plain_number(std.f64.clamp(fill * 10.0, 0.0, 100.0))) }
+    if draft.has(rule, "stack") {
+        let group = draft.text(rule, "stack")
+        keep(mut looks, "custom.stacking.mode", if group == "false" { "none" } else { "normal" })
+        if group != "true" && group != "false" { keep(mut looks, "custom.stacking.group", group) }
+    }
+    keep(mut looks, "custom.transform", draft.text(rule, "transform"))
+    keep(mut looks, "custom.fillBelowTo", draft.text(rule, "fillBelowTo"))
+    if !draft.flag_or(rule, "legend", true) { looks.options.insert("hide_in", "legend") }
+    if draft.flag(rule, "hiddenSeries") { looks.options.insert("hide_in", "viz") }
+    if read_color(mut draft, draft.at(rule, "color")) is .Some(color) { looks.options.insert("color", color.name()) }
+    if draft.text(rule, "yaxis") != "2" { return }
+    keep(mut looks, "custom.axisPlacement", "right")
+    let style = display.Style.plain()
+    read_old_axis(mut draft, right, mut looks, mut style)
+    looks.options.insert("unit", style.unit.clone())
+    if style.low is .Some(low) { looks.options.insert("min", plain_number(low)) }
+    if style.high is .Some(high) { looks.options.insert("max", plain_number(high)) }
+}

@@ -1,0 +1,239 @@
+namespace grafana
+
+priv const MOST_TRANSFORMS: u64 = 100
+priv const MOST_FIELDS: u64 = 500
+
+priv fn read_transforms(mut draft: Draft, node: Node) -> Vec<transform.Transform> {
+    let all: Vec<transform.Transform> = []
+    for item in draft.items(node, "transformations", MOST_TRANSFORMS) {
+        let id = draft.text(item, "id")
+        if draft.flag(item, "disabled") {
+            draft.note(item, "the transformation ${quoted(id)} was off, it is left out")
+            draft.ignore(item)
+            continue
+        }
+        for name in ["filter", "topic"] {
+            let found = draft.at(item, name)
+            if draft.tree.is_blank(found) { continue }
+            draft.note(found, "this transformation applies to every query here")
+            draft.ignore(found)
+        }
+        for read in read_transform(mut draft, item, id, draft.at(item, "options")) { all.push(read.clone()) }
+    }
+    all
+}
+
+priv fn read_transform(mut draft: Draft, item: Node, id: str, options: Node) -> Vec<transform.Transform> {
+    match id {
+        "calculateField" => read_calculation(mut draft, options)
+        "concatenate" => [.Concatenate]
+        "convertFieldType" => read_conversions(mut draft, options)
+        "extractFields" => {
+            let format = draft.text(options, "format")
+            if format != "" && format != "auto" && format != "json" && format != "kvp" {
+                draft.note(draft.at(options, "format"), "the format ${quoted(format)} is not read here")
+            }
+            draft.ignore(draft.at(options, "keepTime"))
+            [.ExtractFields { field: draft.text(options, "source"), keep: !draft.flag(options, "replace") }]
+        }
+        "filterByRefId" | "filterFrameByRefId" => {
+            let pattern = draft.text(options, "include")
+            if pattern.is_empty() { return [] }
+            [.FilterBySource { pattern }]
+        }
+        "filterByValue" => read_row_filter(mut draft, options)
+        "filterFieldsByName" => read_name_filter(mut draft, options)
+        "groupBy" => [read_group(mut draft, options)]
+        "groupingToMatrix" => {
+            draft.expect(options, "emptyValue", "empty")
+            [.GroupToMatrix {
+                column: draft.text(options, "columnField"), row: draft.text(options, "rowField")
+                cell: draft.text(options, "valueField")
+            }]
+        }
+        "histogram" => {
+            draft.expect(options, "bucketCount", "30")
+            let size = draft.number(options, "bucketSize")
+            let offset = draft.number(options, "bucketOffset") ?? 0.0
+            [.Histogram { size, offset, combine: draft.flag(options, "combine") }]
+        }
+        "joinByField" | "seriesToColumns" => {
+            let mode = draft.text(options, "mode")
+            if mode == "outerTabular" {
+                draft.note(draft.at(options, "mode"), "the outer join for tables is run as an outer join")
+            }
+            let field = draft.text(options, "byField")
+            [.JoinByField { field: if field.is_empty() { frame.TIME } else { field }, mode: if mode == "inner" { .Inner } else { .Outer } }]
+        }
+        "labelsToFields" => {
+            let mode: transform.LabelsMode = if draft.text(options, "mode") == "rows" { .Rows } else { .Columns }
+            [.LabelsToFields { mode, value_label: draft.text(options, "valueLabel") }]
+        }
+        "limit" => {
+            let rows = draft.whole(options, "limitField", 0, 1_000_000) ?? 10
+            [.Limit { rows: rows.to_u64() }]
+        }
+        "merge" => [.Merge]
+        "organize" => [read_organize(mut draft, options)]
+        "partitionByValues" => {
+            draft.ignore(draft.at(options, "naming"))
+            draft.expect(options, "keepFields", "false")
+            [.PartitionByValues { keys: draft.texts(options, "fields", MOST_FIELDS) }]
+        }
+        "reduce" => {
+            draft.expect(options, "includeTimeField", "false")
+            draft.expect(options, "labelsToFields", "false")
+            let keep_shape = draft.text(options, "mode") == "reduceFields"
+            [.Reduce { calculations: read_calculations(mut draft, options, "reducers"), keep_shape }]
+        }
+        "renameByRegex" => [.RenameByRegex {
+            pattern: bare_pattern(draft.text(options, "regex")), template: draft.text(options, "renamePattern")
+        }]
+        "rowsToFields" => [read_rows_to_fields(mut draft, options)]
+        "seriesToRows" => [.SeriesToRows]
+        "sortBy" => read_sorts(mut draft, options)
+        "transpose" => [.Transpose]
+        "regression" => {
+            let model = draft.text(options, "modelType")
+            draft.ignore_all(options, ["xFieldName", "yFieldName"])
+            let degree = if model == "polynomial" { draft.whole(options, "degree", 1, 5) ?? 2 } else { 1 }
+            draft.ignore(draft.at(options, "degree"))
+            let points = draft.whole(options, "predictionCount", 2, 10_000) ?? 100
+            [.Trendline { degree: degree.to_u64(), points: points.to_u64() }]
+        }
+        _ => {
+            draft.note(item, "the transformation ${quoted(id)} does not exist here")
+            draft.ignore(item)
+            []
+        }
+    }
+}
+
+priv fn read_calculations(mut draft: Draft, node: Node, name: str) -> Vec<frame.Calculation> {
+    let found: Vec<frame.Calculation> = []
+    for item in draft.items(node, name, 50) {
+        let written = draft.scalar(item)
+        if known_calculation(written) is .Some(calculation) {
+            found.push(calculation)
+        } else {
+            draft.note(item, "the calculation ${quoted(written)} is not known")
+        }
+    }
+    found
+}
+
+priv fn known_calculation(name: str) -> Option<frame.Calculation> {
+    match name {
+        "current" => .Some(.LastNotNull)
+        "avg" => .Some(.Mean)
+        "total" => .Some(.Total)
+        _ => frame.Calculation.from_name(name)
+    }
+}
+
+priv fn read_one_calculation(mut draft: Draft, node: Node, name: str) -> frame.Calculation {
+    let written = draft.text(node, name)
+    if written.is_empty() { return .Mean }
+    if known_calculation(written) is .Some(calculation) { return calculation }
+    draft.note(draft.at(node, name), "the calculation ${quoted(written)} is not known, mean is used")
+    .Mean
+}
+
+priv fn read_conversions(mut draft: Draft, options: Node) -> Vec<transform.Transform> {
+    draft.ignore(draft.at(options, "fields"))
+    let all: Vec<transform.Transform> = []
+    for item in draft.items(options, "conversions", MOST_FIELDS) {
+        let wanted = draft.text(item, "destinationType")
+        let field = draft.text(item, "targetField")
+        let kind: frame.Kind = match wanted {
+            "time" => .Time
+            "number" => .Number
+            "string" => .Text
+            "boolean" => .Truth
+            _ => {
+                draft.note(item, "the type ${quoted(wanted)} does not exist here")
+                continue
+            }
+        }
+        all.push(.Convert { field, kind })
+    }
+    all
+}
+
+priv fn read_name_filter(mut draft: Draft, options: Node) -> Vec<transform.Transform> {
+    let all: Vec<transform.Transform> = []
+    let kept = draft.at(options, "include")
+    if draft.flag(options, "byVariable") {
+        all.push(.FilterFields { pattern: "", names: [draft.text(kept, "variable")] })
+        return all
+    }
+    draft.ignore(draft.at(kept, "variable"))
+    let pattern = bare_pattern(draft.text(kept, "pattern"))
+    let names = draft.texts(kept, "names", MOST_FIELDS)
+    if !pattern.is_empty() || !names.is_empty() { all.push(.FilterFields { pattern, names }) }
+    let hidden = draft.texts(draft.at(options, "exclude"), "names", MOST_FIELDS)
+    if !hidden.is_empty() { all.push(.Organize { order: [], hidden, renames: [] }) }
+    all
+}
+
+priv fn read_group(mut draft: Draft, options: Node) -> transform.Transform {
+    let keys: Vec<str> = []
+    let aggregates: Vec<transform.Aggregate> = []
+    for member in draft.members(draft.at(options, "fields")) {
+        let calculations = read_calculations(mut draft, member.1, "aggregations")
+        match draft.text(member.1, "operation") {
+            "groupby" => keys.push(member.0.clone())
+            "aggregate" => aggregates.push(transform.Aggregate { field: member.0.clone(), calculations })
+            _ => {}
+        }
+    }
+    .GroupBy { keys, aggregates }
+}
+
+priv fn read_organize(mut draft: Draft, options: Node) -> transform.Transform {
+    let hidden: Vec<str> = []
+    for member in draft.members(draft.at(options, "excludeByName")) {
+        if draft.flag(draft.at(options, "excludeByName"), member.0) { hidden.push(member.0.clone()) }
+    }
+    let places: Vec<(f64, str)> = []
+    for member in draft.members(draft.at(options, "indexByName")) {
+        places.push((draft.number_at(member.1) ?? 0.0, member.0.clone()))
+    }
+    places.sort_by({ (a: (f64, str), b: (f64, str)) -> std.Ordering => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
+    let renames: Vec<transform.Rename> = []
+    for member in draft.members(draft.at(options, "renameByName")) {
+        let to = draft.scalar(member.1)
+        if !to.is_empty() { renames.push(transform.Rename { field: member.0.clone(), to }) }
+    }
+    .Organize { order: [place.1.clone() for place in places], hidden, renames }
+}
+
+priv fn read_rows_to_fields(mut draft: Draft, options: Node) -> transform.Transform {
+    let name = ""
+    let value = ""
+    for item in draft.items(options, "mappings", MOST_FIELDS) {
+        let field = draft.text(item, "fieldName")
+        match draft.text(item, "handlerKey") {
+            "field.name" => name = field
+            "field.value" => value = field
+            "field.label" | "__ignore" => {}
+            other => draft.note(item, "a row cannot give the setting ${quoted(other)}")
+        }
+    }
+    .RowsToFields { name, value }
+}
+
+priv fn read_sorts(mut draft: Draft, options: Node) -> Vec<transform.Transform> {
+    draft.ignore(draft.at(options, "fields"))
+    let all: Vec<transform.Transform> = []
+    for item in draft.items(options, "sort", 1) {
+        let field = draft.text(item, "field")
+        let descending = draft.flag(item, "desc")
+        if !field.is_empty() { all.push(.SortBy { key: transform.SortKey { field, descending } }) }
+    }
+    all
+}
+
+priv fn bare_pattern(text: str) -> str {
+    if text.len() > 1 && text.starts_with("/") && text.ends_with("/") { text[1..text.len() - 1].clone() } else { text.clone() }
+}

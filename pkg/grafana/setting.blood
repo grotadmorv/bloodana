@@ -1,0 +1,63 @@
+namespace grafana
+
+priv const FIELD: str = "fieldConfig.defaults."
+
+@derive(Copy, Eq, Show)
+priv enum Fate { Kept, Usual, Unknown }
+
+pub struct Setting {
+    priv path: str
+    priv key: str
+    priv usual: str
+    priv words: str
+}
+
+priv fn setting_at(settings: [Setting], path: str) -> Option<Setting> {
+    for setting in settings {
+        if setting.path == path {
+            return .Some(Setting {
+                path: setting.path.clone(), key: setting.key.clone(), usual: setting.usual.clone(), words: setting.words.clone()
+            })
+        }
+    }
+    .None
+}
+
+priv fn put_setting(mut options: Map<str, str>, settings: [Setting], path: str, value: str) -> Fate {
+    let .Some(setting) = setting_at(settings, path) else { return .Unknown }
+    if setting.key.is_empty() { return if value == setting.usual { .Usual } else { .Unknown } }
+    options.insert(setting.key.clone(), translated(setting.words, value, true))
+    .Kept
+}
+
+priv fn translated(words: str, value: str, inward: bool) -> str {
+    for pair in words.split("|") {
+        let sides = pair.splitn(">", 2)
+        if sides.len() < 2 { continue }
+        if inward && sides[0] == value { return sides[1].clone() }
+        if !inward && sides[1] == value { return sides[0].clone() }
+    }
+    value.clone()
+}
+
+priv fn read_settings(mut draft: Draft, panel: Node, settings: [Setting]) -> Map<str, str> {
+    let options: Map<str, str> = Map.new()
+    for setting in settings {
+        let found = draft.reach(panel, setting.path)
+        if draft.tree.value(found) is .Nothing | .Object { .. } { continue }
+        let value = setting_text(draft, found)
+        if value.is_empty() || put_setting(mut options, settings, setting.path, value) == .Unknown { continue }
+        draft.ignore(found)
+    }
+    options
+}
+
+priv fn setting_text(draft: Draft, node: Node) -> str {
+    match draft.tree.value(node) {
+        .List { items } => std.text.join([setting_text(draft, item) for item in items], ",")
+        .Text { value } => value.clone()
+        .Number { value } => plain_number(value)
+        .Truth { value } => if value { "true" } else { "false" }
+        .Nothing | .Object { .. } => ""
+    }
+}

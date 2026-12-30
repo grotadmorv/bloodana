@@ -1,0 +1,47 @@
+namespace grafana
+
+priv const LARGEST_FILLING: u64 = 1_048_576
+
+pub fn Imported.connect(imported: Imported, sources: Map<str, str>, constants: Map<str, str>) -> dashboard.Dashboard {
+    let board = imported.dashboard.clone()
+    let filling = Filling { pairs: [], left: LARGEST_FILLING }
+    for need in imported.constants {
+        filling.pairs.push(("$${${need.name}}", constants.lookup(need.name) ?? need.value.clone()))
+    }
+    for panel in mut board.panels { connect_panel(mut panel, sources, mut filling) }
+    for variable in mut board.variables {
+        variable.source_uid = connected(variable.source_uid, sources)
+        variable.text = filling.fill(variable.text)
+        for value in mut variable.current { value = filling.fill(value) }
+    }
+    for annotation in mut board.annotations { connect_query(mut annotation.query, sources, mut filling) }
+    board
+}
+
+priv fn connect_panel(mut panel: dashboard.Panel, sources: Map<str, str>, mut filling: Filling) {
+    panel.title = filling.fill(panel.title)
+    for query in mut panel.queries { connect_query(mut query, sources, mut filling) }
+}
+
+priv fn connect_query(mut query: source.Query, sources: Map<str, str>, mut filling: Filling) {
+    query.source_uid = connected(query.source_uid, sources)
+    query.text = filling.fill(query.text)
+}
+
+priv fn connected(uid: str, sources: Map<str, str>) -> str { sources.lookup(uid) ?? uid.clone() }
+
+pub struct Filling {
+    priv pairs: Vec<(str, str)>
+    priv left: u64
+}
+
+priv fn Filling.fill(mut filling: Filling, text: str) -> str {
+    let filled = text.clone()
+    for pair in filling.pairs {
+        let found = std.text.count(filled, pair.0)
+        if found == 0 || pair.1.len() > filling.left / found { continue }
+        filling.left -= found * pair.1.len()
+        filled = filled.replace(pair.0, pair.1)
+    }
+    filled
+}

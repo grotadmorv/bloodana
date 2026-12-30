@@ -1,0 +1,140 @@
+namespace grafana
+
+priv const LETTERS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+priv const EDITOR_KEYS: [str; 22] = [
+    "$$$$hashKey", "key", "datasourceErrors", "errors", "calculatedInterval", "metric", "editorMode", "step", "useBackend"
+    "disableTextWrap", "fullMetaSearch", "includeNullMetadata", "dsType", "datasource", "scenario", "builderOptions", "requestId"
+    "direction", "utcOffsetSec", "aliasMode", "refCount", "adhocFilters"
+]
+priv const TEST_TEXTS: [(str, str); 11] = [
+    ("seriesCount", "series"), ("startValue", "start"), ("spread", "spread"), ("min", "min"), ("max", "max")
+    ("labels", "labels"), ("lines", "lines"), ("pulseWave.timeStep", "time_step"), ("pulseWave.onCount", "on_count")
+    ("pulseWave.offCount", "off_count"), ("nodes.count", "count")
+]
+
+priv fn read_target(mut draft: Draft, item: Node, inherited: Origin, visual: dashboard.Visual, place: u64) -> source.Query {
+    let origin = read_origin(mut draft, draft.at(item, "datasource"), inherited)
+    draft.ignore_all(item, EDITOR_KEYS)
+    let query = source.Query.new(ref_id_for(mut draft, item, place), origin.uid, "")
+    query.hidden = draft.flag(item, "hide")
+    let known = kind_of(origin.plugin)
+    match if known.is_some() { known } else { guessed_kind(draft, item) } {
+        .Some(.Expression) => read_expression(mut draft, item, mut query)
+        .Some(.Prometheus) => read_prometheus(mut draft, item, mut query, visual)
+        .Some(.Loki) => read_loki(mut draft, item, mut query, visual)
+        .Some(.TestData) => read_test_data(mut draft, item, mut query, visual)
+        .Some(.Csv) | .Some(.Json) => read_document(mut draft, item, mut query, origin.plugin)
+        .Some(.Dashboard) => {
+            query.text = draft.text(item, "panelId")
+            draft.expect(item, "withTransforms", "false")
+        }
+        .Some(.Host) => query.text = draft.text(item, "expr")
+        .Some(.Mixed) | .None => read_foreign(mut draft, item, mut query, origin.plugin)
+    }
+    query
+}
+
+priv fn ref_id_for(mut draft: Draft, item: Node, place: u64) -> str {
+    let given = draft.text(item, "refId")
+    if !given.is_empty() { return clip(given) }
+    let letter = place % 26
+    let round = place / 26
+    "${LETTERS[letter..letter + 1]}${if round == 0 { "" } else { "$round" }}"
+}
+
+priv fn guessed_kind(draft: Draft, item: Node) -> Option<source.Kind> {
+    if draft.has(item, "scenarioId") { return .Some(.TestData) }
+    if draft.has(item, "expr") { return .Some(if draft.has(item, "queryType") { .Loki } else { .Prometheus }) }
+    .None
+}
+
+priv fn keep_option(mut query: source.Query, name: str, value: str) {
+    if !value.is_empty() { query.options.insert(name.clone(), value.clone()) }
+}
+
+priv fn read_prometheus(mut draft: Draft, item: Node, mut query: source.Query, visual: dashboard.Visual) {
+    query.text = draft.text(item, "expr")
+    query.legend = draft.text(item, "legendFormat")
+    let ranged = draft.flag_or(item, "range", true)
+    query.instant = draft.flag(item, "instant")
+    if query.instant && ranged && draft.has(item, "range") {
+        draft.note_as("targets.${query.ref_id}", "a query cannot be a range and an instant at once here, the range is kept")
+        query.instant = false
+    }
+    let format = draft.text(item, "format")
+    match format {
+        "table" => query.format = .Table
+        "" | "time_series" => {}
+        "heatmap" => query.options.insert("heatmap", "true")
+        _ => draft.note(draft.at(item, "format"), "the format ${quoted(format)} is not known")
+    }
+    if visual == .Table && format.is_empty() { query.format = .Table }
+    keep_option(mut query, "step", draft.text(item, "interval"))
+    draft.expect(item, "intervalFactor", "1")
+    if draft.flag(item, "exemplar") { draft.note(draft.at(item, "exemplar"), "exemplars are not drawn") }
+}
+
+priv fn read_loki(mut draft: Draft, item: Node, mut query: source.Query, visual: dashboard.Visual) {
+    query.text = draft.text(item, "expr")
+    query.legend = draft.text(item, "legendFormat")
+    let kind = draft.text(item, "queryType")
+    query.instant = kind == "instant" || (kind.is_empty() && draft.flag(item, "instant"))
+    draft.ignore_all(item, ["range", "instant"])
+    if kind != "" && kind != "range" && kind != "instant" {
+        draft.note(draft.at(item, "queryType"), "the query type ${quoted(kind)} is not known, a range is used")
+    }
+    let is_logs = visual == .Logs || query.text.trim().starts_with("{")
+    query.format = if is_logs { .Logs } else { .Series }
+    keep_option(mut query, "max_lines", draft.text(item, "maxLines"))
+    keep_option(mut query, "step", draft.text(item, "interval"))
+    draft.expect(item, "resolution", "1")
+}
+
+priv fn read_test_data(mut draft: Draft, item: Node, mut query: source.Query, visual: dashboard.Visual) {
+    let scenario = draft.text(item, "scenarioId")
+    keep_option(mut query, "scenario", scenario)
+    query.legend = draft.text(item, "alias")
+    query.text = draft.text(item, if scenario == "csv_content" { "csvContent" } else { "stringInput" })
+    for pair in TEST_TEXTS {
+        let found = draft.reach(item, pair.0)
+        keep_option(mut query, pair.1, draft.scalar(found))
+    }
+    for wave in draft.items(item, "csvWave", 1) {
+        keep_option(mut query, "time_step", draft.text(wave, "timeStep"))
+        query.text = draft.text(wave, "valuesCSV")
+        query.legend = draft.text(wave, "name")
+        keep_option(mut query, "labels", draft.text(wave, "labels"))
+    }
+    keep_option(mut query, "on_value", draft.scalar(draft.reach(item, "pulseWave.onValue")))
+    keep_option(mut query, "off_value", draft.scalar(draft.reach(item, "pulseWave.offValue")))
+    if visual == .Logs { query.format = .Logs }
+}
+
+priv fn read_document(mut draft: Draft, item: Node, mut query: source.Query, plugin: str) {
+    if plugin != "yesoreyeram-infinity-datasource" {
+        query.format = .Table
+        for name in ["path", "rootSelector"] { if query.text.is_empty() { query.text = draft.text(item, name) } }
+        for field in draft.items(item, "fields", 1) { query.text = draft.text(field, "jsonPath") }
+        return
+    }
+    query.format = if draft.text(item, "format") == "timeseries" { .Series } else { .Table }
+    query.text = draft.text(item, "root_selector")
+    for name in ["url", "data"] {
+        let found = draft.at(item, name)
+        if draft.tree.is_blank(found) { continue }
+        draft.note(found, "a source reads one address here: create a source for ${quoted(draft.scalar(found))}")
+        draft.ignore(found)
+    }
+    draft.expect(item, "source", "url")
+    draft.ignore_all(item, ["type", "parser", "url_options", "global_query_id"])
+}
+
+priv fn read_foreign(mut draft: Draft, item: Node, mut query: source.Query, plugin: str) {
+    for name in ["expr", "query", "rawSql", "target", "expression"] {
+        if query.text.is_empty() { query.text = draft.text(item, name) }
+    }
+    let shown = if plugin.is_empty() { "of this query" } else { quoted(plugin) }
+    let written = if query.text.is_empty() { quoted(draft.tree.write(item)) } else { "its text is kept" }
+    draft.note_as("targets.${query.ref_id}", "the data source $shown does not exist here, $written")
+    draft.ignore(item)
+}

@@ -1,0 +1,130 @@
+namespace grafana
+
+priv const MOST_PANELS: u64 = 1_000
+priv const FARTHEST: i64 = 100_000
+priv const TALLEST: i64 = 1_000
+priv const PIXELS_PER_LINE: f64 = 30.0
+priv const OLD_ROW_PIXELS: f64 = 250.0
+
+priv fn read_place(mut draft: Draft, item: Node, otherwise: dashboard.Place) -> dashboard.Place {
+    let grid = draft.at(item, "gridPos")
+    draft.ignore(draft.at(grid, "static"))
+    if !draft.is_object(grid) { return otherwise }
+    let x = draft.whole(grid, "x", 0, dashboard.COLUMNS - 1) ?? otherwise.x
+    dashboard.Place {
+        x
+        y: draft.whole(grid, "y", 0, FARTHEST) ?? otherwise.y
+        w: draft.whole(grid, "w", 1, dashboard.COLUMNS - x) ?? std.num.min(otherwise.w, dashboard.COLUMNS - x)
+        h: draft.whole(grid, "h", 1, TALLEST) ?? otherwise.h
+    }
+}
+
+priv fn bottom_of(panels: [dashboard.Panel]) -> i64 {
+    let bottom: i64 = 0
+    for panel in panels { bottom = std.num.max(bottom, panel.place.y + panel.place.h) }
+    bottom
+}
+
+priv fn lower_by(mut panels: Vec<dashboard.Panel>, lines: i64) {
+    for panel in mut panels { panel.place.y = std.num.clamp(panel.place.y + lines, 0, FARTHEST * 2) }
+}
+
+priv fn read_layout(mut draft: Draft, root: Node) -> Vec<dashboard.Panel> {
+    let panels: Vec<dashboard.Panel> = []
+    let pushed: i64 = 0
+    for item in draft.items(root, "panels", MOST_PANELS) {
+        let room = MOST_PANELS - std.num.min(panels.len(), MOST_PANELS)
+        let read = read_panel(mut draft, item, dashboard.Place { x: 0, y: bottom_of(panels), w: 12, h: 8 })
+        let .Some(panel) = read else { continue }
+        panel.place.y = std.num.min(panel.place.y + pushed, FARTHEST * 2)
+        if panel.visual != .Row {
+            panels.push(panel)
+            continue
+        }
+        let below = panel.place.y + 1
+        let inside = read_nested(mut draft, item, below, room)
+        if panel.collapsed && !inside.is_empty() { pushed = std.num.min(pushed + bottom_of(inside) - below, FARTHEST) }
+        panels.push(panel)
+        for nested in inside { panels.push(nested.clone()) }
+    }
+    for row in draft.items(root, "rows", MOST_PANELS) { read_old_row(mut draft, row, mut panels) }
+    if panels.len() > MOST_PANELS {
+        draft.note_as("panels", "only the first $MOST_PANELS panels are kept")
+        panels.truncate(MOST_PANELS)
+    }
+    give_ids(mut panels)
+    panels
+}
+
+priv fn read_nested(mut draft: Draft, row: Node, below: i64, room: u64) -> Vec<dashboard.Panel> {
+    let inside: Vec<dashboard.Panel> = []
+    for item in draft.items(row, "panels", room) {
+        let read = read_panel(mut draft, item, dashboard.Place { x: 0, y: bottom_of(inside), w: 12, h: 8 })
+        if read is .Some(panel) { inside.push(panel) }
+    }
+    let top = FARTHEST
+    for panel in inside { top = std.num.min(top, panel.place.y) }
+    lower_by(mut inside, below - top)
+    inside
+}
+
+priv fn read_old_row(mut draft: Draft, row: Node, mut panels: Vec<dashboard.Panel>) {
+    if panels.len() > MOST_PANELS {
+        draft.ignore(row)
+        return
+    }
+    draft.place = ""
+    draft.base = ROOT
+    let top = bottom_of(panels)
+    let title = draft.text(row, "title")
+    let collapsed = draft.flag(row, "collapse")
+    draft.ignore_all(row, ["titleSize", "editable", "repeatIteration", "repeatRowId", "type", "collapsed", "scopedVars", "$$$$hashKey"])
+    let shown = draft.flag(row, "showTitle")
+    let variable = draft.text(row, "repeat")
+    let height = old_height(mut draft, row, OLD_ROW_PIXELS)
+    let line = top
+    if shown || collapsed || !variable.is_empty() {
+        let head = dashboard.Panel.new(0, title, .Row, dashboard.Place { x: 0, y: top, w: dashboard.COLUMNS, h: 1 })
+        head.collapsed = collapsed
+        if !variable.is_empty() { head.repeat = .Some(dashboard.Repeat { variable, direction: .Vertical, most_per_row: 1 }) }
+        panels.push(head)
+        line += 1
+    }
+    let across: i64 = 0
+    let tallest: i64 = 0
+    for item in draft.items(row, "panels", MOST_PANELS) {
+        let span = draft.number(item, "span") ?? 4.0
+        let w = std.num.clamp(std.f64.ceil(span * 2.0).to_i64(), 1, dashboard.COLUMNS)
+        let h = old_height(mut draft, item, height.to_f64() * PIXELS_PER_LINE)
+        if across + w > dashboard.COLUMNS {
+            line = std.num.min(line + tallest, FARTHEST)
+            across = 0
+            tallest = 0
+        }
+        if read_panel(mut draft, item, dashboard.Place { x: across, y: line, w, h }) is .Some(panel) {
+            panels.push(panel)
+            across += w
+            tallest = std.num.max(tallest, h)
+        }
+    }
+}
+
+priv fn old_height(mut draft: Draft, node: Node, otherwise: f64) -> i64 {
+    let text = draft.text(node, "height").replace("px", "").trim().clone()
+    let written = std.num.parse_f64(text) ?? otherwise
+    let pixels = if std.f64.is_finite(written) && written > 0.0 { written } else { otherwise }
+    std.num.clamp(std.f64.ceil(pixels / PIXELS_PER_LINE).to_i64(), 2, TALLEST)
+}
+
+priv fn give_ids(mut panels: Vec<dashboard.Panel>) {
+    let used: Set<u64> = Set.new()
+    let next: u64 = 1
+    for panel in panels { next = std.num.max(next, panel.id + 1) }
+    for panel in mut panels {
+        if panel.id == 0 || !used.insert(panel.id) {
+            panel.id = next
+            used.insert(next)
+            next += 1
+        }
+    }
+}

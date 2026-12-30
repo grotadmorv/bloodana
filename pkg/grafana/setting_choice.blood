@@ -1,0 +1,22 @@
+namespace grafana
+
+priv fn settings_of(visual: dashboard.Visual) -> Vec<Setting> {
+    let all: Vec<Setting> = []
+    add_settings(mut all, LEGEND_SETTINGS)
+    add_settings(mut all, TOOLTIP_SETTINGS)
+    match visual {
+        .TimeSeries => {
+            add_settings(mut all, AXIS_SETTINGS)
+            add_settings(mut all, LINES_SETTINGS)
+        }
+        _ => {}
+    }
+    all
+}
+
+priv fn add_settings(mut all: Vec<Setting>, more: [Setting]) {
+    for setting in more {
+        let path = if setting.path.starts_with("custom.") { "$FIELD${setting.path}" } else { setting.path.clone() }
+        all.push(Setting { path, key: setting.key.clone(), usual: setting.usual.clone(), words: setting.words.clone() })
+    }
+}

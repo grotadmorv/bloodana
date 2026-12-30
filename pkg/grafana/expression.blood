@@ -1,0 +1,104 @@
+namespace grafana
+
+priv fn read_expression(mut draft: Draft, item: Node, mut query: source.Query) {
+    let kind = draft.text(item, "type")
+    draft.ignore_all(item, ["intervalMs", "maxDataPoints", "window"])
+    if kind != "classic_conditions" { draft.ignore(draft.at(item, "conditions")) }
+    let text = draft.text(item, "expression")
+    query.text = text.clone()
+    let named = variable_in(text)
+    let input = if named.is_empty() { text.clone() } else { named }
+    match kind {
+        "math" => {
+            if formula_problem(text) is .Some(reason) {
+                draft.note(draft.at(item, "expression"), "this formula cannot run: $reason")
+            }
+            query.operation = .Some(.Math { formula: text })
+        }
+        "reduce" => {
+            let reducer = read_reducer(mut draft, item, "reducer")
+            query.operation = .Some(.Reduce { input, reducer, mode: read_reduce_mode(mut draft, draft.at(item, "settings")) })
+        }
+        "resample" => {
+            let step_ms = read_duration(mut draft, item, "window")
+            let down = read_reducer(mut draft, item, "downsampler")
+            query.operation = .Some(.Resample { input, step_ms, down, up: read_upsample(mut draft, item) })
+        }
+        "threshold" => {
+            for condition in draft.items(item, "conditions", 1) {
+                if draft.has(condition, "unloadEvaluator") {
+                    draft.note(draft.at(condition, "unloadEvaluator"), "a separate recovery threshold is not kept")
+                    draft.ignore(draft.at(condition, "unloadEvaluator"))
+                }
+                if read_condition(mut draft, draft.at(condition, "evaluator")) is .Some(limit) {
+                    query.operation = .Some(.Threshold { input: input.clone(), condition: limit })
+                }
+                draft.ignore(condition)
+            }
+        }
+        _ => {
+            draft.note(item, "the expression type ${quoted(kind)} does not exist here")
+            draft.ignore(item)
+        }
+    }
+}
+
+priv fn formula_problem(text: str) -> Option<str> {
+    let _ = expression.Formula.parse(text) catch { expression.Invalid { reason } => return .Some(reason) }
+    .None
+}
+
+priv fn read_reducer(mut draft: Draft, item: Node, name: str) -> expression.Reducer {
+    let found = draft.text(item, name)
+    if expression.Reducer.from_name(found) is .Some(reducer) { return reducer }
+    draft.note(draft.at(item, name), "the reducer ${quoted(found)} is not known, last is used")
+    .Last
+}
+
+priv fn read_reduce_mode(mut draft: Draft, settings: Node) -> expression.ReduceMode {
+    match draft.text(settings, "mode") {
+        "dropNN" => .DropNonNumeric
+        "replaceNN" => .ReplaceNonNumeric { value: draft.number(settings, "replaceWithValue") ?? 0.0 }
+        _ => .Strict
+    }
+}
+
+priv fn read_upsample(mut draft: Draft, item: Node) -> expression.Upsample {
+    match draft.text(item, "upsampler") {
+        "backfilling" => .Backfill
+        "fillna" => .FillNan
+        _ => .Pad
+    }
+}
+
+priv fn read_duration(mut draft: Draft, item: Node, name: str) -> i64 {
+    let text = draft.text(item, name)
+    if text.is_empty() { return 0 }
+    window.parse_duration(text) catch {
+        std.Malformed { .. } => {
+            draft.note(draft.at(item, name), "the duration ${quoted(text)} is not understood")
+            0
+        }
+    }
+}
+
+priv fn read_condition(mut draft: Draft, evaluator: Node) -> Option<expression.Condition> {
+    let limits: Vec<f64> = []
+    for item in draft.items(evaluator, "params", 2) { limits.push(draft.number_at(item) ?? 0.0) }
+    while limits.len() < 2 { limits.push(0.0) }
+    let (limit, high) = (limits[0], limits[1])
+    match draft.text(evaluator, "type") {
+        "gt" => .Some(.Above { limit })
+        "lt" => .Some(.Below { limit })
+        "gte" => .Some(.AtLeast { limit })
+        "lte" => .Some(.AtMost { limit })
+        "eq" => .Some(.EqualTo { limit })
+        "ne" => .Some(.DifferentFrom { limit })
+        "within_range" => .Some(.Within { low: limit, high })
+        "outside_range" => .Some(.Outside { low: limit, high })
+        kind => {
+            draft.note(evaluator, "the condition ${quoted(kind)} is not known")
+            .None
+        }
+    }
+}

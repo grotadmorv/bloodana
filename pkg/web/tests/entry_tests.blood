@@ -69,13 +69,13 @@ test "people change their own password" {
 
 test "every answer carries the security headers" {
     provide { House } {
-        for path in ["/login", "/", "/nowhere", "/app.css"] {
+        for path in ["/login", "/", "/nowhere", "/app.css", live.SCRIPT_PATH] {
             let answer = see(stranger(), path)
             let policy = answer.header("content-security-policy") ?? ""
             assert policy.contains("default-src 'none'")
             assert policy.contains("frame-ancestors 'none'")
-            assert !policy.contains("script-src")
-            assert !policy.contains("unsafe-inline")
+            assert policy.contains("script-src 'self'; connect-src 'self';")
+            assert !policy.contains("unsafe-")
             assert (answer.header("x-content-type-options") ?? "") == "nosniff"
         }
     }
@@ -108,12 +108,12 @@ test "the stylesheet holds the tokens and no broken start" {
     assert !text.contains("\"\"\"")
 }
 
-test "no page holds a script" {
+test "no page holds a script but the live one" {
     provide { House } {
         put_board("one")?
         let boss = admin()?
         for path in OPEN_PAGES {
-            let text = std.text.lower(body_of(see(boss, path)))
+            let text = std.text.lower(body_of(see(boss, path)).replace(live.script_tag().as_str(), ""))
             assert !text.contains("<script")
             assert !text.contains("javascript:")
             assert !text.contains(" onclick")

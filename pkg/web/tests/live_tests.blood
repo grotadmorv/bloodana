@@ -1,0 +1,23 @@
+namespace web
+
+test "a dashboard updates itself in place, and reloads only without the script" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        let page = body_of(see(boss, "/d/one?refresh=5s"))
+        assert page.contains("<noscript><meta http-equiv=\"refresh\" content=\"5;")
+        assert page.contains("data-live-every='5000'")
+        assert page.contains(live.script_tag().as_str())
+        for spot in ["nav", "note", "fire"] { assert page.contains("data-live='$spot'") || page.contains("data-live=\"$spot\"") }
+        assert body_of(see(boss, "/d/one?refresh=off")).contains("data-live-every='0'")
+    }
+}
+
+test "the script is served to everyone and kept by the browser" {
+    provide { House } {
+        let answer = see(stranger(), live.script_address())
+        assert answer.status == 200
+        assert answer.content_type.starts_with("text/javascript")
+        assert (answer.header("cache-control") ?? "").contains("immutable")
+    }
+}

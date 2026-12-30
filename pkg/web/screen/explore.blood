@@ -43,7 +43,7 @@ priv fn explore(visit: Visit) -> http.Response needs { Reach } {
         <div class="end">${time_strip(lens, path)}</div></div>
         </form>
         """
-    page(visit, Frame { head: refresh_head(lens, path), ..Frame.of(.Explore, "Explore") }, html"$form<div class='split'>$answers</div>")
+    page(visit, live_frame(Frame.of(.Explore, "Explore"), lens, path, visit.now_ms), html"$form<div class='split'>$answers</div>")
 }
 
 priv fn side_fields(side: Side, configs: [source.Config], is_split: bool) -> html.Html {

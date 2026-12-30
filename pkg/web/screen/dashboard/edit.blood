@@ -58,7 +58,8 @@ priv fn editor_page(visit: Visit, status: u16, board: dashboard.Dashboard, panel
         ${panel_fields(panel, source.Gateway.sources(), board.variables)}
         <div class="group actions">${submit("Save to the library", "library", "tiny")}</div>
         """
-    page_with(visit, status, board_frame(board, "Edit ${if panel.title.is_empty() { "panel" } else { panel.title }}"), html"${error_box(reason)}${post_form(visit, path, form)}")
+    let frame = board_frame(board, "Edit ${if panel.title.is_empty() { "panel" } else { panel.title }}")
+    page_with(visit, status, Frame { head: live.script_tag(), ..frame }, html"${error_box(reason)}${post_form(visit, path, form)}")
 }
 
 priv fn keep_in_library(visit: Visit, board: dashboard.Dashboard, panel: dashboard.Panel) -> http.Response needs { Reach } fails { Problem } {

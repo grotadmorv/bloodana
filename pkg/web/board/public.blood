@@ -12,7 +12,7 @@ priv fn public_board(visit: Visit) -> http.Response needs { Reach } fails { Prob
     let site = Spot { path: path.clone(), lens: lens.clone(), can_edit: false, live: false }
     let notes: Vec<dashboard.Annotation> = if link.shows_annotations { notes_of(outside, board, scene) } else { [] }
     let bar = if link.picks_time { control_bar(lens, path, [], []) } else { html.Html.empty() }
-    let frame = Frame { head: refresh_head(lens, path), bare: true, ..Frame.of(.Nowhere, board.title) }
+    let frame = live_frame(Frame { bare: true, ..Frame.of(.Nowhere, board.title) }, lens, path, visit.now_ms)
     page(outside, frame, html"<div class='bar'><h1>${board.title}</h1></div>$bar${grid(outside, scene, site, notes)}")
 }
 

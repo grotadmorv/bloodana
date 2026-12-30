@@ -85,7 +85,7 @@ test "lists show dashboards, alerts, annotations and news a person may see" {
         assert before.contains("Star a dashboard to keep it here")
         assert before.contains("First &amp; best")
         assert before.contains("<strong>bold</strong>")
-        assert !before.contains("<script")
+        assert !before.replace(live.script_tag().as_str(), "").contains("<script")
         let starred = send(boss, "/d/one/star", [])
         assert starred.status == 303
         let fan = Caller { cookies: "${boss.cookies}; ${cookie_from(starred, STARS_COOKIE)}", token: boss.token.clone() }
@@ -113,7 +113,7 @@ test "inline styles are allowed only on a page that needs them" {
         assert !(protect(http.Response.html(200, html"<p>style=</p>"), "n").header("content-security-policy") ?? "").contains("unsafe")
         let painted = protect(http.Response.html(200, html.Html.raw_trusted("<td style=\"color:red\">1</td>")), "n").header("content-security-policy") ?? ""
         assert painted.contains("style-src-attr 'unsafe-inline'")
-        assert !painted.contains("script")
+        assert painted.contains("script-src 'self';")
     }
 }
 

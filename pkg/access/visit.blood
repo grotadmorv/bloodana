@@ -24,8 +24,8 @@ pub fn Visit.accepts_form(visit: Visit, given_csrf: str) -> bool {
     }
 }
 
-pub fn visit(session_id: str, authorization: str) -> Visit needs { AccessStore, std.sys.Clock } fails { Refusal } {
-    let directory = AccessStore.directory()?
+pub fn visit(session_id: str, authorization: str) -> Visit needs { Store, std.sys.Clock } fails { Refusal } {
+    let directory = Store.directory()?
     let at_ms = now_ms()
     if !authorization.is_empty() {
         if bearer(directory, authorization, at_ms) is .Some(id) {
@@ -53,15 +53,15 @@ priv fn bearer(directory: Directory, authorization: str, at_ms: i64) -> Option<u
     .None
 }
 
-priv fn session_user(directory: Directory, session_id: str, at_ms: i64) -> Option<u64> needs { AccessStore } fails { Refusal } {
+priv fn session_user(directory: Directory, session_id: str, at_ms: i64) -> Option<u64> needs { Store } fails { Refusal } {
     if session_id.len() != SECRET_BYTES * 2 { return .None }
     let key = fingerprint(session_id)
-    let .Some(session) = AccessStore.session(key)? else { return .None }
+    let .Some(session) = Store.session(key)? else { return .None }
     let .Some(user) = directory.user(session.user_id) else { return .None }
     if !session.alive(at_ms) || user.disabled {
-        AccessStore.close_session(key)?
+        Store.close_session(key)?
         return .None
     }
-    if std.i64.saturating_sub(at_ms, session.seen_ms) >= TOUCH_MS { AccessStore.touch_session(key, at_ms)? }
+    if std.i64.saturating_sub(at_ms, session.seen_ms) >= TOUCH_MS { Store.touch_session(key, at_ms)? }
     .Some(session.user_id)
 }

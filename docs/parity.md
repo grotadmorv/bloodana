@@ -20,5 +20,6 @@ What Bloodana covers, checked against the Grafana documentation. A line is marke
 | Notification policies, grouping, repeat | Engine |
 | Silences, mute and active timings, inhibition | Engine, time zones as a fixed offset |
 | Contact points, message templates, rule groups, keep firing for | Not started |
-| Roles, teams, permissions | Not started |
+| Users, roles, teams, service accounts, folder and dashboard permissions, public links | Engine, one organization |
+| Custom roles, LDAP, OAuth | Not started |
 | Grafana dashboard import | Not started |

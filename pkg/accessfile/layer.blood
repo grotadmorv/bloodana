@@ -1,6 +1,6 @@
 namespace accessfile
 
-pub layer Disk(move dir: str): access.AccessStore needs { std.sys.Fs } fails { access.Refusal } {
+pub layer Disk(move dir: str): access.Store needs { std.sys.Fs } fails { access.Refusal } {
     let held: std.sync.Shared<std.sync.Mutex<access.State>> = hold(dir)?
 
     fn directory() -> access.Directory { std.sync.Shared.with_mutex(held, { state => state.directory.clone() }) }

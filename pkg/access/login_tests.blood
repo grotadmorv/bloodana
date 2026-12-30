@@ -9,7 +9,7 @@ priv fn typed(login: str, password: str, address: str) -> Credentials {
 
 priv fn wait(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.millis(ms)) }
 
-priv fn outcome(given: Credentials) -> str needs { AccessStore, std.sys.Clock, std.sys.Random } {
+priv fn outcome(given: Credentials) -> str needs { Store, std.sys.Clock, std.sys.Random } {
     let result = try sign_in(given)
     match result {
         .Ok(_) => "in"
@@ -17,7 +17,7 @@ priv fn outcome(given: Credentials) -> str needs { AccessStore, std.sys.Clock, s
     }
 }
 
-priv fn started() -> str needs { AccessStore, std.sys.Clock, std.sys.Random } fails { Refusal } {
+priv fn started() -> str needs { Store, std.sys.Clock, std.sys.Random } fails { Refusal } {
     let .Some(password) = first_start()? else { fail Refusal.Missing }
     password
 }
@@ -55,25 +55,25 @@ test "the password rules" {
 }
 
 test "the first start makes one administrator with a random password, once" {
-    provide { AccessStore.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
         let password = started()?
         assert password.len() == 32
         assert first_start()?.is_none()
         assert outcome(typed("admin", "admin", "1.1.1.1")) == WRONG
         assert outcome(typed("ADMIN", password, "1.1.1.1")) == "in"
-        let kept = AccessStore.directory()?.users[0].password_hash.clone()
+        let kept = Store.directory()?.users[0].password_hash.clone()
         assert !kept.contains(password)
     }
 }
 
 test "a session opens a visit, closes at sign out and changes at each login" {
-    provide { AccessStore.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
         let password = started()?
         let first = sign_in(typed("admin", password, "a"))?
         let seen = visit(first.session_id, "")?
         assert found(seen.user())?.login == "admin"
         assert seen.can(.Edit, .Server)
-        assert AccessStore.session(first.session_id)?.is_none()
+        assert Store.session(first.session_id)?.is_none()
         let second = sign_in(Credentials { previous_session: first.session_id.clone(), ..typed("admin", password, "a") })?
         assert second.session_id != first.session_id
         assert visit(first.session_id, "")?.actor == .Nobody
@@ -84,7 +84,7 @@ test "a session opens a visit, closes at sign out and changes at each login" {
 }
 
 test "a form needs the token of its own session" {
-    provide { AccessStore.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
         let password = started()?
         let one = sign_in(typed("admin", password, "a"))?
         let two = sign_in(typed("admin", password, "a"))?
@@ -100,7 +100,7 @@ test "a form needs the token of its own session" {
 }
 
 test "a session ends after seven idle days and after thirty days at most" {
-    provide { AccessStore.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
         let password = started()?
         let idle = sign_in(typed("admin", password, "a"))?
         wait(IDLE_MS - 1)
@@ -118,7 +118,7 @@ test "a session ends after seven idle days and after thirty days at most" {
 }
 
 test "five wrong passwords lock the name, known or not, the same way" {
-    provide { AccessStore.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
         let password = started()?
         for name in ["admin", "ghost"] {
             for _ in 0..MOST_TRIES_PER_USER { assert outcome(typed(name, "wrong", name)) == WRONG }
@@ -148,7 +148,7 @@ test "the throttle counts addresses, bounds its memory and limits parallel hashi
 }
 
 test "disabling or resetting a user ends his sessions" {
-    provide { AccessStore.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
         let password = started()?
         let boss = visit(sign_in(typed("admin", password, "a"))?.session_id, "")?.actor
         let id = add_member(boss, NewUser { login: "vic", name: "", email: "", role: .Viewer, password: "first password" })?
@@ -175,12 +175,12 @@ test "disabling or resetting a user ends his sessions" {
 }
 
 test "a service account token works until it expires and is stored hashed" {
-    provide { AccessStore.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
         let _ = first_start()?
         let boss = Actor.User { id: 1 }
         let account_id = administer(boss, .AddAccount { name: "robot", role: .Editor })?
         let token = issue_token(boss, account_id, "ci", .Some(MINUTE_MS))?
-        assert found(AccessStore.directory()?.account(account_id))?.tokens[0].hash == fingerprint(token)
+        assert found(Store.directory()?.account(account_id))?.tokens[0].hash == fingerprint(token)
         let seen = visit("", "Bearer $token")?
         assert seen.actor == .Account { id: account_id }
         assert seen.accepts_form("")
@@ -192,10 +192,10 @@ test "a service account token works until it expires and is stored hashed" {
 }
 
 test "a wrong token never falls back to the session or to the anonymous viewer" {
-    provide { AccessStore.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
         let password = started()?
         let open = sign_in(typed("admin", password, "a"))?
-        let settings = Settings { anonymous_viewer: true, ..AccessStore.directory()?.settings.clone() }
+        let settings = Settings { anonymous_viewer: true, ..Store.directory()?.settings.clone() }
         administer(.User { id: 1 }, .SetSettings { settings })?
         assert visit(open.session_id, "Bearer bld_no")?.actor == .Nobody
         assert visit("", "")?.actor == .Anonymous
@@ -212,11 +212,11 @@ test "sessions per user are bounded" {
 }
 
 test "a stale save is a conflict" {
-    provide { AccessStore.Memory } {
-        let directory = AccessStore.directory()?
+    provide { Store.Memory } {
+        let directory = Store.directory()?
         let newer = directory.clone()
         newer.version = 1
-        AccessStore.save(newer, 0)?
-        assert (try AccessStore.save(directory, 0)).err() == .Some(.Conflict)
+        Store.save(newer, 0)?
+        assert (try Store.save(directory, 0)).err() == .Some(.Conflict)
     }
 }

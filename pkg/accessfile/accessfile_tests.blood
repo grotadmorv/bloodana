@@ -6,12 +6,12 @@ priv fn given(password: str) -> access.Credentials {
     access.Credentials { login: "admin", password: password.clone(), address: "a", agent: "test", previous_session: "" }
 }
 
-priv fn started() -> str needs { access.AccessStore, std.sys.Clock, std.sys.Random } fails { access.Refusal } {
+priv fn started() -> str needs { access.Store, std.sys.Clock, std.sys.Random } fails { access.Refusal } {
     let .Some(password) = access.first_start()? else { fail access.Refusal.Missing }
     password
 }
 
-priv fn furnish() needs { access.AccessStore, std.sys.Clock, std.sys.Random } fails { access.Refusal } {
+priv fn furnish() needs { access.Store, std.sys.Clock, std.sys.Random } fails { access.Refusal } {
     let user = access.administer(BOSS, .AddUser { login: "vic", name: "V \"q\" é", email: "v@x", role: .Viewer, password_hash: "h" })?
     let team = access.administer(BOSS, .AddTeam { name: "ops", email: "" })?
     access.administer(BOSS, .SetMember { team_id: team, user_id: user, admin: true })?
@@ -41,13 +41,13 @@ test "everything survives a restart, in private files" {
             let password = started()?
             furnish()?
             session_id = access.sign_in(given(password))?.session_id
-            before = access.AccessStore.directory()?
+            before = access.Store.directory()?
         }
         provide { Disk(dir.clone()), std.sys.Clock.Live, std.sys.Random.Live } {
-            assert access.AccessStore.directory()? == before
+            assert access.Store.directory()? == before
             assert access.first_start()?.is_none()
             assert access.visit(session_id, "")?.actor == BOSS
-            assert access.AccessStore.sign_ins()?.len() == 1
+            assert access.Store.sign_ins()?.len() == 1
             access.sign_out(session_id)?
         }
         provide { Disk(dir.clone()), std.sys.Clock.Live, std.sys.Random.Live } {
@@ -103,11 +103,11 @@ test "a stale save is a conflict and changes nothing" {
         let temp = std.r#test.TempDir.with_prefix("access")?
         defer std.r#test.TempDir.close_quiet(move temp)
         provide { Disk(temp.path().clone()) } {
-            let directory = access.AccessStore.directory()?
+            let directory = access.Store.directory()?
             let newer = access.Directory { version: 1, ..directory.clone() }
-            access.AccessStore.save(newer, 0)?
-            assert (try access.AccessStore.save(directory, 0)).err() == .Some(.Conflict)
-            assert access.AccessStore.directory()?.version == 1
+            access.Store.save(newer, 0)?
+            assert (try access.Store.save(directory, 0)).err() == .Some(.Conflict)
+            assert access.Store.directory()?.version == 1
         }
     }
 }

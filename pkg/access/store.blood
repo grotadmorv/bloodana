@@ -1,6 +1,6 @@
 namespace access
 
-pub service AccessStore {
+pub service Store {
     fn directory() -> Directory fails { Refusal }
     fn save(directory: Directory, based_on: u64) fails { Refusal }
     fn open_session(session: Session) fails { Refusal }
@@ -49,7 +49,7 @@ pub fn State.close_sessions_of(mut state: State, user_id: u64) { state.sessions.
 
 pub fn State.note(mut state: State, event: Event) { remember(mut state.sign_ins, event.clone()) }
 
-pub layer AccessStore.Memory: AccessStore {
+pub layer Store.Memory: Store {
     let held: std.sync.Shared<std.sync.Mutex<State>> = std.sync.Shared.new_mutex<State>(State.new())
 
     fn directory() -> Directory { std.sync.Shared.with_mutex(held, { state => state.directory.clone() }) }

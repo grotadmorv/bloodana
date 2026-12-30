@@ -63,7 +63,8 @@ priv fn plot(id: u64, title: str, place: dashboard.Place, lines: [(str, str)], u
     let names: Vec<str> = ["A", "B", "C", "D"]
     let queries: Vec<source.Query> = []
     for i in 0..std.num.min(lines.len(), names.len()) { queries.push(query(names[i], lines[i].0, lines[i].1)) }
-    let style = display.Style { unit: unit.clone(), ..display.Style.plain() }
+    let decimals: Option<u8> = if unit == "percent" || unit == "celsius" { .Some(0) } else { .None }
+    let style = display.Style { unit: unit.clone(), decimals, ..display.Style.plain() }
     let panel = dashboard.Panel { queries, style, ..dashboard.Panel.new(id, title, .TimeSeries, place) }
     panel.options.insert("legend_values", "lastNotNull")
     panel

@@ -1,0 +1,122 @@
+namespace accessfile
+
+priv fn damaged(reason: str) -> access.Refusal { access.Refusal.Broken { reason: "damaged access file: $reason" } }
+
+pub fn decode_directory(bytes: [u8]) -> access.Directory fails { access.Refusal } {
+    let wire = std.json.decode_bytes<WireDirectory>(bytes) catch { _ => fail damaged("not the expected JSON") }
+    if wire.format != FORMAT { fail damaged("unknown format ${wire.format}") }
+    let users: Vec<access.User> = []
+    for user in wire.users { users.push(user_from_wire(user)?) }
+    let accounts: Vec<access.Account> = []
+    for account in wire.accounts { accounts.push(account_from_wire(account)?) }
+    let places: Vec<access.PlaceRules> = []
+    for place in wire.places { places.push(place_from_wire(place)?) }
+    let directory = access.Directory {
+        version: wire.version, next_id: wire.next_id, users, accounts, places
+        teams: [team_from_wire(team) for team in wire.teams]
+        links: [link_from_wire(link) for link in wire.links]
+        changes: [event_from_wire(event) for event in wire.changes]
+        settings: access.Settings {
+            organization: wire.organization.clone(), anonymous_viewer: wire.anonymous_viewer
+            strong_passwords: wire.strong_passwords
+        }
+    }
+    check_ids(directory)?
+    directory
+}
+
+priv fn check_ids(directory: access.Directory) fails { access.Refusal } {
+    let seen: Set<u64> = Set.new()
+    for user in directory.users { check_id(mut seen, user.id, directory.next_id)? }
+    for team in directory.teams { check_id(mut seen, team.id, directory.next_id)? }
+    for account in directory.accounts { check_id(mut seen, account.id, directory.next_id)? }
+    if directory.next_id >= std.i64.MAX.to_u64() || directory.version >= std.i64.MAX.to_u64() { fail damaged("a number is too large") }
+}
+
+priv fn check_id(mut seen: Set<u64>, id: u64, next_id: u64) fails { access.Refusal } {
+    if id >= next_id || seen.contains(id) { fail damaged("the identifier $id is not unique") }
+    let _ = seen.insert(id)
+}
+
+pub fn decode_sessions(bytes: [u8]) -> (Vec<access.Session>, Vec<access.Event>) fails { access.Refusal } {
+    let wire = std.json.decode_bytes<WireSessions>(bytes) catch { _ => fail damaged("not the expected JSON") }
+    if wire.format != FORMAT { fail damaged("unknown format ${wire.format}") }
+    ([session_from_wire(session) for session in wire.sessions], [event_from_wire(event) for event in wire.sign_ins])
+}
+
+priv fn role_from_wire(name: str) -> access.Role fails { access.Refusal } {
+    let .Some(role) = access.Role.from_name(name) else { fail damaged("unknown role") }
+    role
+}
+
+priv fn user_from_wire(user: WireUser) -> access.User fails { access.Refusal } {
+    access.User {
+        id: user.id, login: user.login.clone(), name: user.name.clone(), email: user.email.clone()
+        role: role_from_wire(user.role)?, server_admin: user.server_admin, disabled: user.disabled
+        password_hash: user.password_hash.clone(), created_ms: user.created_ms
+    }
+}
+
+priv fn team_from_wire(team: WireTeam) -> access.Team {
+    access.Team {
+        id: team.id, name: team.name.clone(), email: team.email.clone()
+        members: [access.Member { user_id: member.user_id, admin: member.admin } for member in team.members]
+    }
+}
+
+priv fn account_from_wire(account: WireAccount) -> access.Account fails { access.Refusal } {
+    access.Account {
+        id: account.id, name: account.name.clone(), role: role_from_wire(account.role)?, disabled: account.disabled
+        tokens: [token_from_wire(token) for token in account.tokens]
+    }
+}
+
+priv fn token_from_wire(token: WireToken) -> access.Token {
+    access.Token {
+        id: token.id, name: token.name.clone(), hash: token.hash.clone(), created_ms: token.created_ms
+        expires_ms: token.expires_ms
+    }
+}
+
+priv fn place_from_wire(held: WirePlace) -> access.PlaceRules fails { access.Refusal } {
+    let rules: Vec<access.Rule> = []
+    for rule in held.rules { rules.push(rule_from_wire(rule)?) }
+    let place = match held.kind {
+        "folder" => access.Place.Folder { uid: held.uid.clone() }
+        "dashboard" => access.Place.Dashboard { uid: held.uid.clone() }
+        "source" => access.Place.Source { uid: held.uid.clone() }
+        "account" => access.Place.Account { id: held.id }
+        _ => fail damaged("unknown place")
+    }
+    access.PlaceRules { place, rules }
+}
+
+priv fn rule_from_wire(rule: WireRule) -> access.Rule fails { access.Refusal } {
+    let .Some(level) = access.Level.from_name(rule.level) else { fail damaged("unknown level") }
+    let to = match rule.kind {
+        "role" => access.Grantee.Role { role: role_from_wire(rule.role)? }
+        "team" => access.Grantee.Team { id: rule.id }
+        "user" => access.Grantee.User { id: rule.id }
+        "account" => access.Grantee.Account { id: rule.id }
+        _ => fail damaged("unknown holder")
+    }
+    access.Rule { to, level }
+}
+
+priv fn link_from_wire(link: WireLink) -> access.PublicLink {
+    access.PublicLink {
+        dashboard_uid: link.dashboard_uid.clone(), token: link.token.clone(), paused: link.paused
+        picks_time: link.picks_time, shows_annotations: link.shows_annotations
+    }
+}
+
+priv fn event_from_wire(event: WireEvent) -> access.Event {
+    access.Event { at_ms: event.at_ms, actor: event.actor.clone(), what: event.what.clone(), about: event.about.clone() }
+}
+
+priv fn session_from_wire(session: WireSession) -> access.Session {
+    access.Session {
+        key: session.key.clone(), user_id: session.user_id, created_ms: session.created_ms, seen_ms: session.seen_ms
+        address: session.address.clone(), agent: session.agent.clone()
+    }
+}

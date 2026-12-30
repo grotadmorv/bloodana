@@ -1,0 +1,116 @@
+namespace dashboard
+
+impl Coded for str {
+    fn blank() -> str { "" }
+    fn code(x: str, mut coder: Coder) -> str fails { Unreadable } {
+        if coder.writes {
+            coder.value = .Str { value: x.clone() }
+            return x.clone()
+        }
+        coder.value.as_str() ?? fail Unreadable { reason: "a text is expected" }
+    }
+}
+
+impl Coded for bool {
+    fn blank() -> bool { false }
+    fn code(x: bool, mut coder: Coder) -> bool fails { Unreadable } {
+        if coder.writes {
+            coder.value = .Bool { value: x }
+            return x
+        }
+        coder.value.as_bool() ?? fail Unreadable { reason: "true or false is expected" }
+    }
+}
+
+impl Coded for i64 {
+    fn blank() -> i64 { 0 }
+    fn code(x: i64, mut coder: Coder) -> i64 fails { Unreadable } {
+        if coder.writes {
+            coder.value = std.json.Value.from_i64(x)
+            return x
+        }
+        coder.value.as_i64() ?? fail Unreadable { reason: "a whole number is expected" }
+    }
+}
+
+impl Coded for u64 {
+    fn blank() -> u64 { 0 }
+    fn code(x: u64, mut coder: Coder) -> u64 fails { Unreadable } {
+        if coder.writes {
+            coder.value = std.json.Value.from_u64(x)
+            return x
+        }
+        coder.value.as_u64() ?? fail Unreadable { reason: "a positive whole number is expected" }
+    }
+}
+
+impl Coded for u8 {
+    fn blank() -> u8 { 0 }
+    fn code(x: u8, mut coder: Coder) -> u8 fails { Unreadable } {
+        let wide = same(mut coder, x.to_u64())?
+        if wide > 255 { fail Unreadable { reason: "a number up to 255 is expected" } }
+        wide.to_u8()
+    }
+}
+
+impl Coded for f64 {
+    fn blank() -> f64 { 0.0 }
+    fn code(x: f64, mut coder: Coder) -> f64 fails { Unreadable } {
+        if coder.writes {
+            coder.value = if std.f64.is_finite(x) { std.json.Value.from_f64(x) } else { .Str { value: endless_name(x) } }
+            return x
+        }
+        if coder.value.as_str() is .Some(name) {
+            match name {
+                "nan" => return std.f64.NAN
+                "inf" => return std.f64.INFINITY
+                "-inf" => return -std.f64.INFINITY
+                _ => ()
+            }
+        }
+        coder.value.as_f64() ?? fail Unreadable { reason: "a number is expected" }
+    }
+}
+
+priv fn endless_name(x: f64) -> str { if std.f64.is_nan(x) { "nan" } else if x > 0.0 { "inf" } else { "-inf" } }
+
+impl<T: Coded + std.Clone> Coded for Option<T> {
+    fn blank() -> Option<T> { .None }
+    fn code(x: Option<T>, mut coder: Coder) -> Option<T> fails { Unreadable } {
+        if coder.writes {
+            if x is .Some(inside) { coder.value = to_value(inside) }
+            return .None
+        }
+        if coder.value.is_null() { return .None }
+        .Some(from_value(Coded.blank<T>(), take_value(mut coder))?)
+    }
+}
+
+impl<T: Coded + std.Clone> Coded for Vec<T> {
+    fn blank() -> Vec<T> { [] }
+    fn code(x: Vec<T>, mut coder: Coder) -> Vec<T> fails { Unreadable } {
+        if coder.writes {
+            let written = std.json.object()
+            for item in x { written.values.push(to_value(item)) }
+            coder.value = .List { items: written.values }
+            return []
+        }
+        let items = take_list(mut coder)?
+        let read: Vec<T> = []
+        for item in move items {
+            let at = read.len()
+            read.push(from_value(Coded.blank<T>(), move item) catch { Unreadable { reason } => fail Unreadable { reason: "$at: $reason" } })
+        }
+        read
+    }
+}
+
+impl Coded for Map<str, str> {
+    fn blank() -> Map<str, str> { Map.new() }
+    fn code(x: Map<str, str>, mut coder: Coder) -> Map<str, str> fails { Unreadable } {
+        let entries = named_texts(mut coder, [(entry.0.clone(), entry.1.clone()) for entry in x.entries()])?
+        let read: Map<str, str> = Map.new()
+        for entry in entries { read.insert(entry.0.clone(), entry.1.clone()) }
+        read
+    }
+}

@@ -1,0 +1,81 @@
+namespace dashboard
+
+impl Coded for display.Color {
+    fn blank() -> display.Color { .Green }
+    fn code(x: display.Color, mut coder: Coder) -> display.Color fails { Unreadable } { coder.one_of(x, display.Color.all())? }
+}
+
+impl Coded for display.ThresholdMode {
+    fn blank() -> display.ThresholdMode { .Absolute }
+    fn code(x: display.ThresholdMode, mut coder: Coder) -> display.ThresholdMode fails { Unreadable } { coder.one_of(x, [.Absolute, .Percentage])? }
+}
+
+impl Coded for display.Special {
+    fn blank() -> display.Special { .Null }
+    fn code(x: display.Special, mut coder: Coder) -> display.Special fails { Unreadable } { coder.one_of(x, [.Null, .NaN, .NullOrNaN, .True, .False, .Empty])? }
+}
+
+impl Coded for display.Step {
+    fn blank() -> display.Step { display.Step { start: 0.0, color: .Green } }
+    fn code(x: display.Step, mut coder: Coder) -> display.Step fails { Unreadable } {
+        display.Step {
+            start: coder.needed("start", x.start)?
+            color: coder.needed("color", x.color)?
+        }
+    }
+}
+
+impl Coded for display.Thresholds {
+    fn blank() -> display.Thresholds { display.Thresholds.none() }
+    fn code(x: display.Thresholds, mut coder: Coder) -> display.Thresholds fails { Unreadable } {
+        display.Thresholds {
+            mode: coder.field("mode", x.mode)?
+            base: coder.field("base", x.base)?
+            steps: coder.field("steps", x.steps)?
+        }
+    }
+}
+
+impl Coded for display.Match {
+    fn blank() -> display.Match { .Value { text: "" } }
+    fn code(x: display.Match, mut coder: Coder) -> display.Match fails { Unreadable } {
+        let all: Vec<display.Match> = [
+            .Value { text: "" }
+            .Range { low: .None, high: .None }
+            .Regex { expression: "" }
+            .Special { kind: .Null }
+        ]
+        match coder.variant(x, all)? {
+            .Value { text } => .Value { text: coder.needed("text", text)? }
+            .Range { low, high } => .Range { low: coder.needed("low", low)?, high: coder.needed("high", high)? }
+            .Regex { expression } => .Regex { expression: coder.needed("expression", expression)? }
+            .Special { kind } => .Special { kind: coder.needed("special", kind)? }
+        }
+    }
+}
+
+impl Coded for display.Mapping {
+    fn blank() -> display.Mapping { display.Mapping { when: .Value { text: "" }, text: .None, color: .None } }
+    fn code(x: display.Mapping, mut coder: Coder) -> display.Mapping fails { Unreadable } {
+        display.Mapping {
+            when: coder.needed("when", x.when)?
+            text: coder.field("text", x.text)?
+            color: coder.field("color", x.color)?
+        }
+    }
+}
+
+impl Coded for display.Style {
+    fn blank() -> display.Style { display.Style.plain() }
+    fn code(x: display.Style, mut coder: Coder) -> display.Style fails { Unreadable } {
+        display.Style {
+            unit: coder.field("unit", x.unit)?
+            decimals: coder.field("decimals", x.decimals)?
+            low: coder.field("low", x.low)?
+            high: coder.field("high", x.high)?
+            no_value: coder.field("no_value", x.no_value)?
+            thresholds: coder.field("thresholds", x.thresholds)?
+            mappings: coder.field("mappings", x.mappings)?
+        }
+    }
+}

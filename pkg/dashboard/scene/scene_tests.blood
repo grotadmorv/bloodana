@@ -1,0 +1,195 @@
+namespace dashboard
+
+priv const NOON: i64 = 1_700_049_600_000
+
+priv fn picked_of(name: str, values: [str]) -> Chosen {
+    let asked = asked_for(name, .Custom, "")
+    asked.multi = true
+    let choices = [Choice.plain(value) for value in values]
+    asked.choose(choices, .Some(values.to_vec()))
+}
+
+priv fn repeated(panel: Panel, name: str, direction: Direction, most_per_row: i64) -> Panel {
+    Panel { repeat: .Some(Repeat { variable: name.clone(), direction, most_per_row }), ..panel.clone() }
+}
+
+priv fn row_at(id: u64, y: i64) -> Panel { Panel.new(id, "row $$host", .Row, Place { x: 0, y, w: 24, h: 1 }) }
+
+priv fn placed(tiles: [Tile]) -> Vec<(str, i64, i64, i64)> {
+    [(tile.key.clone(), tile.panel.place.x, tile.panel.place.y, tile.panel.place.w) for tile in tiles]
+}
+
+priv fn laid_out(panels: [Panel], chosen: [Chosen]) -> Vec<Tile> {
+    let bindings = Bindings.empty()
+    for one in chosen { bindings.bind(one) }
+    lay_out(panels, chosen, bindings)
+}
+
+test "a panel repeats across and pushes what follows" {
+    let first = repeated(tile_at(1, 0, 0, 24, 4), "host", .Horizontal, 2)
+    first.title = "cpu $$host"
+    let tiles = laid_out([first, tile_at(2, 0, 4, 24, 3)], [picked_of("host", ["a", "b", "c"])])
+    assert placed(tiles) == [("1", 0, 0, 12), ("1-1", 12, 0, 12), ("1-2", 0, 4, 12), ("2", 0, 8, 24)]
+    assert [tile.panel.title.clone() for tile in tiles] == ["cpu a", "cpu b", "cpu c", "p2"]
+}
+
+test "a panel repeats downwards with its own width" {
+    let first = repeated(tile_at(1, 2, 0, 5, 4), "host", .Vertical, 0)
+    let tiles = laid_out([first, tile_at(2, 0, 4, 24, 1)], [picked_of("host", ["a", "b"])])
+    assert placed(tiles) == [("1", 2, 0, 5), ("1-1", 2, 4, 5), ("2", 0, 8, 24)]
+}
+
+test "a repeat without values shows the panel once" {
+    let first = repeated(tile_at(1, 0, 0, 6, 4), "host", .Horizontal, 4)
+    assert placed(laid_out([first.clone()], [])) == [("1", 0, 0, 6)]
+    assert placed(laid_out([first], [picked_of("host", [])])) == [("1", 0, 0, 6)]
+}
+
+test "a row repeats with its panels, and the inner repeat keeps the row's value" {
+    let row = repeated(row_at(1, 0), "host", .Horizontal, 1)
+    let inner = repeated(tile_at(2, 0, 1, 24, 4), "host", .Horizontal, 4)
+    let disks = repeated(tile_at(3, 0, 5, 24, 2), "disk", .Horizontal, 4)
+    disks.title = "$$host $$disk"
+    let last = row_at(4, 7)
+    let chosen = [picked_of("host", ["a", "b"]), picked_of("disk", ["x", "y"])]
+    let tiles = laid_out([row, inner, disks, last], chosen)
+    assert placed(tiles) == [
+        ("1", 0, 0, 24), ("2", 0, 1, 24), ("3", 0, 5, 12), ("3-1", 12, 5, 12)
+        ("1-r1", 0, 7, 24), ("2-r1", 0, 8, 24), ("3-r1", 0, 12, 12), ("3-r1-1", 12, 12, 12), ("4", 0, 14, 24)
+    ]
+    assert tiles[7].panel.title == "b y" && tiles[4].panel.title == "row b"
+}
+
+test "a closed row hides its panels" {
+    let row = row_at(1, 0)
+    row.collapsed = true
+    let tiles = laid_out([row, tile_at(2, 0, 1, 24, 4), row_at(3, 5), tile_at(4, 0, 6, 24, 4)], [])
+    assert placed(tiles) == [("1", 0, 0, 24), ("3", 0, 1, 24), ("4", 0, 2, 24)]
+}
+
+test "repeats are bounded" {
+    let names = ["v$i" for i in 0..900]
+    let chosen = picked_of("host", names)
+    assert laid_out([repeated(tile_at(1, 0, 0, 24, 500), "host", .Vertical, 1), tile_at(2, 0, 500, 1, 1)], [chosen]).len() == 500
+}
+
+test "panel time and shift" {
+    let range = window.TimeRange { from_ms: NOON - window.DAY, to_ms: NOON }
+    let panel = tile_at(1, 0, 0, 1, 1)
+    assert panel.time(range, true, NOON, 0) == PanelTime { range, note: "" }
+    panel.time_from = "1h"
+    assert panel.time(range, true, NOON, 0) == PanelTime { range: window.TimeRange { from_ms: NOON - window.HOUR, to_ms: NOON }, note: "Last 1h" }
+    assert panel.time(range, false, NOON, 0) == PanelTime { range, note: "" }
+    panel.time_shift = "1d"
+    let both = panel.time(range, true, NOON, 0)
+    assert both.range == window.TimeRange { from_ms: NOON - window.DAY - window.HOUR, to_ms: NOON - window.DAY }
+    assert both.note == "Last 1h, shifted by -1d"
+    panel.time_from = ""
+    panel.time_shift = "1d/d"
+    let whole = panel.time(range, true, NOON, 0).range
+    assert whole == window.TimeRange { from_ms: NOON - window.HOUR * 60, to_ms: NOON - window.HOUR * 12 - 1 }
+    panel.time_shift = "often"
+    assert panel.time(range, true, NOON, 0) == PanelTime { range, note: "the time shift often cannot be read" }
+}
+
+test "a day starts in the dashboard's time zone" {
+    let range = read_range("now/d", "now", NOON, 120)?
+    assert range.from_ms == NOON - 14 * window.HOUR && range.to_ms == NOON
+    assert read_range("0", "5", NOON, 120)? == window.TimeRange { from_ms: 0, to_ms: 5 }
+    let endless = "now"
+    for _ in 0..200_000 { endless.push("-99999w") }
+    assert (try read_range(endless, "now", NOON, 0)).is_err()
+}
+
+test "library panels keep their own place" {
+    let shared = Panel { library_uid: "cpu", title: "shared", ..tile_at(9, 0, 0, 3, 3) }
+    let used = Panel { library_uid: "cpu", ..tile_at(1, 5, 0, 6, 6) }
+    let lost = Panel { library_uid: "gone", ..tile_at(2, 0, 6, 6, 6) }
+    let panels = with_library([used, lost], [shared])
+    assert panels[0].id == 1 && panels[0].title == "shared" && panels[0].place.x == 5
+    assert panels[1].description == "the library panel gone does not exist"
+}
+
+test "hidden queries run only when needed and are not shown" {
+    let shown = source.Query.new("C", "", "")
+    shown.operation = .Some(.Math { formula: "$$A + 1" })
+    let used = source.Query.new("A", "p1", "up")
+    used.hidden = true
+    let unused = source.Query.new("B", "p1", "up")
+    unused.hidden = true
+    let queries = [used, unused, shown]
+    assert [query.ref_id.clone() for query in runnable(queries)] == ["A", "C"]
+    let answers: Vec<source.Answer> = [source.Answer { ref_id: ref_id.clone(), tables: [], failure: .None } for ref_id in ["A", "C"]]
+    assert [answer.ref_id.clone() for answer in shown_answers(queries, answers)] == ["C"]
+}
+
+test "overrides change the style in order" {
+    let panel = tile_at(1, 0, 0, 1, 1)
+    panel.style.unit = "short"
+    panel.overrides = [
+        change(.OfKind { kind: .Number }, "unit", "bytes"), change(.Like { pattern: "/^MEM/i" }, "unit", "percent")
+        change(.Named { name: "mem" }, "decimals", "3"), change(.FromQuery { ref_id: "B" }, "decimals", "1")
+        change(.Like { pattern: "(" }, "unit", "broken"), change(.Named { name: "mem" }, "threshold_steps", "blue, 80:red, x:red, 5:nope")
+        change(.Named { name: "mem" }, "threshold_mode", "percentage")
+        change(.Named { name: "mem" }, "mappings", encode([display.Mapping { when: .Value { text: "1" }, text: .Some("up"), color: .None }].to_vec()))
+    ]
+    let table = frame.Table.new("A", [])
+    let style = panel.style_for(table, frame.Field.new("mem", .Number, []))
+    assert style.unit == "percent" && style.decimals == .Some(3) && style.mappings.len() == 1
+    assert style.thresholds == display.Thresholds { mode: .Percentage, base: .Blue, steps: [display.Step { start: 80.0, color: .Red }] }
+    assert panel.style_for(table, frame.Field.new("cpu", .Number, [])).unit == "bytes"
+    assert panel.style_for(table, frame.Field.new("cpu", .Text, [])) == panel.style
+}
+
+priv fn change(when: FieldMatch, name: str, value: str) -> Override {
+    let settings: Map<str, str> = Map.new()
+    settings.insert(name.clone(), value.clone())
+    Override { when: when.clone(), settings }
+}
+
+test "links keep time and variables" {
+    let address = Address.parse("from=now-1h&to=now&var-host=a")
+    let plain = Link { title: "docs $$host", url: "https://x.org/$$host?a=1#top", tags: [], keeps_time: true, keeps_variables: true, new_tab: true }
+    let tagged = Link { title: "", url: "", tags: ["prod"], keeps_time: false, keeps_variables: true, new_tab: false }
+    let evil = Link { title: "", url: "java$$nope script", ..plain.clone() }
+    evil.url = " JavaScript:alert(1)"
+    let bindings = Bindings.empty()
+    bindings.bind(picked_of("host", ["a"]))
+    let board = Dashboard.new("home", "Home")
+    board.tags = ["prod", "x"]
+    let shortcuts = open_links([plain, tagged, evil], [board, Dashboard.new("other", "Other")], address, bindings)
+    assert shortcuts == [
+        Shortcut { title: "docs a", url: "https://x.org/a?a=1&from=now-1h&to=now&var-host=a#top", new_tab: true }
+        Shortcut { title: "Home", url: "/d/home?var-host=a", new_tab: false }
+    ]
+}
+
+test "only plain addresses are safe" {
+    let safe: Vec<str> = ["/d/a", "?a=b:c", "a/b:c", "http://x", "HTTPS://x", "mailto:a@b.c", "#x"]
+    for url in safe { assert is_safe_url(url) }
+    let unsafe_urls: Vec<str> = ["", "javascript:x", "data:text/html,x", "java\nscript:x", "vbscript:x"]
+    for url in unsafe_urls { assert !is_safe_url(url) }
+}
+
+test "a dashboard opens with its variables, time and tiles" {
+    provide { source.Gateway.Canned } {
+        let board = Dashboard.new("a", "Servers")
+        let host = asked_for("host", .Query, "hosts")
+        host.source_uid = "p1"
+        host.multi = true
+        host.includes_all = true
+        board.variables = [host]
+        let panel = repeated(tile_at(1, 0, 0, 24, 4), "host", .Horizontal, 4)
+        panel.queries = [source.Query.new("A", "", "up{host=~\"$$host\"}[$$__rate_interval]")]
+        board.panels = [panel]
+        let scene = board.open(Address.parse("from=now-1h"), [], NOON)
+        assert scene.range == window.TimeRange { from_ms: NOON - window.HOUR, to_ms: NOON } && scene.relative
+        assert scene.address.query() == "from=now-1h&to=now&var-host=%24__all"
+        assert scene.tiles.len() == 2 && scene.tile("1-1").is_some() && scene.tile("9").is_none()
+        let request = source.Request { range: scene.range, interval_ms: 15_000, max_points: 100 }
+        let queries = scene.queries_of(scene.tiles[1], known_sources(), request)
+        assert queries[0].source_uid == "p1" && queries[0].text == "up{host=~\"p1\\/hosts\\/2\"}[1m]"
+        let absolute = board.open(Address.parse("from=5&to=now-90x"), [], NOON)
+        assert absolute.range == window.TimeRange { from_ms: NOON - 6 * window.HOUR, to_ms: NOON }
+    }
+}

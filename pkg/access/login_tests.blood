@@ -1,0 +1,222 @@
+namespace access
+
+priv const MINUTE_MS: i64 = 60000
+priv const DAY_MS: i64 = 86400000
+
+priv fn typed(login: str, password: str, address: str) -> Credentials {
+    Credentials { login: login.clone(), password: password.clone(), address: address.clone(), agent: "test", previous_session: "" }
+}
+
+priv fn wait(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.millis(ms)) }
+
+priv fn outcome(given: Credentials) -> str needs { Store, std.sys.Clock, std.sys.Random } {
+    let result = try sign_in(given)
+    match result {
+        .Ok(_) => "in"
+        .Err(refusal) => refusal.message()
+    }
+}
+
+priv fn started() -> str needs { Store, std.sys.Clock, std.sys.Random } fails { Refusal } {
+    let .Some(password) = first_start()? else { fail Refusal.Missing }
+    password
+}
+
+priv const WRONG: str = "Invalid username or password"
+priv const LATER: str = "Too many attempts, try again in a few minutes"
+
+test "argon2id answers the RFC 9106 vector" {
+    let params = std.crypto.Argon2Params { mem_kib: 32, iterations: 3, parallelism: 4, variant: .Argon2id }
+    let tag = std.crypto.argon2(
+        Vec.filled<u8>(32, 1), Vec.filled<u8>(16, 2), Vec.filled<u8>(8, 3), Vec.filled<u8>(12, 4), params, 32
+    )?
+    assert std.enc.hex_str(tag) == "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659"
+}
+
+test "a password matches its own hash only" {
+    let salt = Vec.filled<u8>(SALT_BYTES, 7)
+    let hash = found(hash_password("correct horse", salt))?
+    assert password_matches("correct horse", hash)
+    assert !password_matches("correct horsf", hash)
+    assert found(hash_password("correct horse", Vec.filled<u8>(SALT_BYTES, 8)))? != hash
+    assert !password_matches("", decoy_hash())
+    for broken in ["", "::", "argon2id-19456-2-1::", "argon2id-19456-2-1:zz:zz", "plain:00:00"] {
+        assert !password_matches("", broken)
+    }
+}
+
+test "the password rules" {
+    assert password_problem("short", false).is_some()
+    assert password_problem("eight888", false).is_none()
+    assert password_problem(std.text.repeat("a", 257), false).is_some()
+    assert password_problem("Abcdefgh12!", true).is_some()
+    assert password_problem("Abcdefgh123!", true).is_none()
+    for weak in ["abcdefgh123!", "ABCDEFGH123!", "Abcdefghijk!", "Abcdefgh1234"] { assert password_problem(weak, true).is_some() }
+}
+
+test "the first start makes one administrator with a random password, once" {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+        let password = started()?
+        assert password.len() == 32
+        assert first_start()?.is_none()
+        assert outcome(typed("admin", "admin", "1.1.1.1")) == WRONG
+        assert outcome(typed("ADMIN", password, "1.1.1.1")) == "in"
+        let kept = Store.directory()?.users[0].password_hash.clone()
+        assert !kept.contains(password)
+    }
+}
+
+test "a session opens a visit, closes at sign out and changes at each login" {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+        let password = started()?
+        let first = sign_in(typed("admin", password, "a"))?
+        let seen = visit(first.session_id, "")?
+        assert found(seen.user())?.login == "admin"
+        assert seen.can(.Edit, .Server)
+        assert Store.session(first.session_id)?.is_none()
+        let second = sign_in(Credentials { previous_session: first.session_id.clone(), ..typed("admin", password, "a") })?
+        assert second.session_id != first.session_id
+        assert visit(first.session_id, "")?.actor == .Nobody
+        sign_out(second.session_id)?
+        assert visit(second.session_id, "")?.actor == .Nobody
+        for bad in ["", "x", std.text.repeat("0", 64)] { assert visit(bad, "")?.actor == .Nobody }
+    }
+}
+
+test "a form needs the token of its own session" {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+        let password = started()?
+        let one = sign_in(typed("admin", password, "a"))?
+        let two = sign_in(typed("admin", password, "a"))?
+        let seen = visit(one.session_id, "")?
+        assert seen.csrf == one.csrf
+        assert seen.accepts_form(one.csrf)
+        assert !seen.accepts_form(two.csrf)
+        assert !seen.accepts_form("")
+        assert !visit("", "")?.accepts_form("")
+        assert csrf_matches(one.session_id, one.csrf)
+        assert !csrf_matches("", csrf_token(""))
+    }
+}
+
+test "a session ends after seven idle days and after thirty days at most" {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+        let password = started()?
+        let idle = sign_in(typed("admin", password, "a"))?
+        wait(IDLE_MS - 1)
+        assert visit(idle.session_id, "")?.proof is .Session
+        wait(IDLE_MS)
+        assert visit(idle.session_id, "")?.proof is .Nothing
+        let busy = sign_in(typed("admin", password, "a"))?
+        for _ in 0..29 {
+            wait(DAY_MS)
+            assert visit(busy.session_id, "")?.proof is .Session
+        }
+        wait(DAY_MS)
+        assert visit(busy.session_id, "")?.proof is .Nothing
+    }
+}
+
+test "five wrong passwords lock the name, known or not, the same way" {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+        let password = started()?
+        for name in ["admin", "ghost"] {
+            for _ in 0..MOST_TRIES_PER_USER { assert outcome(typed(name, "wrong", name)) == WRONG }
+            assert outcome(typed(name, password, name)) == LATER
+        }
+        wait(WINDOW_MS)
+        assert outcome(typed("admin", password, "admin")) == "in"
+    }
+}
+
+test "the throttle counts addresses, bounds its memory and limits parallel hashing" {
+    let throttle = Throttle.new()
+    for i in 0..MOST_TRIES_PER_ADDRESS {
+        assert throttle.begin("user $i", "here", 0) is .Go
+        throttle.finish("user $i", "here", false)
+    }
+    assert throttle.begin("another", "here", 0) is .TooMany
+    assert throttle.begin("another", "elsewhere", 0) is .Go
+    let crowd = Throttle.new()
+    for i in 0..MOST_HASHING { assert crowd.begin("u$i", "a$i", 0) is .Go }
+    assert crowd.begin("late", "late", 0) is .Busy
+    crowd.finish("u0", "a0", true)
+    assert crowd.begin("late", "late", 0) is .Go
+    let full = Throttle.new()
+    for i in 0..MOST_WATCHED + 5 { count_try(mut full, "k$i", 0) }
+    assert full.tries.len() == MOST_WATCHED
+}
+
+test "disabling or resetting a user ends his sessions" {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+        let password = started()?
+        let boss = visit(sign_in(typed("admin", password, "a"))?.session_id, "")?.actor
+        let id = add_member(boss, NewUser { login: "vic", name: "", email: "", role: .Viewer, password: "first password" })?
+        let vic = sign_in(typed("vic", "first password", "a"))?
+        administer(boss, .SetDisabled { id, on: true })?
+        assert visit(vic.session_id, "")?.actor == .Nobody
+        assert outcome(typed("vic", "first password", "a")) == WRONG
+        administer(boss, .SetDisabled { id, on: false })?
+        assert visit(vic.session_id, "")?.actor == .Nobody
+        let again = sign_in(typed("vic", "first password", "a"))?
+        reset_password(boss, id, "second password")?
+        assert visit(again.session_id, "")?.actor == .Nobody
+        assert outcome(typed("vic", "first password", "a")) == WRONG
+        let mine = sign_in(typed("vic", "second password", "a"))?
+        let refused = try administer(.User { id }, .OwnPassword { password_hash: "x" })
+        assert refused.err() == .Some(.Denied)
+        let renewed = change_own_password(id, PasswordChange {
+            old: "second password", new: "third password", address: "a", agent: "test"
+        })?
+        assert visit(mine.session_id, "")?.actor == .Nobody
+        assert visit(renewed.session_id, "")?.actor == .User { id }
+        assert outcome(typed("vic", "third password", "a")) == "in"
+    }
+}
+
+test "a service account token works until it expires and is stored hashed" {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+        let _ = first_start()?
+        let boss = Actor.User { id: 1 }
+        let account_id = administer(boss, .AddAccount { name: "robot", role: .Editor })?
+        let token = issue_token(boss, account_id, "ci", .Some(MINUTE_MS))?
+        assert found(Store.directory()?.account(account_id))?.tokens[0].hash == fingerprint(token)
+        let seen = visit("", "Bearer $token")?
+        assert seen.actor == .Account { id: account_id }
+        assert seen.accepts_form("")
+        assert visit("", "Bearer ${token}0")?.actor == .Nobody
+        assert visit("", "Basic $token")?.actor == .Nobody
+        wait(MINUTE_MS)
+        assert visit("", "Bearer $token")?.actor == .Nobody
+    }
+}
+
+test "a wrong token never falls back to the session or to the anonymous viewer" {
+    provide { Store.Memory, std.sys.Clock.Test, std.sys.Random.Live } {
+        let password = started()?
+        let open = sign_in(typed("admin", password, "a"))?
+        let settings = Settings { anonymous_viewer: true, ..Store.directory()?.settings.clone() }
+        administer(.User { id: 1 }, .SetSettings { settings })?
+        assert visit(open.session_id, "Bearer bld_no")?.actor == .Nobody
+        assert visit("", "")?.actor == .Anonymous
+    }
+}
+
+test "sessions per user are bounded" {
+    let sessions: Vec<Session> = []
+    for i in 0..MOST_SESSIONS_EACH + 3 {
+        admit_session(mut sessions, Session { key: "$i", user_id: 1, created_ms: 0, seen_ms: 0, address: "", agent: "" })
+    }
+    assert sessions.len() == MOST_SESSIONS_EACH
+    assert sessions[0].key == "3"
+}
+
+test "a stale save is a conflict" {
+    provide { Store.Memory } {
+        let directory = Store.directory()?
+        let newer = directory.clone()
+        newer.version = 1
+        Store.save(newer, 0)?
+        assert (try Store.save(directory, 0)).err() == .Some(.Conflict)
+    }
+}

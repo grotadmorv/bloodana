@@ -1,0 +1,71 @@
+namespace dashboard
+
+priv const MOST_DECIMALS: u64 = 15
+priv const MOST_STEPS: u64 = 50
+
+pub fn Panel.settings_for(panel: Panel, table: frame.Table, field: frame.Field) -> Map<str, str> {
+    let settings: Map<str, str> = Map.new()
+    for rule in panel.overrides {
+        if !rule.when.covers(table, field) { continue }
+        for entry in rule.settings.entries() { settings.insert(entry.0.clone(), entry.1.clone()) }
+    }
+    settings
+}
+
+pub fn Panel.style_for(panel: Panel, table: frame.Table, field: frame.Field) -> display.Style {
+    restyled(panel.style, panel.settings_for(table, field))
+}
+
+pub fn FieldMatch.covers(when: FieldMatch, table: frame.Table, field: frame.Field) -> bool {
+    match when {
+        .Named { name } => field.name == name || field.title() == name
+        .Like { pattern } => {
+            let filter = parse_name_filter(pattern) catch { Invalid { .. } => return false }
+            accepts_name(filter, field.name) || accepts_name(filter, field.title())
+        }
+        .OfKind { kind } => field.kind == kind
+        .FromQuery { ref_id } => table.source == ref_id
+    }
+}
+
+pub fn restyled(base: display.Style, settings: Map<str, str>) -> display.Style {
+    let style = base.clone()
+    if settings.lookup("unit") is .Some(unit) { style.unit = unit.clone() }
+    if settings.lookup("no_value") is .Some(text) { style.no_value = text.clone() }
+    if settings.lookup("decimals") is .Some(text) { style.decimals = decimals_in(text) }
+    if settings.lookup("min") is .Some(text) { style.low = number_in(text) }
+    if settings.lookup("max") is .Some(text) { style.high = number_in(text) }
+    if settings.lookup("threshold_steps") is .Some(text) { put_steps(mut style.thresholds, text) }
+    if settings.lookup("threshold_mode") is .Some(mode) {
+        style.thresholds.mode = if mode == "percentage" { .Percentage } else { .Absolute }
+    }
+    if settings.lookup("mappings") is .Some(text) {
+        style.mappings = decode<Vec<display.Mapping>>(text, 100_000) catch { Unreadable { .. } => base.mappings.clone() }
+    }
+    style
+}
+
+priv fn decimals_in(text: str) -> Option<u8> {
+    let count = std.num.parse_u64(text.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    .Some(std.num.min(count, MOST_DECIMALS).to_u8())
+}
+
+priv fn number_in(text: str) -> Option<f64> {
+    let value = std.num.parse_f64(text.trim()) catch { std.Malformed { .. } => return .None }
+    if std.f64.is_finite(value) { .Some(value) } else { .None }
+}
+
+priv fn put_steps(mut thresholds: display.Thresholds, text: str) {
+    thresholds.steps = []
+    for part in text.split(",") {
+        if thresholds.steps.len() == MOST_STEPS { break }
+        let at = part.find(":") ?? part.len()
+        let name = if at < part.len() { part[at + 1..part.len()].trim() } else { part.trim() }
+        let .Some(color) = display.Color.from_name(name) else { continue }
+        if at == part.len() {
+            thresholds.base = color
+        } else if number_in(part[0..at]) is .Some(start) {
+            thresholds.steps.push(display.Step { start, color })
+        }
+    }
+}

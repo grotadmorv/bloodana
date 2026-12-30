@@ -1,0 +1,145 @@
+namespace filestore
+
+priv const LAST_NOTE: u64 = 999_999_999_999
+priv const MOST_SNAPSHOTS: u64 = 1_000
+
+pub layer Store.Files(dir: str, provisioning: str, kept: u64): dashboard.Store needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    let history: History = history_in(dir, kept)
+    let state: std.sync.Shared<std.sync.Mutex<dashboard.Shelf>> = open_shelf(dir, history, provisioning)?
+
+    fn dashboards() -> Vec<dashboard.Dashboard> fails { dashboard.StoreFailure } { std.sync.Shared.with_mutex(state, { shelf => shelf.dashboards.clone() }) }
+
+    fn dashboard(uid: str) -> dashboard.Dashboard fails { dashboard.StoreFailure } { std.sync.Shared.with_mutex(state, { shelf => shelf.dashboard(uid)? }) }
+
+    fn save(board: dashboard.Dashboard, based_on: u64) -> dashboard.Dashboard fails { dashboard.StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut shelf =>
+            let next = shelf.plan_save(board, based_on)?
+            add_version(history, next)?
+            shelf.put_dashboard(next)
+            prune_versions(history, next.uid)
+            next
+        })
+    }
+
+    fn delete(uid: str) fails { dashboard.StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut shelf =>
+            shelf.plan_delete(uid)?
+            remove_history(history, uid)?
+            shelf.drop_dashboard(uid)
+        })
+    }
+
+    fn versions(uid: str) -> Vec<dashboard.Dashboard> fails { dashboard.StoreFailure } {
+        std.sync.Shared.with_mutex(state, { shelf =>
+            let current = shelf.dashboard(uid)?
+            if shelf.fixed.contains(uid) { [current] } else { read_versions(history, uid)? }
+        })
+    }
+
+    fn folders() -> Vec<dashboard.Folder> fails { dashboard.StoreFailure } { std.sync.Shared.with_mutex(state, { shelf => shelf.folders.clone() }) }
+
+    fn save_folder(folder: dashboard.Folder) fails { dashboard.StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut shelf =>
+            shelf.plan_folder(folder)?
+            write_record(record_path("$dir/folders", folder.uid), folder, MOST_RECORD_BYTES)?
+            shelf.put_folder(folder)
+        })
+    }
+
+    fn delete_folder(uid: str) fails { dashboard.StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut shelf =>
+            shelf.plan_delete_folder(uid)?
+            remove_all(record_path("$dir/folders", uid))?
+            shelf.drop_folder(uid)
+        })
+    }
+
+    fn library_panels() -> Vec<dashboard.Panel> fails { dashboard.StoreFailure } { std.sync.Shared.with_mutex(state, { shelf => shelf.library.clone() }) }
+
+    fn save_library_panel(panel: dashboard.Panel) fails { dashboard.StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut shelf =>
+            shelf.plan_library_panel(panel)?
+            write_record(record_path("$dir/library", panel.library_uid), panel, MOST_RECORD_BYTES)?
+            shelf.put_library_panel(panel)
+        })
+    }
+
+    fn playlists() -> Vec<dashboard.Playlist> fails { dashboard.StoreFailure } { std.sync.Shared.with_mutex(state, { shelf => shelf.playlists.clone() }) }
+
+    fn save_playlist(playlist: dashboard.Playlist) fails { dashboard.StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut shelf =>
+            shelf.plan_playlist(playlist)?
+            write_record(record_path("$dir/playlists", playlist.uid), playlist, MOST_RECORD_BYTES)?
+            shelf.put_playlist(playlist)
+        })
+    }
+
+    fn snapshot(key: str) -> dashboard.Snapshot fails { dashboard.StoreFailure } {
+        if !dashboard.is_safe_uid(key) { fail dashboard.StoreFailure.Missing { uid: key.clone() } }
+        let path = record_path("$dir/snapshots", key)
+        let known = std.sys.Fs.exists(path) catch { std.sys.IoError { kind, .. } => fail broken(path, kind.message()) }
+        if !known { fail dashboard.StoreFailure.Missing { uid: key.clone() } }
+        let snapshot = read_record<dashboard.Snapshot>(path, MOST_SNAPSHOT_BYTES)?
+        snapshot.check()?
+        snapshot
+    }
+
+    fn save_snapshot(snapshot: dashboard.Snapshot) fails { dashboard.StoreFailure } {
+        snapshot.check()?
+        let names = record_names("$dir/snapshots")?
+        if names.len() >= MOST_SNAPSHOTS && !names.contains(snapshot.key) {
+            fail dashboard.StoreFailure.Refused { reason: "there are already $MOST_SNAPSHOTS snapshots" }
+        }
+        write_record(record_path("$dir/snapshots", snapshot.key), snapshot, MOST_SNAPSHOT_BYTES)?
+    }
+
+    fn annotations(range: window.TimeRange) -> Vec<dashboard.Annotation> fails { dashboard.StoreFailure } {
+        std.sync.Shared.with_mutex(state, { shelf => shelf.annotations_in(range) })
+    }
+
+    fn save_annotation(annotation: dashboard.Annotation) -> u64 fails { dashboard.StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut shelf =>
+            let next = shelf.plan_annotation(annotation)?
+            write_record(note_path(dir, next.id), next, MOST_RECORD_BYTES)?
+            if shelf.put_annotation(next) is .Some(oldest) { remove_all(note_path(dir, oldest))? }
+            next.id
+        })
+    }
+
+    fn delete_annotation(id: u64) fails { dashboard.StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut shelf =>
+            shelf.plan_delete_annotation(id)?
+            remove_all(note_path(dir, id))?
+            shelf.drop_annotation(id)
+        })
+    }
+}
+
+priv fn history_in(dir: str, kept: u64) -> History { History { dir: "$dir/dashboards", kept } }
+
+priv fn open_shelf(root: str, history: History, provisioning: str) -> std.sync.Shared<std.sync.Mutex<dashboard.Shelf>>
+    needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    std.sync.Shared.new_mutex<dashboard.Shelf>(load_shelf(root, history, provisioning)?)
+}
+
+priv fn load_shelf(root: str, history: History, provisioning: str) -> dashboard.Shelf needs { std.sys.Fs } fails { dashboard.StoreFailure } {
+    for name in ["dashboards", "folders", "library", "playlists", "snapshots", "annotations"] { make_dir("$root/$name")? }
+    let shelf = dashboard.Shelf.empty()
+    for pair in read_folder<dashboard.Folder>("$root/folders")? { shelf.put_folder(named_as(pair.0, pair.1.uid, pair.1)?) }
+    for pair in read_folder<dashboard.Panel>("$root/library")? { shelf.put_library_panel(named_as(pair.0, pair.1.library_uid, pair.1)?) }
+    for pair in read_folder<dashboard.Playlist>("$root/playlists")? { shelf.put_playlist(named_as(pair.0, pair.1.uid, pair.1)?) }
+    for pair in read_folder<dashboard.Annotation>("$root/annotations")? {
+        if pair.1.id > LAST_NOTE { fail broken(pair.0, "the annotation number is too large") }
+        shelf.annotations.push(named_as(pair.0, "${pair.1.id}", pair.1)?)
+    }
+    shelf.dashboards = load_boards(history)?
+    provision(mut shelf, provisioning)?
+    shelf
+}
+
+priv fn named_as<T: std.Clone>(name: str, own: str, record: T) -> T fails { dashboard.StoreFailure } {
+    if name != own { fail broken(name, "the content belongs to $own") }
+    record.clone()
+}
+
+priv fn note_path(root: str, id: u64) -> str { record_path("$root/annotations", "$id") }

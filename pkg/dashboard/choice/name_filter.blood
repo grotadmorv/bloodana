@@ -1,0 +1,69 @@
+namespace dashboard
+
+priv struct NameFilter {
+    matcher: Option<pattern.Pattern>
+    everywhere: bool
+}
+
+priv fn parse_name_filter(text: str) -> NameFilter fails { Invalid } {
+    if text.is_empty() { return NameFilter { matcher: .None, everywhere: false } }
+    let (body, flags) = split_flags(text)
+    let written = if flags.contains("i") { "(?i)$body" } else { body.clone() }
+    let matcher = pattern.Pattern.compile(written) catch {
+        pattern.Invalid { reason } => fail Invalid { reason: "the regex $text is broken: $reason" }
+    }
+    NameFilter { matcher: .Some(matcher), everywhere: flags.contains("g") }
+}
+
+priv fn split_flags(text: str) -> (str, str) {
+    if text.len() < 2 || !text.starts_with("/") { return (text.clone(), "") }
+    let end = text.len() - 1
+    while end > 0 && std.text.is_ascii_lower(text.byte(end)) { end -= 1 }
+    if end == 0 || text.byte(end) != 47 { return (text.clone(), "") }
+    (text[1..end].clone(), text[end + 1..text.len()].clone())
+}
+
+priv fn accepts_name(filter: NameFilter, name: str) -> bool {
+    let .Some(matcher) = filter.matcher else { return true }
+    matcher.is_match(name)
+}
+
+priv fn NameFilter.read(filter: NameFilter, name: str) -> Option<Choice> {
+    let .Some(matcher) = filter.matcher else { return .Some(Choice.plain(name)) }
+    let .Some(groups) = matcher.groups(name) else { return .None }
+    let (text, value) = named_parts(matcher, name, groups[0], filter.everywhere)
+    if text is .Some(shown) { return .Some(Choice { text: shown.clone(), value: value ?? shown.clone() }) }
+    if value is .Some(only) { return .Some(Choice.plain(only)) }
+    .Some(Choice.plain(if groups.len() > 1 { groups[1] } else { groups[0] }))
+}
+
+priv fn named_parts(matcher: pattern.Pattern, name: str, first: str, everywhere: bool) -> (Option<str>, Option<str>) {
+    let text = matcher.named(name, "text")
+    let value = matcher.named(name, "value")
+    if !everywhere { return (text, value) }
+    let rest = name.clone()
+    let found = first.clone()
+    while !found.is_empty() && (text.is_none() || value.is_none()) {
+        let at = rest.find(found) ?? rest.len()
+        if at == rest.len() { break }
+        rest = rest[at + found.len()..rest.len()].clone()
+        let .Some(groups) = matcher.groups(rest) else { break }
+        found = groups[0].clone()
+        if text.is_none() { text = matcher.named(rest, "text") }
+        if value.is_none() { value = matcher.named(rest, "value") }
+    }
+    (text, value)
+}
+
+priv fn filtered(names: [str], pattern_text: str) -> Vec<Choice> fails { Invalid } {
+    let filter = parse_name_filter(pattern_text)?
+    let seen: Set<str> = Set.new()
+    let choices: Vec<Choice> = []
+    for name in names {
+        if choices.len() == MOST_CHOICES { break }
+        let .Some(choice) = filter.read(name) else { continue }
+        if choice.value.is_empty() || !seen.insert(choice.value.clone()) { continue }
+        choices.push(choice)
+    }
+    choices
+}

@@ -1,0 +1,54 @@
+namespace access
+
+pub const MOST_EVENTS: u64 = 500
+
+priv fn make_room<T: Clone>(mut kept: Vec<T>, most: u64) {
+    if kept.len() >= most { kept = kept.slice(kept.len() - most + 1, kept.len()) }
+}
+
+priv fn remember(mut events: Vec<Event>, move event: Event) {
+    make_room(mut events, MOST_EVENTS)
+    events.push(event)
+}
+
+priv fn actor_name(directory: Directory, actor: Actor) -> str {
+    match actor {
+        .User { id } => if directory.user(id) is .Some(user) { user.login.clone() } else { "user $id" }
+        .Account { id } => if directory.account(id) is .Some(account) { "service account ${account.name}" } else { "service account $id" }
+        .Anonymous => "anonymous"
+        .Link { .. } => "public link"
+        .Nobody => "nobody"
+    }
+}
+
+priv fn subject(change: Change, id: u64) -> str {
+    match change {
+        .AddUser { login, .. } => "user $id $login"
+        .EditUser { login, .. } => "user $id $login"
+        .SetRole { role, .. } => "user $id to ${role.name()}"
+        .SetServerAdmin { on, .. } | .SetDisabled { on, .. } => if on { "user $id, on" } else { "user $id, off" }
+        .SetPassword { .. } | .OwnPassword { .. } | .RemoveUser { .. } => "user $id"
+        .AddTeam { name, .. } | .EditTeam { name, .. } => "team $id $name"
+        .RemoveTeam { .. } => "team $id"
+        .SetMember { team_id, admin, .. } => if admin { "team $team_id, user $id as administrator" } else { "team $team_id, user $id" }
+        .DropMember { team_id, .. } => "team $team_id, user $id"
+        .AddAccount { name, .. } => "service account $id $name"
+        .EditAccount { name, role, .. } => "service account $id $name, ${role.name()}"
+        .RemoveAccount { .. } => "service account $id"
+        .AddToken { account_id, name, .. } => "service account $account_id, token $name"
+        .RemoveToken { account_id, .. } => "service account $account_id, token $id"
+        .SetRules { target, .. } | .ResetRules { target } | .Created { target } | .Forget { target } => target_name(target)
+        .Share { target, .. } | .EditLink { target, .. } | .Unshare { target } => target_name(target)
+        .SetSettings { .. } => "organization"
+    }
+}
+
+priv fn target_name(target: Target) -> str {
+    match target {
+        .Folder { uid, .. } => "folder $uid"
+        .Dashboard { uid, .. } => "dashboard $uid"
+        .Source { uid } => "data source $uid"
+        .Account { id } => "service account $id"
+        _ => "other"
+    }
+}

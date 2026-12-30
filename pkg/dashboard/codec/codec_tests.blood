@@ -1,0 +1,211 @@
+namespace dashboard
+
+priv const ROOM: u64 = 1_000_000
+
+priv fn again<T: Coded + std.Clone>(x: T) -> T fails { Unreadable } { decode<T>(encode(x), ROOM)? }
+
+priv fn refusal<T: Coded + std.Clone>(text: str) -> str {
+    let _ = decode<T>(text, ROOM) catch { Unreadable { reason } => return reason.clone() }
+    "accepted"
+}
+
+priv fn every_transform() -> Vec<transform.Transform> {
+    [
+        .Calculate { calculation: transform.Calculated { mode: .ReduceRow { fields: ["a"], calculation: .Percentile { rank: 95 } }, alias: "x", replace: true } }
+        .Calculate { calculation: transform.Calculated { mode: .Binary { left: .Field { name: "a" }, operation: .Divide, right: .Constant { value: 2.5 } }, alias: "", replace: false } }
+        .Calculate { calculation: transform.Calculated { mode: .Unary { field: "a", operation: .Ln }, alias: "", replace: false } }
+        .Calculate { calculation: transform.Calculated { mode: .Cumulative { field: "a", calculation: .Mean }, alias: "", replace: false } }
+        .Calculate { calculation: transform.Calculated { mode: .Window { field: "a", calculation: .StdDev, size: 5, alignment: .Centered }, alias: "", replace: false } }
+        .Calculate { calculation: transform.Calculated { mode: .RowIndex { percentile: true }, alias: "", replace: false } }
+        .Concatenate
+        .Convert { field: "a", kind: .Time }
+        .ExtractFields { field: "a", keep: true }
+        .FilterBySource { pattern: "A|B" }
+        .FilterByValue {
+            conditions: [
+                transform.RowCondition { field: "a", test_is: .IsNull }
+                transform.RowCondition { field: "a", test_is: .Between { low: -1.5, high: 1e300 } }
+                transform.RowCondition { field: "b", test_is: .Contains { value: "é\"\\\n" } }
+            ]
+            all: true
+            exclude: true
+        }
+        .FilterFields { pattern: "", names: ["a", "b"] }
+        .GroupBy { keys: ["a"], aggregates: [transform.Aggregate { field: "b", calculations: [.Last, .Total] }] }
+        .GroupToMatrix { column: "a", row: "b", cell: "c" }
+        .Histogram { size: .Some(0.1), offset: 0.0, combine: true }
+        .Histogram { size: .None, offset: 1.0, combine: false }
+        .JoinByField { field: "Time", mode: .Inner }
+        .LabelsToFields { mode: .Rows, value_label: "app" }
+        .Limit { rows: std.u64.MAX }
+        .Merge
+        .Organize { order: ["b"], hidden: ["a"], renames: [transform.Rename { field: "b", to: "c" }] }
+        .PartitionByValues { keys: ["a"] }
+        .Reduce { calculations: [.Min, .Max], keep_shape: true }
+        .RenameByRegex { pattern: "(.*)", template: "$1" }
+        .RowsToFields { name: "a", value: "b" }
+        .SeriesToRows
+        .SortBy { key: transform.SortKey { field: "a", descending: true } }
+        .Transpose
+        .Trendline { degree: 2, points: 50 }
+    ]
+}
+
+priv fn every_operation() -> Vec<expression.Operation> {
+    [
+        .Math { formula: "$$A * 2" }
+        .Reduce { input: "A", reducer: .Median, mode: .ReplaceNonNumeric { value: -1.0 } }
+        .Reduce { input: "A", reducer: .Last, mode: .DropNonNumeric }
+        .Resample { input: "A", step_ms: 1_000, down: .Mean, up: .Backfill }
+        .Threshold { input: "A", condition: .Outside { low: 1.0, high: 2.0 } }
+        .Threshold { input: "A", condition: .Above { limit: 1.0 } }
+    ]
+}
+
+priv fn full_panel() -> Panel {
+    let panel = Panel.new(7, "CPU $$host", .StateTimeline, Place { x: 3, y: 4, w: 9, h: 5 })
+    panel.description = "load"
+    for operation in every_operation() {
+        let query = source.Query.new("Q${panel.queries.len()}", "prom", "up")
+        query.operation = .Some(operation.clone())
+        query.format = .Logs
+        query.options.insert("step", "15s")
+        query.hidden = true
+        panel.queries.push(query)
+    }
+    panel.transforms = every_transform()
+    panel.style = display.Style {
+        unit: "bytes", decimals: .Some(2), low: .Some(0.0), high: .None, no_value: "none"
+        thresholds: display.Thresholds { mode: .Percentage, base: .Blue, steps: [display.Step { start: 80.0, color: .Red }] }
+        mappings: [
+            display.Mapping { when: .Value { text: "1" }, text: .Some("up"), color: .Some(.Green) }
+            display.Mapping { when: .Range { low: .None, high: .Some(3.0) }, text: .None, color: .None }
+            display.Mapping { when: .Regex { expression: "a.*" }, text: .Some("$1"), color: .None }
+            display.Mapping { when: .Special { kind: .NullOrNaN }, text: .Some("n/a"), color: .Some(.Gray) }
+        ]
+    }
+    panel.overrides = [
+        Override { when: .Named { name: "a" }, settings: Map.new() }
+        Override { when: .Like { pattern: "a" }, settings: Map.new() }
+        Override { when: .OfKind { kind: .Truth }, settings: Map.new() }
+        Override { when: .FromQuery { ref_id: "A" }, settings: panel.queries[0].options.clone() }
+    ]
+    panel.options.insert("legend", "right")
+    panel.options.insert("", "empty name")
+    panel.links = [full_link()]
+    panel.repeat = .Some(Repeat { variable: "host", direction: .Vertical, most_per_row: 3 })
+    panel.library_uid = "lib"
+    panel.time_from = "1h"
+    panel.time_shift = "1d"
+    panel.transparent = true
+    panel
+}
+
+priv fn full_link() -> Link {
+    Link { title: "docs", url: "https://example.com", tags: ["a"], keeps_time: true, keeps_variables: true, new_tab: true }
+}
+
+priv fn full_dashboard() -> Dashboard {
+    let board = Dashboard.new("home", "Home")
+    board.description = "all"
+    board.folder_uid = "ops"
+    board.tags = ["prod", "été"]
+    board.refresh_ms = 5_000
+    board.offset_minutes = -120
+    board.variables = [
+        Variable {
+            name: "host", label: "Host", kind: .Query, source_uid: "prom", text: "label_values(host)", pattern: "/a/", sort: .NumberDescending
+            multi: true, includes_all: true, all_value: ".*", current: ["a", "b"], hide: .Label
+        }
+    ]
+    board.panels = [full_panel(), Panel.new(8, "", .Row, Place { x: 0, y: 9, w: 24, h: 1 })]
+    board.annotations = [AnnotationQuery { name: "deploys", enabled: false, color: .Purple, query: source.Query.new("A", "loki", "x") }]
+    board.links = [full_link()]
+    board.editable = false
+    board.version = 12
+    board.updated_ms = 1_700_000_000_000
+    board.updated_by = "ada"
+    board.message = "first"
+    board
+}
+
+test "a dashboard survives a round trip" {
+    assert again(full_dashboard())? == full_dashboard()
+    assert again(Dashboard.new("a", "b"))? == Dashboard.new("a", "b")
+}
+
+test "every transform and operation survives a round trip" {
+    for one in every_transform() { assert again(one)? == one }
+    for one in every_operation() { assert again(one)? == one }
+}
+
+test "every name survives a round trip" {
+    for one in Visual.all() { assert again(one)? == one }
+    for one in display.Color.all() { assert again(one)? == one }
+    for one in frame.Calculation.all() { assert again(one)? == one }
+    for one in expression.Reducer.all() { assert again(one)? == one }
+    let kinds: Vec<VariableKind> = [.Query, .Custom, .TextBox, .Constant, .Datasource, .Interval, .AdHoc, .Switch]
+    for one in kinds { assert again(one)? == one }
+}
+
+test "a snapshot keeps every cell" {
+    let labels = frame.Labels.from_pairs([("app", "web"), ("", "x")])
+    let field = frame.Field.new("Value", .Number, [.Null, .Number { value: 0.1 }, .Text { value: "nan" }, .Truth { value: true }, .Time { ms: -5 }])
+    field.labels = labels
+    field.cells.push(.Number { value: std.f64.INFINITY })
+    field.cells.push(.Number { value: -std.f64.INFINITY })
+    let table = frame.Table { source: "A", name: "t", fields: [field] }
+    let snapshot = Snapshot { key: "k", dashboard: full_dashboard(), answers: [PanelAnswers { panel_id: 7, tables: [table] }], created_ms: 5, expires_ms: .Some(6) }
+    assert again(snapshot)? == snapshot
+    let odd = again(frame.Cell.Number { value: std.f64.NAN })?
+    assert odd is .Number { value } && std.f64.is_nan(value)
+}
+
+test "the other records survive a round trip" {
+    let folder = Folder { uid: "a", title: "A", parent_uid: "b" }
+    let playlist = Playlist { uid: "p", name: "P", every_ms: 1_000, dashboards: ["a"], tags: ["t"] }
+    let note = Annotation { id: 3, dashboard_uid: "a", panel_id: .Some(2), from_ms: 1, to_ms: 2, text: "x", tags: ["t"], author: "ada" }
+    assert again(folder)? == folder
+    assert again(playlist)? == playlist
+    assert again(note)? == note
+}
+
+test "the written form is stable" {
+    let panel = Panel.new(1, "t", .Stat, Place { x: 0, y: 0, w: 4, h: 2 })
+    assert encode(panel.place) == r#"{"x":0,"y":0,"w":4,"h":2}"#
+    assert encode(panel.visual) == r#""Stat""#
+    assert encode(expression.Condition.Above { limit: 1.5 }) == r#"{"kind":"Above","limit":1.5}"#
+    assert encode(transform.Transform.Merge) == r#"{"kind":"Merge"}"#
+}
+
+test "a short dashboard takes the defaults" {
+    let board = decode<Dashboard>(r#"{"uid":"a","title":"A","panels":[{"id":1,"visual":"Stat","place":{"w":6}}]}"#, ROOM)?
+    assert board.from == "now-6h" && board.editable
+    assert board.panels[0].place == Place { x: 0, y: 0, w: 6, h: 8 }
+}
+
+test "unreadable text is refused with the place of the problem" {
+    assert refusal<Dashboard>("") != "accepted"
+    assert refusal<Dashboard>("[]") == "uid is missing"
+    assert refusal<Dashboard>(r#"{"uid":"a"}"#) == "title is missing"
+    assert refusal<Dashboard>(r#"{"uid":"a","title":"A","color":1}"#) == "color is unknown or given twice"
+    assert refusal<Dashboard>(r#"{"uid":"a","title":"A","uid":"b"}"#) == "uid is unknown or given twice"
+    assert refusal<Dashboard>(r#"{"uid":1,"title":"A"}"#) == "uid: a text is expected"
+    assert refusal<Dashboard>(r#"{"uid":"a","title":"A","panels":[{"id":1,"visual":"Hologram"}]}"#) == "panels: 0: visual: Hologram is not known here"
+    assert refusal<Place>(r#"{"x":1.5}"#) == "x: a whole number is expected"
+    assert refusal<Place>(r#"{"x":99999999999999999999}"#) == "x: a whole number is expected"
+    assert refusal<display.Style>(r#"{"decimals":300}"#) == "decimals: a number up to 255 is expected"
+    assert refusal<transform.Transform>(r#"{"kind":"Limit"}"#) == "rows is missing"
+    assert refusal<transform.Transform>(r#"{"kind":"Merge","rows":1}"#) == "rows is unknown or given twice"
+}
+
+test "oversized text is refused" {
+    assert (try decode<Folder>(r#"{"uid":"a","title":"A"}"#, 5)).is_err()
+    let deep = ""
+    for _ in 0..200 { deep.push("[") }
+    assert refusal<Dashboard>(deep) != "accepted"
+    let long = "["
+    for _ in 0..100_001 { long.push("1,") }
+    long.push("1]")
+    assert refusal<Vec<u64>>(long) == "a list holds more than 100000 items"
+}

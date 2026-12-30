@@ -1,0 +1,211 @@
+namespace widget
+
+priv const LONGEST_HTML: u64 = 400_000
+priv const DEEPEST_HTML: u64 = 60
+
+priv const KEPT_TAGS: [str; 58] = [
+    "a", "abbr", "b", "blockquote", "br", "caption", "center", "cite", "code", "col", "colgroup", "dd", "del", "details"
+    "dfn", "div", "dl", "dt", "em", "figcaption", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "ins"
+    "kbd", "li", "mark", "ol", "p", "pre", "q", "s", "samp", "section", "small", "span", "strong", "sub", "summary", "sup"
+    "table", "tbody", "td", "tfoot", "th", "thead", "time", "tr", "u", "ul", "var"
+]
+priv const EMPTY_TAGS: [str; 4] = ["br", "col", "hr", "img"]
+priv const SWALLOWED_TAGS: [str; 18] = [
+    "applet", "embed", "frameset", "head", "iframe", "math", "noembed", "noframes", "noscript", "object", "plaintext"
+    "script", "select", "style", "svg", "template", "textarea", "title"
+]
+priv const KEPT_ATTRIBUTES: [str; 11] = [
+    "align", "alt", "colspan", "datetime", "height", "open", "rowspan", "start", "title", "valign", "width"
+]
+priv const KEPT_STYLES: [str; 40] = [
+    "background", "background-color", "border", "border-bottom", "border-collapse", "border-color", "border-left"
+    "border-radius", "border-right", "border-style", "border-top", "border-width", "color", "display", "font"
+    "font-family", "font-size", "font-style", "font-weight", "gap", "height", "letter-spacing", "line-height"
+    "list-style", "margin", "margin-bottom", "margin-left", "margin-right", "margin-top", "max-width", "opacity"
+    "padding", "padding-bottom", "padding-left", "padding-right", "padding-top", "text-align", "text-decoration"
+    "text-transform", "width"
+]
+
+priv struct Tag { name: str, closing: bool, attributes: Vec<(str, str)>, end: u64 }
+
+priv fn put_safe_html(mut out: str, source: str) {
+    let text = shorten(source, LONGEST_HTML)
+    let stack: Vec<str> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let start = text.find_from("<", at) ?? text.len()
+        out.push(html.escape_text(html.decode_entities(cut(text, at, start))))
+        if start == text.len() { break }
+        if std.text.matches_at(text, start, "<!--") {
+            at = (text.find_from("-->", start + 4) ?? text.len() - 3) + 3
+            continue
+        }
+        let .Some(tag) = read_tag(text, start) else {
+            let next = start + 1
+            if next < text.len() && (text.byte(next) == '!' || text.byte(next) == '?') {
+                at = (text.find_from(">", start) ?? text.len() - 1) + 1
+            } else {
+                out.push("&lt;")
+                at = next
+            }
+            continue
+        }
+        at = tag.end
+        if tag.name == "input" {
+            if is_checkbox(tag) { out.push(if has_attribute(tag, "checked") { "☑ " } else { "☐ " }) }
+        } else if has(SWALLOWED_TAGS, tag.name) {
+            if !tag.closing { at = end_of(text, tag.name, at) }
+        } else if has(KEPT_TAGS, tag.name) {
+            if tag.closing { close_until(mut out, mut stack, tag.name) } else { keep_tag(mut out, mut stack, tag) }
+        }
+    }
+    while !stack.is_empty() { close(mut out, stack.pop() ?? "span") }
+}
+
+priv fn keep_tag(mut out: str, mut stack: Vec<str>, tag: Tag) {
+    let empty = has(EMPTY_TAGS, tag.name)
+    if !empty && stack.len() >= DEEPEST_HTML { return }
+    let kept: Vec<(str, str)> = []
+    for attribute in tag.attributes {
+        let name = attribute.0.clone()
+        let repeated = kept.find_index { other => other.0 == name }
+        if repeated.is_some() { continue }
+        if has(KEPT_ATTRIBUTES, name) {
+            kept.push((name, if attribute.1.is_empty() { attribute.0.clone() } else { attribute.1.clone() }))
+        } else if name == "style" {
+            kept.push((name, safe_style(style_pairs(attribute.1))))
+        } else if name == "href" && tag.name == "a" {
+            if html.is_safe_url(attribute.1) { kept.push((name, html.escape_url(attribute.1))) }
+        } else if name == "src" && tag.name == "img" {
+            kept.push((name, image_source(attribute.1)))
+        }
+    }
+    if tag.name == "a" { kept.push(("rel", "noopener noreferrer")) }
+    if tag.name == "img" { kept.push(("loading", "lazy")) }
+    out.push("<")
+    out.push(tag.name)
+    for pair in kept {
+        if pair.1.is_empty() { continue }
+        out.push(" ${pair.0}=\"${html.escape_attr(pair.1)}\"")
+    }
+    out.push(">")
+    if !empty { stack.push(tag.name.clone()) }
+}
+
+priv fn has_attribute(tag: Tag, name: str) -> bool {
+    for attribute in tag.attributes { if attribute.0 == name { return true } }
+    false
+}
+
+priv fn is_checkbox(tag: Tag) -> bool {
+    for attribute in tag.attributes { if attribute.0 == "type" && attribute.1 == "checkbox" { return true } }
+    false
+}
+
+priv fn close_until(mut out: str, mut stack: Vec<str>, name: str) {
+    if !stack.contains(name) { return }
+    while !stack.is_empty() {
+        let top = stack.pop() ?? ""
+        close(mut out, top)
+        if top == name { return }
+    }
+}
+
+priv fn read_tag(text: str, start: u64) -> Option<Tag> {
+    let at = start + 1
+    let closing = at < text.len() && text.byte(at) == '/'
+    if closing { at += 1 }
+    let named = at
+    while at < text.len() && is_name_byte(text.byte(at)) { at += 1 }
+    if at == named || !std.text.is_ascii_alpha(text.byte(named)) { return .None }
+    let name = std.text.ascii_lower_str(cut(text, named, at))
+    let attributes: Vec<(str, str)> = []
+    while at < text.len() && text.byte(at) != '>' {
+        let byte = text.byte(at)
+        if std.text.is_ascii_space(byte) || byte == '/' || byte == '=' {
+            at += 1
+            continue
+        }
+        let from = at
+        while at < text.len() && !ends_name(text.byte(at)) { at += 1 }
+        let key = std.text.ascii_lower_str(cut(text, from, at))
+        let next = skip_spaces(text, at)
+        let value = ""
+        if next < text.len() && text.byte(next) == '=' {
+            let first = skip_spaces(text, next + 1)
+            let quoted = first < text.len() && (text.byte(first) == '"' || text.byte(first) == '\'')
+            let begin = if quoted { first + 1 } else { first }
+            let end = begin
+            while end < text.len() && !ends_value(text.byte(end), if quoted { text.byte(first) } else { 0 }) { end += 1 }
+            value = html.decode_entities_in(cut(text, begin, end), .Attribute)
+            at = if quoted { std.num.min(end + 1, text.len()) } else { end }
+        }
+        if attributes.len() < 30 { attributes.push((key, value)) }
+    }
+    .Some(Tag { name, closing, attributes, end: std.num.min(at + 1, text.len()) })
+}
+
+priv fn end_of(text: str, name: str, from: u64) -> u64 {
+    let closing = std.text.find_fold_from(text, "</$name", from) ?? text.len()
+    if closing == text.len() { return closing }
+    std.num.min((text.find_from(">", closing) ?? text.len()) + 1, text.len())
+}
+
+priv fn is_name_byte(byte: u8) -> bool { std.text.is_ascii_alnum(byte) || byte == '-' || byte == ':' }
+
+priv fn ends_name(byte: u8) -> bool { std.text.is_ascii_space(byte) || byte == '=' || byte == '>' || byte == '/' }
+
+priv fn ends_value(byte: u8, quote: u8) -> bool {
+    if quote != 0 { byte == quote } else { std.text.is_ascii_space(byte) || byte == '>' }
+}
+
+priv fn skip_spaces(text: str, from: u64) -> u64 {
+    let at = from
+    while at < text.len() && std.text.is_ascii_space(text.byte(at)) { at += 1 }
+    at
+}
+
+priv fn has(names: [str], name: str) -> bool {
+    for known in names { if known == name { return true } }
+    false
+}
+
+priv fn style_pairs(text: str) -> Vec<(str, str)> {
+    let pairs: Vec<(str, str)> = []
+    for part in text.split(";") {
+        let colon = part.find(":") ?? 0
+        if colon > 0 && pairs.len() < 40 { pairs.push((part[0..colon].trim(), part[colon + 1..part.len()].trim())) }
+    }
+    pairs
+}
+
+priv fn safe_style(pairs: [(str, str)]) -> str {
+    let out = ""
+    for pair in pairs {
+        let name = std.text.ascii_lower_str(pair.0)
+        if has(KEPT_STYLES, name) && html.is_safe_css_value(pair.1) && !is_hidden_layout(name, pair.1) {
+            out.push("$name:${pair.1};")
+        }
+    }
+    out
+}
+
+priv fn is_hidden_layout(name: str, value: str) -> bool {
+    (name.starts_with("margin") || name.starts_with("text-indent")) && value.contains("-")
+}
+
+priv const LONGEST_IMAGE: u64 = 400_000
+
+priv fn image_source(text: str) -> str {
+    let url = text.trim()
+    if url.len() > LONGEST_IMAGE { return "" }
+    for kind in ["png", "jpeg", "gif", "webp", "avif"] {
+        let prefix = "data:image/$kind;base64,"
+        if !url.starts_with(prefix) { continue }
+        let rest = std.text.skip_bytes(url, prefix.len(), { byte => is_base64_byte(byte) })
+        return if rest == url.len() { url.clone() } else { "" }
+    }
+    if html.is_safe_url(url) && !url.is_empty() { html.escape_url(url) } else { "" }
+}
+
+priv fn is_base64_byte(byte: u8) -> bool { std.text.is_ascii_alnum(byte) || byte == '+' || byte == '/' || byte == '=' }

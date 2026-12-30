@@ -1,0 +1,57 @@
+namespace widget
+
+priv const LONGEST_TEXT: u64 = 20_000
+
+priv fn open(mut out: str, tag: str, attrs: [(str, str)]) {
+    out.push("<")
+    out.push(tag)
+    for attr in attrs {
+        if attr.1.is_empty() || (is_link(attr.0) && !html.is_safe_url(attr.1)) { continue }
+        out.push(" ")
+        out.push(attr.0)
+        out.push("=\"")
+        out.push(html.escape_attr(attr.1))
+        out.push("\"")
+    }
+    out.push(">")
+}
+
+priv fn close(mut out: str, tag: str) {
+    out.push("</")
+    out.push(tag)
+    out.push(">")
+}
+
+priv fn say(mut out: str, text: str) { out.push(html.escape_text(shorten(text, LONGEST_TEXT))) }
+
+priv fn put(mut out: str, tag: str, class: str, text: str) {
+    open(mut out, tag, [("class", class.clone())])
+    say(mut out, text)
+    close(mut out, tag)
+}
+
+priv fn titled(mut out: str, text: str) {
+    out.push("<title>")
+    say(mut out, text)
+    out.push("</title>")
+}
+
+priv fn seal(move out: str) -> html.Html { html.Html.raw_trusted(move out) }
+
+priv fn shorten(text: str, most: u64) -> str {
+    if text.len() <= most { return text.clone() }
+    "${text[0..text.floor_char_boundary(most)]}…"
+}
+
+priv fn num(value: f64) -> str {
+    if !std.f64.is_finite(value) { return "0" }
+    let text = ""
+    std.text.push_f64_trimmed(mut text, std.f64.clamp(value, -10_000_000.0, 10_000_000.0), 2)
+    if text == "-0" { "0" } else { text }
+}
+
+priv fn percent(share: f64) -> str { "${num(std.f64.clamp(if std.f64.is_nan(share) { 0.0 } else { share }, 0.0, 1.0) * 100.0)}%" }
+
+priv fn is_link(name: str) -> bool { name == "href" || name == "src" || name == "action" }
+
+priv fn cut(text: str, start: u64, end: u64) -> str { text[start..end].clone() }

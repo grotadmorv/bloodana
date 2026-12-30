@@ -1,0 +1,355 @@
+namespace widget
+
+priv const MOST_ROWS: u64 = 500
+priv const MOST_COLUMNS: u64 = 200
+priv const HEAD_HEIGHT: f64 = 34.0
+
+priv struct Page { rows: Vec<u64>, first: u64, total: u64, number: u64, count: u64 }
+
+priv fn draw_table(mut out: str, panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) {
+    let chosen = whole(panel.options, "${STATE}frame", whole(panel.options, "frame_index", 0, 0, 10_000), 0, 10_000)
+    if tables.is_empty() {
+        no_data(mut out)
+        return
+    }
+    let place = std.num.min(chosen, tables.len() - 1)
+    let table = narrow(tables[place])
+    if table.fields.is_empty() || table.rows() == 0 {
+        no_data(mut out)
+        put_frame_picker(mut out, panel, tables, place)
+        return
+    }
+    let columns = [column_of(panel, table, at) for at in 0..table.fields.len()]
+    let asked = state(panel, "sort")
+    let sorts = sorts_in(if asked.is_empty() { panel.option("sort_by", "") } else { asked }, table)
+    let rows = [row for row in 0..table.rows()]
+    for filter in filters_of(panel, table, columns) { rows = kept_by(filter, rows, table, columns[filter.at], view) }
+    sort_rows(mut rows, table, sorts)
+    let footers = [footer_of(table, columns, at, rows, view) for at in 0..columns.len()]
+    let page = page_of(panel, rows, footers, view)
+    let height = match setting(panel.options, "cell_height", "small") {
+        "large" => "wd-lg"
+        "medium" => "wd-md"
+        _ => "wd-sm"
+    }
+    out.push("<div class=\"wd-sheet\">")
+    open(mut out, "div", [("class", "wd-scroll"), ("tabindex", "0"), ("role", "region"), ("aria-label", panel.title.clone())])
+    open(mut out, "table", [("class", "wd-table $height"), ("width", num(total_width(panel, columns)))])
+    put_widths(mut out, panel, columns)
+    if flag(panel.options, "show_header", true) { put_head(mut out, panel, table, columns, sorts, view) }
+    put_body(mut out, panel, table, columns, page, view)
+    put_footers(mut out, panel, columns, footers)
+    out.push("</table></div>")
+    if page.total == 0 { notice(mut out, "No row matches the filters", "Clear a column filter to see rows again.") }
+    put_pager(mut out, panel, page)
+    put_frame_picker(mut out, panel, tables, place)
+    out.push("</div>")
+}
+
+priv fn narrow(table: frame.Table) -> frame.Table {
+    if table.fields.len() <= MOST_COLUMNS { return table.clone() }
+    frame.Table { source: table.source.clone(), name: table.name.clone(), fields: table.fields.slice(0, MOST_COLUMNS) }
+}
+
+priv fn page_of(panel: dashboard.Panel, rows: [u64], footers: [Vec<(str, str)>], view: dashboard.View) -> Page {
+    let line = match setting(panel.options, "cell_height", "small") {
+        "large" => 48.0
+        "medium" => 36.0
+        _ => 28.0
+    }
+    let extra = footers.to_vec().fold(0u64, { most, footer => std.num.max(most, footer.len()) })
+    let room = (view.height - HEAD_HEIGHT * 2.0) / line
+    let fitting = if std.f64.is_finite(room) { std.f64.clamp(room, 3.0, 500.0).to_u64() } else { 20 }
+    let automatic = std.num.max(fitting - std.num.min(extra, fitting - 1), 3)
+    let paged = flag(panel.options, "pagination", false)
+    let size = if paged { whole(panel.options, "page_size", automatic, 1, MOST_ROWS) } else { MOST_ROWS }
+    let count = std.num.max((rows.len() + size - 1) / size, 1)
+    let number = whole(panel.options, "${STATE}page", 1, 1, count)
+    let first = (number - 1) * size
+    let last = std.num.min(first + size, rows.len())
+    Page { rows: rows[first..last].to_vec(), first, total: rows.len(), number, count }
+}
+
+priv fn is_hidden(column: Column) -> bool { flag(column.settings, "hidden", false) }
+
+priv fn cell_class(column: Column, field: frame.Field) -> str {
+    let align = match setting(column.settings, "align", "auto") {
+        "left" => "wd-left"
+        "center" => "wd-center"
+        "right" => "wd-right"
+        _ => if field.kind == .Number && cell_kind(column) != "gauge" { "wd-right" } else { "wd-left" }
+    }
+    "$align${if flag(column.settings, "wrap_text", false) { " wd-wrap" } else { "" }}"
+}
+
+priv const NUMBER_WIDTH: f64 = 50.0
+priv const TILE: f64 = 10.0
+priv const TILES: u64 = 200
+
+priv fn width_of(panel: dashboard.Panel, columns: [Column], at: u64) -> f64 {
+    let width = real(columns[at].settings, "width", 0.0, 0.0, 2_000.0)
+    if !is_frozen(panel, columns, at) { return width }
+    std.f64.ceil((if width > 0.0 { width } else { least_width(columns[at]) }) / TILE) * TILE
+}
+
+priv fn least_width(column: Column) -> f64 { real(column.settings, "min_width", 150.0, 20.0, 2_000.0) }
+
+priv fn total_width(panel: dashboard.Panel, columns: [Column]) -> f64 {
+    let total = if flag(panel.options, "show_row_numbers", false) { NUMBER_WIDTH } else { 0.0 }
+    for at in 0..columns.len() {
+        if is_hidden(columns[at]) { continue }
+        let width = width_of(panel, columns, at)
+        total = total + (if width > 0.0 { width } else { least_width(columns[at]) })
+    }
+    total
+}
+
+priv fn put_widths(mut out: str, panel: dashboard.Panel, columns: [Column]) {
+    out.push("<colgroup>")
+    if flag(panel.options, "show_row_numbers", false) { open(mut out, "col", [("width", num(NUMBER_WIDTH))]) }
+    for at in 0..columns.len() {
+        if is_hidden(columns[at]) { continue }
+        let width = width_of(panel, columns, at)
+        open(mut out, "col", [("width", if width > 0.0 { num(width) } else { "" })])
+    }
+    out.push("</colgroup>")
+}
+
+priv fn shown_before(columns: [Column], at: u64) -> u64 {
+    let count: u64 = 0
+    for i in 0..at { if !is_hidden(columns[i]) { count += 1 } }
+    count
+}
+
+priv fn is_frozen(panel: dashboard.Panel, columns: [Column], at: u64) -> bool {
+    shown_before(columns, at) < whole(panel.options, "frozen_columns", 0, 0, 20)
+}
+
+priv fn frozen_class(panel: dashboard.Panel, columns: [Column], at: u64) -> str {
+    if !is_frozen(panel, columns, at) { return "" }
+    let left = if flag(panel.options, "show_row_numbers", false) { NUMBER_WIDTH } else { 0.0 }
+    for i in 0..at { if !is_hidden(columns[i]) { left = left + width_of(panel, columns, i) } }
+    let tile = std.num.min((left / TILE).to_u64(), TILES)
+    " wd-frozen wd-at-$tile"
+}
+
+priv fn put_head(mut out: str, panel: dashboard.Panel, table: frame.Table, columns: [Column], sorts: [SortBy], view: dashboard.View) {
+    out.push("<thead><tr>")
+    if flag(panel.options, "show_row_numbers", false) { out.push("<th class=\"wd-row-number\" scope=\"col\"><span class=\"wd-only-read\">Row</span></th>") }
+    for at in 0..columns.len() {
+        if is_hidden(columns[at]) { continue }
+        let position = sorts.to_vec().find_index { sort => sort.at == at }
+        let down = if position is .Some(i) { sorts[i].down } else { false }
+        let order = if position.is_none() { "none" } else if down { "descending" } else { "ascending" }
+        let wrap = if flag(columns[at].settings, "wrap_header_text", false) { " wd-wrap" } else { "" }
+        open(mut out, "th", [
+            ("scope", "col"), ("aria-sort", order)
+            ("class", "${cell_class(columns[at], table.fields[at]).replace(" wd-wrap", "")}$wrap${frozen_class(panel, columns, at)}")
+        ])
+        out.push("<div class=\"wd-head\">")
+        let alone = next_sort(at, position, down, [], table)
+        open(mut out, "a", [("class", "wd-sort"), ("href", state_link(panel, [("sort", alone), ("page", "")]))])
+        say(mut out, columns[at].title)
+        if position.is_some() { put(mut out, "span", "wd-arrow", if down { "↓" } else { "↑" }) }
+        out.push("</a>")
+        if !sorts.is_empty() && position.is_none() && sorts.len() < 5 {
+            let both = next_sort(at, position, down, sorts, table)
+            open(mut out, "a", [
+                ("class", "wd-also"), ("title", "Also sort by ${columns[at].title}"), ("aria-label", "Also sort by ${columns[at].title}")
+                ("href", state_link(panel, [("sort", both), ("page", "")]))
+            ])
+            out.push("+</a>")
+        }
+        if flag(columns[at].settings, "filterable", false) { put_filter(mut out, panel, table, columns, at, view) }
+        out.push("</div></th>")
+    }
+    out.push("</tr></thead>")
+}
+
+priv fn next_sort(at: u64, position: Option<u64>, down: bool, others: [SortBy], table: frame.Table) -> str {
+    let sorts = others.to_vec()
+    if position.is_none() {
+        sorts.push(SortBy { at, down: true })
+    } else if down {
+        sorts.push(SortBy { at, down: false })
+    }
+    sorts_text(sorts, table)
+}
+
+priv fn put_filter(mut out: str, panel: dashboard.Panel, table: frame.Table, columns: [Column], at: u64, view: dashboard.View) {
+    let name = table.fields[at].title()
+    let among = lines_in(state(panel, "in.$name"))
+    let text = state(panel, "text.$name")
+    let chosen = state(panel, "op.$name")
+    let active = !among.is_empty() || !text.is_empty()
+    let prefix = state_prefix(panel)
+    let rest = address(panel, [("in.$name", ""), ("op.$name", ""), ("text.$name", ""), ("page", "")])
+    open(mut out, "details", [("class", "wd-menu wd-filter${if active { " wd-on" } else { "" }}")])
+    open(mut out, "summary", [("aria-label", "Filter ${columns[at].title}")])
+    out.push(FUNNEL)
+    out.push("</summary>")
+    open(mut out, "form", [("class", "wd-pop"), ("method", "get"), ("action", rest.path.clone())])
+    put_hidden(mut out, rest)
+    out.push("<div class=\"wd-filter-line\">")
+    open(mut out, "select", [("name", "${prefix}op.$name"), ("aria-label", "Operator")])
+    for option in ["contains", "expression", "=", "!=", "<", "<=", ">", ">="] {
+        open(mut out, "option", [("value", option.clone()), ("selected", if option == chosen { "selected" } else { "" })])
+        say(mut out, option)
+        out.push("</option>")
+    }
+    out.push("</select>")
+    open(mut out, "input", [("type", "search"), ("name", "${prefix}text.$name"), ("value", text), ("aria-label", "Value to compare")])
+    out.push("</div><div class=\"wd-choices\">")
+    for value in distinct_shown(table, columns[at], at, among, view) {
+        out.push("<label>")
+        open(mut out, "input", [
+            ("type", "checkbox"), ("name", "${prefix}in.$name"), ("value", value.clone())
+            ("checked", if among.contains(value) { "checked" } else { "" })
+        ])
+        say(mut out, shorten(value, 80))
+        out.push("</label>")
+    }
+    out.push("</div><div class=\"wd-filter-line\"><button type=\"submit\">Apply</button>")
+    if active { put_link(mut out, "wd-link", address_link(rest), false, "Clear filter") }
+    out.push("</div></form></details>")
+}
+
+priv const FUNNEL: str = "<svg viewBox=\"0 0 12 12\" width=\"11\" height=\"11\" aria-hidden=\"true\"><path fill=\"currentColor\" d=\"M1 1.5h10L7.2 6.2V10L4.8 11V6.2z\"/></svg>"
+
+priv fn distinct_shown(table: frame.Table, column: Column, at: u64, among: [str], view: dashboard.View) -> Vec<str> {
+    let found = among.to_vec()
+    let seen: Set<str> = Set.new()
+    for value in among { seen.insert(value.clone()) }
+    for row in 0..std.num.min(table.rows(), 2_000) {
+        if found.len() >= 100 { break }
+        let text = shown_in(column, table.fields[at].cell(row), view).text
+        if !text.is_empty() && !text.contains("\n") && seen.insert(text.clone()) { found.push(text) }
+    }
+    found.sort()
+    found
+}
+
+priv fn put_body(mut out: str, panel: dashboard.Panel, table: frame.Table, columns: [Column], page: Page, view: dashboard.View) {
+    let numbered = flag(panel.options, "show_row_numbers", false)
+    let tallest = whole(panel.options, "max_row_height", 0, 0, 2_000)
+    let clamp = if tallest > 0 { " wd-tall-${std.num.max(tallest / 10, 2)}" } else { "" }
+    let classes = [
+        "${cell_class(columns[at], table.fields[at])}${frozen_class(panel, columns, at)}" for at in 0..columns.len()
+    ]
+    let painter = columns.to_vec().find_index { column => cell_kind(column) == "color_background" && flag(column.settings, "apply_to_row", false) }
+    out.push("<tbody>")
+    for i in 0..page.rows.len() {
+        let row = page.rows[i]
+        let row_paint = if painter is .Some(at) { background_class(columns[at], table.fields[at].cell(row), view) } else { "" }
+        open(mut out, "tr", [("class", row_paint)])
+        if numbered { out.push("<td class=\"wd-row-number\">${page.first + i + 1}</td>") }
+        for at in 0..columns.len() {
+            if is_hidden(columns[at]) { continue }
+            let filled = cell_kind(columns[at]) == "color_background" && painter.is_none()
+            let paint = if filled { " ${background_class(columns[at], table.fields[at].cell(row), view)}" } else { "" }
+            open(mut out, "td", [("class", "${classes[at]}$paint"), ("style", style_from_field(table, row, columns[at]))])
+            put_cell(mut out, table, row, at, columns, view, clamp)
+            out.push("</td>")
+        }
+        out.push("</tr>")
+    }
+    out.push("</tbody>")
+}
+
+priv fn background_class(column: Column, cell: frame.Cell, view: dashboard.View) -> str {
+    let mode = if setting(column.settings, "background_mode", "gradient") == "basic" { "wd-fill" } else { "wd-fill wd-shade" }
+    let shown = shown_in(column, cell, view)
+    if cell == .Null && shown.text == column.style.no_value { "" } else { "$mode ${paint_of(column, shown)}" }
+}
+
+priv fn footer_of(table: frame.Table, columns: [Column], at: u64, rows: [u64], view: dashboard.View) -> Vec<(str, str)> {
+    let lines: Vec<(str, str)> = []
+    let field = table.fields[at]
+    for name in names_in(setting(columns[at].settings, "footer", "")) {
+        let .Some(calculation) = frame.Calculation.from_name(name) else { continue }
+        lines.push((calculation.title(), footer_value(calculation, field, columns[at], rows, view)))
+    }
+    lines
+}
+
+priv fn footer_value(calculation: frame.Calculation, field: frame.Field, column: Column, rows: [u64], view: dashboard.View) -> str {
+    if calculation == .Count { return "${rows.len()}" }
+    if field.kind == .Number {
+        let values = [field.cell(row).as_number() for row in rows]
+        let .Some(result) = calculation.apply(values) else { return "" }
+        let counts = calculation == .DistinctCount || calculation == .ChangeCount || calculation == .AllZeros || calculation == .AllNulls
+        if counts { return display.show_number(result, .None) }
+        if calculation == .DifferencePercent { return display.Unit.find("percentunit").show(result, .Some(1)) }
+        return shown_in(column, frame.Cell.Number { value: result }, view).text
+    }
+    let filled = [row for row in rows if field.cell(row) != .Null]
+    if filled.is_empty() { return "" }
+    match calculation {
+        .First => shown_in(column, field.cell(rows[0]), view).text
+        .Last => shown_in(column, field.cell(rows[rows.len() - 1]), view).text
+        .FirstNotNull => shown_in(column, field.cell(filled[0]), view).text
+        .LastNotNull => shown_in(column, field.cell(filled[filled.len() - 1]), view).text
+        .DistinctCount => {
+            let seen: Set<str> = Set.new()
+            for row in filled { seen.insert(plain(field.cell(row))) }
+            "${seen.len()}"
+        }
+        _ => ""
+    }
+}
+
+priv fn put_footers(mut out: str, panel: dashboard.Panel, columns: [Column], footers: [Vec<(str, str)>]) {
+    let deepest: u64 = 0
+    for at in 0..columns.len() { if !is_hidden(columns[at]) { deepest = std.num.max(deepest, footers[at].len()) } }
+    if deepest == 0 { return }
+    out.push("<tfoot>")
+    for line in 0..deepest {
+        out.push("<tr>")
+        if flag(panel.options, "show_row_numbers", false) { out.push("<td class=\"wd-row-number\"></td>") }
+        for at in 0..columns.len() {
+            if is_hidden(columns[at]) { continue }
+            open(mut out, "td", [("class", frozen_class(panel, columns, at).trim())])
+            if line < footers[at].len() && !footers[at][line].1.is_empty() {
+                out.push("<div class=\"wd-calc\">")
+                put(mut out, "span", "wd-dim", footers[at][line].0)
+                put(mut out, "span", "wd-num", footers[at][line].1)
+                out.push("</div>")
+            }
+            out.push("</td>")
+        }
+        out.push("</tr>")
+    }
+    out.push("</tfoot>")
+}
+
+priv fn put_pager(mut out: str, panel: dashboard.Panel, page: Page) {
+    if page.total == 0 || (page.count == 1 && !flag(panel.options, "pagination", false)) { return }
+    out.push("<nav class=\"wd-pager\" aria-label=\"Pages\">")
+    put(mut out, "span", "wd-dim", "${page.first + 1} - ${page.first + page.rows.len()} of ${page.total} rows")
+    if page.number > 1 { put_link(mut out, "wd-step", state_link(panel, [("page", "${page.number - 1}")]), false, "‹ Previous") }
+    let from = std.num.max(page.number, 3) - 2
+    for number in from..=std.num.min(from + 4, page.count) {
+        if number == page.number {
+            out.push("<span class=\"wd-step wd-on\" aria-current=\"page\">$number</span>")
+        } else {
+            put_link(mut out, "wd-step", state_link(panel, [("page", "$number")]), false, "$number")
+        }
+    }
+    if page.number < page.count { put_link(mut out, "wd-step", state_link(panel, [("page", "${page.number + 1}")]), false, "Next ›") }
+    out.push("</nav>")
+}
+
+priv fn put_frame_picker(mut out: str, panel: dashboard.Panel, tables: [frame.Table], chosen: u64) {
+    if tables.len() < 2 { return }
+    out.push("<nav class=\"wd-pager\" aria-label=\"Datasets\">")
+    for at in 0..std.num.min(tables.len(), 50) {
+        let name = if tables[at].name.is_empty() { tables[at].source.clone() } else { tables[at].name.clone() }
+        let title = shorten(if name.is_empty() { "Table ${at + 1}" } else { name }, 60)
+        if at == chosen {
+            put(mut out, "span", "wd-step wd-on", title)
+        } else {
+            put_link(mut out, "wd-step", state_link(panel, [("frame", "$at"), ("page", ""), ("sort", "")]), false, title)
+        }
+    }
+    out.push("</nav>")
+}

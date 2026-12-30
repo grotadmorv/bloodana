@@ -1,0 +1,97 @@
+namespace widget
+
+priv fn cleaned(source: str) -> str {
+    let out = ""
+    put_safe_html(mut out, source)
+    out
+}
+
+priv const HOSTILE: str = "\"><script>alert(1)</script><img src=x onerror=alert(1)>'&\u{202e}</td></svg></title>"
+
+priv fn test_view() -> dashboard.View {
+    dashboard.View {
+        width: 900.0, height: 400.0, range: window.TimeRange { from_ms: 1_767_000_000_000, to_ms: 1_767_003_600_000 }
+        offset_minutes: 60, now_ms: 1_767_003_600_000
+    }
+}
+
+priv fn test_panel(visual: dashboard.Visual, options: [(str, str)]) -> dashboard.Panel {
+    let panel = dashboard.Panel.new(7, "panel", visual, dashboard.Place { x: 0, y: 0, w: 12, h: 8 })
+    for option in options { panel.options.insert(option.0.clone(), option.1.clone()) }
+    panel
+}
+
+priv fn drawn(panel: dashboard.Panel, tables: [frame.Table]) -> str {
+    let markup = draw(panel, tables, test_view()) ?? html.Html.empty()
+    markup.into_str()
+}
+
+priv fn texts(name: str, values: [str]) -> frame.Field {
+    frame.Field.new(name, .Text, [frame.Cell.Text { value: value.clone() } for value in values])
+}
+
+priv fn numbers(name: str, values: [f64]) -> frame.Field {
+    frame.Field.new(name, .Number, [frame.Cell.Number { value } for value in values])
+}
+
+priv fn times(name: str, values: [i64]) -> frame.Field {
+    frame.Field.new(name, .Time, [frame.Cell.Time { ms } for ms in values])
+}
+
+priv fn is_harmless(markup: str) -> bool {
+    !markup.contains("<script") && !markup.contains("<img src=x") && !markup.contains("onerror=alert(1)>") && !markup.contains("href=\"javascript")
+}
+
+test "safe markup is kept" {
+    assert cleaned("<p>Hi <b>you</b> &amp; me</p>") == "<p>Hi <b>you</b> &amp; me</p>"
+    assert cleaned("<a href='/d/x?a=1&amp;b=2'>go</a>") == "<a href=\"/d/x?a=1&amp;b=2\" rel=\"noopener noreferrer\">go</a>"
+    assert cleaned("<p style=\"color:red;position:fixed;background:url(x)\">a</p>") == "<p style=\"color:red;\">a</p>"
+}
+
+test "dangerous markup is removed" {
+    assert cleaned("a<script>alert(1)</script>b") == "ab"
+    assert cleaned("a<SCRIPT src=x.y>alert(1)") == "a"
+    assert cleaned("<p onclick=alert(1) id=x>a</p>") == "<p>a</p>"
+    assert cleaned("<iframe src=x></iframe><svg><script>1</script></svg>ok") == "ok"
+    assert cleaned("<!-- <b> -->a<!doctype html>b<?php x ?>c") == "abc"
+    for url in ["javascript:alert(1)", " JaVaScRiPt:alert(1)", "java\tscript:alert(1)", "&#106;avascript:alert(1)", "data:text/html,x", "vbscript:x"] {
+        assert cleaned("<a href=\"$url\">x</a>") == "<a rel=\"noopener noreferrer\">x</a>"
+    }
+    assert cleaned("<img src=\"data:image/svg+xml;base64,AAAA\" alt=a>") == "<img alt=\"a\" loading=\"lazy\">"
+}
+
+test "broken markup is closed" {
+    assert cleaned("<div><b>a</div>") == "<div><b>a</b></div>"
+    assert cleaned("</div>a<b") == "a<b></b>"
+    assert cleaned("<input type=checkbox checked>a<input type=text>") == "☑ a"
+    assert cleaned("1 < 2") == "1 &lt; 2"
+    let deep = cleaned(std.text.repeat("<div>", 5_000))
+    assert std.text.count(deep, "<div>") == 60 && std.text.count(deep, "</div>") == 60
+}
+
+test "text shows markdown, html and code" {
+    let markdown = drawn(test_panel(.Text, [("content", "# Hi\n\n- a\n- [x](javascript:alert(1))\n\n<b onclick=x>b</b>")]), [])
+    assert markdown.contains("<h1>Hi</h1>") && markdown.contains("<li>a</li>") && markdown.contains("<b>b</b>")
+    assert !markdown.contains("javascript")
+    let code = drawn(test_panel(.Text, [("mode", "code"), ("language", "json"), ("content", "{\"a\": 1, \"b\": \"</code>\"}"), ("show_line_numbers", "true")]), [])
+    assert code.contains("<span class=\"wd-p\">&quot;a&quot;</span>") && code.contains("&lt;/code&gt;")
+    assert drawn(test_panel(.Text, []), []).contains("wd-notice")
+}
+
+test "code of every language ends" {
+    for language in ["json", "yaml", "xml", "typescript", "sql", "go", "markdown", "html", "plaintext", "other"] {
+        let out = ""
+        put_code(mut out, "select \"é\\é' `x\n# a -- b ${std.text.repeat("/", 2)} c <!-- d\nkey: 12.5 \\", language)
+        assert !out.is_empty()
+    }
+}
+
+test "hostile text stays text" {
+    for mode in ["markdown", "html", "code"] {
+        assert is_harmless(drawn(test_panel(.Text, [("mode", mode.clone()), ("content", HOSTILE)]), []))
+    }
+}
+
+test "deep markdown does not break" {
+    assert !drawn(test_panel(.Text, [("content", std.text.repeat("> ", 5_000))]), []).contains("<script")
+}

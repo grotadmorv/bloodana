@@ -1,0 +1,134 @@
+namespace widget
+
+priv struct Column {
+    title: str
+    settings: Map<str, str>
+    style: display.Style
+    low: f64
+    high: f64
+}
+
+priv fn column_of(panel: dashboard.Panel, table: frame.Table, at: u64) -> Column {
+    let field = table.fields[at]
+    let settings = panel.options.clone()
+    let changes: Map<str, str> = Map.new()
+    for rule in panel.overrides {
+        if !reaches(rule.when, table, field) { continue }
+        for entry in rule.settings.entries() {
+            settings.insert(entry.0.clone(), entry.1.clone())
+            changes.insert(entry.0.clone(), entry.1.clone())
+        }
+    }
+    let style = restyle(panel.style, changes)
+    let numbers = field.numbers()
+    Column {
+        title: setting(changes, "display_name", field.title())
+        low: style.low ?? frame.Calculation.Min.apply(numbers) ?? 0.0
+        high: style.high ?? frame.Calculation.Max.apply(numbers) ?? 0.0
+        settings
+        style
+    }
+}
+
+priv fn shown_in(column: Column, cell: frame.Cell, view: dashboard.View) -> display.Shown {
+    column.style.show(local(cell, view), column.low, column.high)
+}
+
+priv fn paint_of(column: Column, shown: display.Shown) -> str {
+    let fixed = setting(column.settings, "color", "")
+    if is_color(fixed) { color_class(fixed) } else { "c-${shown.color.name()}" }
+}
+
+priv fn local(cell: frame.Cell, view: dashboard.View) -> frame.Cell {
+    if cell is .Time { ms } { .Time { ms: shift_ms(ms, view.offset_minutes) } } else { cell.clone() }
+}
+
+priv fn shift_ms(ms: i64, offset_minutes: i64) -> i64 {
+    std.num.clamp(ms, -EVER, EVER) + std.num.clamp(offset_minutes, -1_440, 1_440) * window.MINUTE
+}
+
+priv const EVER: i64 = 250_000_000_000_000
+
+priv fn is_color(name: str) -> bool {
+    display.Color.from_name(name).is_some() || (name.len() == 2 && name.byte(0) == 's' && std.text.is_ascii_digit(name.byte(1)))
+}
+
+priv fn color_class(name: str) -> str { if name.len() == 2 { name.clone() } else { "c-$name" } }
+
+priv fn reaches(when: dashboard.FieldMatch, table: frame.Table, field: frame.Field) -> bool {
+    match when {
+        .Named { name } => field.name == name || field.title() == name
+        .OfKind { kind } => field.kind == kind
+        .FromQuery { ref_id } => table.source == ref_id
+        .Like { pattern } => matches_pattern(pattern, field.name) || matches_pattern(pattern, field.title())
+    }
+}
+
+priv fn matches_pattern(expression: str, text: str) -> bool {
+    let bare = if expression.len() > 1 && expression.starts_with("/") && expression.ends_with("/") {
+        expression[1..expression.len() - 1].clone()
+    } else {
+        expression.clone()
+    }
+    let compiled = pattern.Pattern.compile(bare) catch { pattern.Invalid { .. } => return false }
+    compiled.is_match(text)
+}
+
+priv fn restyle(base: display.Style, changes: Map<str, str>) -> display.Style {
+    let style = base.clone()
+    style.unit = setting(changes, "unit", base.unit)
+    style.no_value = setting(changes, "no_value", base.no_value)
+    if changes.contains("decimals") { style.decimals = .Some(whole(changes, "decimals", 0, 0, 15).to_u8()) }
+    if changes.lookup("min") is .Some(text) { style.low = number_in(text) }
+    if changes.lookup("max") is .Some(text) { style.high = number_in(text) }
+    style.thresholds = thresholds_in(base.thresholds, changes)
+    let mappings = [mapping_in(group) for group in groups(changes, "mapping")]
+    if !mappings.is_empty() { style.mappings = mappings }
+    style
+}
+
+priv fn thresholds_in(base: display.Thresholds, changes: Map<str, str>) -> display.Thresholds {
+    let thresholds = base.clone()
+    if changes.lookup("threshold_mode") is .Some(mode) {
+        thresholds.mode = if mode == "percentage" { .Percentage } else { .Absolute }
+    }
+    let steps = names_in(setting(changes, "threshold_steps", ""))
+    if steps.is_empty() { return thresholds }
+    thresholds.steps = []
+    for step in steps {
+        let colon = step.find(":") ?? 0
+        if colon == 0 {
+            thresholds.base = display.Color.from_name(step) ?? .Green
+        } else if number_in(step[0..colon]) is .Some(start) {
+            let color = display.Color.from_name(cut(step, colon + 1, step.len())) ?? .Green
+            thresholds.steps.push(display.Step { start, color })
+        }
+    }
+    thresholds
+}
+
+priv fn mapping_in(group: Map<str, str>) -> display.Mapping {
+    let when: display.Match = if group.lookup("value") is .Some(text) {
+        .Value { text }
+    } else if group.lookup("regex") is .Some(expression) {
+        .Regex { expression }
+    } else if group.lookup("special") is .Some(name) {
+        .Special { kind: special_in(name) }
+    } else {
+        .Range { low: number_in(setting(group, "from", "")), high: number_in(setting(group, "to", "")) }
+    }
+    display.Mapping { when, text: group.lookup("text"), color: color_in(group) }
+}
+
+priv fn color_in(group: Map<str, str>) -> Option<display.Color> { display.Color.from_name(setting(group, "color", "")) }
+
+priv fn special_in(name: str) -> display.Special {
+    match name {
+        "nan" => .NaN
+        "null+nan" => .NullOrNaN
+        "true" => .True
+        "false" => .False
+        "empty" => .Empty
+        _ => .Null
+    }
+}

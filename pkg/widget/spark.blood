@@ -1,0 +1,156 @@
+namespace widget
+
+priv const MOST_SPARKS: u64 = 500
+priv const SPARK_WIDTH: f64 = 100.0
+priv const SPARK_HEIGHT: f64 = 24.0
+
+priv fn spark_values(text: str) -> Vec<Option<f64>> {
+    let values: Vec<Option<f64>> = []
+    let trimmed = text.trim()
+    if trimmed.starts_with("[") {
+        let parsed = std.json.decode_value_bytes(std.bytes.of_str(shorten(trimmed, 60_000)), 4) catch { std.json.Bad { .. } => return [] }
+        if parsed is .List { items } {
+            for i in 0..std.num.min(items.len(), MOST_SPARKS) {
+                values.push(if items[i].at_view(1) is .Some(value) { value.as_f64() } else { items[i].as_f64() })
+            }
+        }
+        return values
+    }
+    if trimmed.is_empty() { return values }
+    for part in shorten(trimmed, 60_000).split(",") { if values.len() < MOST_SPARKS { values.push(number_in(part)) } }
+    values
+}
+
+@derive(Copy)
+priv struct Dot { x: f64, y: f64, value: f64, place: u64 }
+
+priv fn put_spark(mut out: str, column: Column, values: [Option<f64>], view: dashboard.View) {
+    let settings = column.settings
+    let numbers = frame.Calculation.LastNotNull.apply(values)
+    let .Some(last) = numbers else {
+        say(mut out, column.style.no_value)
+        return
+    }
+    let low = column.style.low ?? frame.Calculation.Min.apply(values) ?? 0.0
+    let high = column.style.high ?? frame.Calculation.Max.apply(values) ?? 0.0
+    let shown = column.style.show(frame.Cell.Number { value: last }, low, high)
+    out.push("<span class=\"wd-spark\">")
+    open(mut out, "svg", [
+        ("viewBox", "0 0 ${num(SPARK_WIDTH)} ${num(SPARK_HEIGHT)}"), ("preserveAspectRatio", "none"), ("role", "img")
+        ("class", paint_of(column, shown)), ("aria-label", "${column.title}: ${values.len()} points, last ${shown.text}")
+    ])
+    let runs = spark_runs(values, low, high, settings)
+    match setting(settings, "draw_style", "line") {
+        "bars" => put_spark_bars(mut out, runs, values.len(), settings)
+        "points" => put_spark_points(mut out, runs, settings)
+        _ => {
+            for run in runs { put_spark_line(mut out, column, run, low, high) }
+            let shows = setting(settings, "show_points", "auto")
+            if shows == "always" || (shows == "auto" && values.len() <= 8) { put_spark_points(mut out, runs, settings) }
+        }
+    }
+    out.push("</svg>")
+    if !flag(settings, "hide_value", false) { put(mut out, "span", "wd-num", shown.text) }
+    out.push("</span>")
+}
+
+priv fn spark_runs(values: [Option<f64>], low: f64, high: f64, settings: Map<str, str>) -> Vec<Vec<Dot>> {
+    let gap = match setting(settings, "connect_nulls", "never") {
+        "always" => values.len()
+        _ => whole(settings, "connect_nulls", 0, 0, MOST_SPARKS)
+    }
+    let runs: Vec<Vec<Dot>> = []
+    let current: Vec<Dot> = []
+    let wide = std.num.max(values.len(), 2) - 1
+    for i in 0..values.len() {
+        let .Some(value) = values[i] else { continue }
+        if !std.f64.is_finite(value) { continue }
+        let dot = Dot {
+            x: 1.0 + (SPARK_WIDTH - 2.0) * i.to_f64() / wide.to_f64()
+            y: SPARK_HEIGHT - 2.0 - (SPARK_HEIGHT - 4.0) * (if high > low { display.share_of(value, low, high) } else { 0.5 })
+            value
+            place: i
+        }
+        if !current.is_empty() && i - current[current.len() - 1].place - 1 > gap {
+            runs.push(current)
+            current = []
+        }
+        current.push(dot)
+    }
+    if !current.is_empty() { runs.push(current) }
+    runs
+}
+
+priv fn put_spark_line(mut out: str, column: Column, run: [Dot], low: f64, high: f64) {
+    let settings = column.settings
+    let gradient = setting(settings, "gradient_mode", "none")
+    let curve = setting(settings, "line_interpolation", "linear")
+    let opacity = real(settings, "fill_opacity", 12.0, 0.0, 100.0) / 100.0
+    let line = spark_path(run, curve)
+    let floor = num(SPARK_HEIGHT)
+    if opacity > 0.0 {
+        let faded = if gradient == "none" { "wd-area" } else { "wd-area wd-fade" }
+        open(mut out, "path", [
+            ("class", faded), ("d", "${line}L${num(run[run.len() - 1].x)} ${floor}L${num(run[0].x)} ${floor}Z"), ("fill-opacity", num(opacity))
+        ])
+        close(mut out, "path")
+    }
+    let width = num(real(settings, "line_width", 1.0, 0.0, 10.0))
+    let dash = match setting(settings, "line_style", "solid") {
+        "dash" => "10 10"
+        "dot" | "dots" => "0 10"
+        _ => ""
+    }
+    if gradient == "scheme" {
+        for i in 1..run.len() {
+            let color = column.style.thresholds.color_at(run[i].value, low, high)
+            let piece = spark_path(run[i - 1..i + 1], curve)
+            open(mut out, "path", [("class", "wd-line c-${color.name()}"), ("d", piece), ("stroke-width", width.clone())])
+            close(mut out, "path")
+        }
+        return
+    }
+    open(mut out, "path", [("class", "wd-line"), ("d", line), ("stroke-width", width), ("stroke-dasharray", dash)])
+    close(mut out, "path")
+}
+
+priv fn spark_path(run: [Dot], curve: str) -> str {
+    let path = "M${num(run[0].x)} ${num(run[0].y)}"
+    for i in 1..run.len() {
+        let (x, y) = (num(run[i].x), num(run[i].y))
+        match curve {
+            "smooth" => {
+                let middle = num((run[i - 1].x + run[i].x) / 2.0)
+                path.push("C$middle ${num(run[i - 1].y)} $middle $y $x $y")
+            }
+            "step_before" => path.push("V${y}H$x")
+            "step_after" => path.push("H${x}V$y")
+            _ => path.push("L$x $y")
+        }
+    }
+    path
+}
+
+priv fn put_spark_points(mut out: str, runs: [Vec<Dot>], settings: Map<str, str>) {
+    let size = num(real(settings, "point_size", 4.0, 1.0, 40.0))
+    let path = ""
+    for run in runs { for dot in run { path.push("M${num(dot.x)} ${num(dot.y)}h0") } }
+    open(mut out, "path", [("class", "wd-line"), ("d", path), ("stroke-width", size)])
+    close(mut out, "path")
+}
+
+priv fn put_spark_bars(mut out: str, runs: [Vec<Dot>], count: u64, settings: Map<str, str>) {
+    let step = SPARK_WIDTH / std.num.max(count, 1).to_f64()
+    let shift = real(settings, "bar_alignment", 0.0, -1.0, 1.0)
+    let opacity = num(std.f64.max(real(settings, "fill_opacity", 70.0, 0.0, 100.0) / 100.0, 0.1))
+    for run in runs {
+        for dot in run {
+            let left = step * dot.place.to_f64() + step * (0.1 + shift * 0.4)
+            open(mut out, "rect", [
+                ("class", "wd-area"), ("x", num(left)), ("y", num(dot.y)), ("width", num(step * 0.8))
+                ("height", num(SPARK_HEIGHT - dot.y)), ("fill-opacity", opacity.clone())
+            ])
+            close(mut out, "rect")
+        }
+    }
+}

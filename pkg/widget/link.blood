@@ -1,0 +1,100 @@
+namespace widget
+
+priv const MOST_LINKS: u64 = 10
+
+priv struct DataLink { title: str, url: str, new_tab: bool }
+
+@derive(Copy)
+priv struct Spot { row: u64, field: Option<u64> }
+
+priv fn data_links(settings: Map<str, str>) -> Vec<DataLink> {
+    let links: Vec<DataLink> = []
+    for group in groups(settings, "link") {
+        if links.len() == MOST_LINKS { break }
+        let url = setting(group, "url", "")
+        if url.is_empty() { continue }
+        links.push(DataLink { title: setting(group, "title", "Open"), url, new_tab: flag(group, "new_tab", false) })
+    }
+    links
+}
+
+priv fn fill_link(link: DataLink, table: frame.Table, spot: Spot, shown: str, view: dashboard.View) -> DataLink {
+    DataLink {
+        title: fill_template(link.title, table, spot, shown, view, false)
+        url: fill_template(link.url, table, spot, shown, view, true)
+        new_tab: link.new_tab
+    }
+}
+
+priv fn open_link(mut out: str, class: str, url: str, new_tab: bool) -> bool {
+    if url.trim().is_empty() || !html.is_safe_url(url) { return false }
+    let target = if new_tab { "_blank" } else { "" }
+    let relation = if new_tab { "noopener noreferrer" } else { "" }
+    open(mut out, "a", [("class", class.clone()), ("href", html.escape_url(url)), ("target", target), ("rel", relation)])
+    true
+}
+
+priv fn put_link(mut out: str, class: str, url: str, new_tab: bool, text: str) {
+    let linked = open_link(mut out, class, url, new_tab)
+    say(mut out, text)
+    if linked { close(mut out, "a") }
+}
+
+priv fn fill_template(template: str, table: frame.Table, spot: Spot, shown: str, view: dashboard.View, in_url: bool) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < template.len() {
+        let start = template.find_from("$${", at) ?? template.len()
+        out.push(template[at..start])
+        if start == template.len() { break }
+        let end = template.find_from("}", start) ?? template.len()
+        if end == template.len() {
+            out.push(template[start..end])
+            break
+        }
+        if link_value(template[start + 2..end], table, spot, shown, view) is .Some(value) {
+            if in_url && !out.is_empty() { std.url.encode_component(mut out, value) } else { out.push(value) }
+        } else {
+            out.push(template[start..end + 1])
+        }
+        at = end + 1
+    }
+    out
+}
+
+priv fn link_value(name: str, table: frame.Table, spot: Spot, shown: str, view: dashboard.View) -> Option<str> {
+    match name {
+        "__value.raw" => return .Some(text_at(table, spot.field, spot.row))
+        "__value.text" => return .Some(shown.clone())
+        "__value.numeric" => return .Some(show_optional(number_at(table, spot.field, spot.row)))
+        "__value.time" => return .Some(text_at(table, time_column(table), spot.row))
+        "__from" => return .Some(std.text.show(view.range.from_ms))
+        "__to" => return .Some(std.text.show(view.range.to_ms))
+        "__series.name" => return .Some(table.name.clone())
+        _ => ()
+    }
+    if name == "__field.name" {
+        let .Some(at) = spot.field else { return .Some("") }
+        return .Some(table.fields[at].name.clone())
+    }
+    if after(name, "__field.labels.") is .Some(label) {
+        let .Some(at) = spot.field else { return .Some("") }
+        return .Some(table.fields[at].labels.get(label) ?? "")
+    }
+    let .Some(rest) = after(name, "__data.fields") else { return .None }
+    let wanted = rest.replace("[", "").replace("]", "").replace("\"", "").replace("'", "")
+    let column = if after(wanted, ".") is .Some(bare) { bare } else { wanted }
+    let by_place = std.num.parse_u64(column) ?? table.fields.len()
+    let found = position_of(table, [column]) ?? by_place
+    .Some(if found < table.fields.len() { text_at(table, .Some(found), spot.row) } else { "" })
+}
+
+priv fn after(text: str, prefix: str) -> Option<str> {
+    if text.starts_with(prefix) { .Some(text[prefix.len()..text.len()].clone()) } else { .None }
+}
+
+priv fn show_optional(value: Option<f64>) -> str {
+    if value is .Some(number) { display.show_number(number, .None) } else { "" }
+}
+
+priv fn time_column(table: frame.Table) -> Option<u64> { table.fields.find_index { field => field.kind == .Time } }

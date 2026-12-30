@@ -1,0 +1,108 @@
+namespace widget
+
+priv fn hosts() -> frame.Table {
+    frame.Table.new("A", [texts("Host", ["b", "a", "c"]), numbers("CPU", [2.0, 30.0, 10.0]), texts("Note", ["x", "", HOSTILE])])
+}
+
+priv fn with_rule(panel: dashboard.Panel, name: str, settings: [(str, str)]) -> dashboard.Panel {
+    let changed = panel.clone()
+    let map: Map<str, str> = Map.new()
+    for pair in settings { map.insert(pair.0.clone(), pair.1.clone()) }
+    changed.overrides.push(dashboard.Override { when: .Named { name: name.clone() }, settings: map })
+    changed
+}
+
+priv fn comes_before(markup: str, first: str, second: str) -> bool {
+    (markup.find(first) ?? markup.len()) < (markup.find(second) ?? 0)
+}
+
+priv fn every_cell_kind() -> Vec<str> {
+    ["auto", "color_text", "color_background", "data_links", "gauge", "sparkline", "json", "pill", "markdown", "image", "other"]
+}
+
+test "an empty table says so" {
+    assert drawn(test_panel(.Table, []), []).contains("No data")
+    assert drawn(test_panel(.Table, []), [frame.Table.new("A", [])]).contains("No data")
+    assert drawn(test_panel(.Table, []), [frame.Table.new("A", [numbers("x", [])])]).contains("No data")
+}
+
+test "sorting follows the options then the state" {
+    let sorted = drawn(test_panel(.Table, [("sort_by", "-CPU")]), [hosts()])
+    assert comes_before(sorted, ">a</div>", ">c</div>") && comes_before(sorted, ">c</div>", ">b</div>")
+    assert sorted.contains("aria-sort=\"descending\"") && sorted.contains("href=\"?p7.sort=CPU\"")
+    let changed = drawn(test_panel(.Table, [("sort_by", "-CPU"), ("state.sort", "Host")]), [hosts()])
+    assert comes_before(changed, ">a</div>", ">b</div>") && comes_before(changed, ">b</div>", ">c</div>")
+}
+
+test "links keep the rest of the address" {
+    let panel = test_panel(.Table, [("link_base", "/d/x?var-a=1%262&p7.page=9&p8.sort=y#top"), ("state.sort", "Host"), ("pagination", "true"), ("page_size", "1")])
+    assert drawn(panel, [hosts()]).contains("href=\"/d/x?var-a=1%262&amp;p8.sort=y&amp;p7.sort=Host&amp;p7.page=2\"")
+}
+
+test "pages stay in bounds" {
+    let panel = test_panel(.Table, [("pagination", "true"), ("page_size", "2"), ("state.page", "99999999999999999999")])
+    assert drawn(panel, [hosts()]).contains("1 - 2 of 3 rows")
+    let last = test_panel(.Table, [("pagination", "true"), ("page_size", "2"), ("state.page", "50")])
+    assert drawn(last, [hosts()]).contains("3 - 3 of 3 rows")
+}
+
+test "filters keep the matching rows" {
+    let filterable = [("filterable", "true")]
+    for wanted in [("in.Host", "a\nc", 2u64), ("text.Host", "^[ab]$", 2), ("text.Host", "(", 0)] {
+        let panel = test_panel(.Table, filterable)
+        panel.options.insert("state.${wanted.0}", wanted.1.clone())
+        assert std.text.count(drawn(panel, [hosts()]), "<tr>") == wanted.2 + 1
+    }
+    for wanted in [("expression", "$ >= 10 && $ <= 12", 1u64), (">", "2", 2), ("!=", "2", 2), ("<=", "10", 2), ("expression", "$ >", 0)] {
+        let panel = test_panel(.Table, [("filterable", "true"), ("state.op.CPU", wanted.0.clone()), ("state.text.CPU", wanted.1.clone())])
+        assert std.text.count(drawn(panel, [hosts()]), "<tr>") == wanted.2 + 1
+    }
+}
+
+test "footers calculate each column" {
+    let markup = drawn(test_panel(.Table, [("footer", "mean,last,count")]), [hosts()])
+    assert markup.contains("<span class=\"wd-dim\">Mean</span><span class=\"wd-num\">14</span>")
+    assert markup.contains("<span class=\"wd-dim\">Last</span><span class=\"wd-num\">c</span>")
+    assert markup.contains("<span class=\"wd-dim\">Count</span><span class=\"wd-num\">3</span>")
+}
+
+test "an override changes one column" {
+    let panel = with_rule(test_panel(.Table, [("cell", "color_text")]), "CPU", [
+        ("unit", "percent"), ("display_name", "Load"), ("threshold_steps", "green,20:red"), ("mapping.1.from", "9"), ("mapping.1.to", "11"), ("mapping.1.text", "ten")
+    ])
+    let markup = drawn(panel, [hosts()])
+    assert markup.contains(">Load<") && markup.contains("<span class=\"c-red\">30%</span>") && markup.contains(">ten<")
+    assert !drawn(with_rule(panel, "CPU", [("hidden", "true")]), [hosts()]).contains("Load")
+}
+
+test "dangerous data links are dropped" {
+    let markup = drawn(test_panel(.Table, [("link.1.url", "$${__value.raw}"), ("link.1.title", "go")]), [
+        frame.Table.new("A", [texts("u", ["javascript:alert(1)", "https://a.b/c?d=1", "/x y"])])
+    ])
+    assert !markup.contains("href=\"javascript") && markup.contains("href=\"https://a.b/c?d=1\"")
+    let encoded = drawn(test_panel(.Table, [("link.1.url", "/h/$${__value.raw}?n=$${__data.fields.Host}&f=$${__from}")]), [frame.Table.new("A", [texts("Host", ["a&b/c"])])])
+    assert encoded.contains("href=\"/h/a%26b%2Fc?n=a%26b%2Fc&amp;f=1767000000000\"")
+}
+
+test "every cell kind survives hostile and odd cells" {
+    let odd = frame.Field.new("odd", .Number, [
+        .Null, .Number { value: std.f64.NAN }, .Number { value: std.f64.INFINITY }, .Text { value: HOSTILE }, .Truth { value: true }
+        .Time { ms: std.i64.MAX }, .Time { ms: std.i64.MIN }, .Text { value: "[[1,2],[2,null],\"x\",{}]" }, .Text { value: "1,,x,3" }
+    ])
+    for kind in every_cell_kind() {
+        let panel = test_panel(.Table, [("cell", kind.clone()), ("inspect", "true"), ("tooltip_field", "odd"), ("style_field", "odd"), ("gradient_mode", "scheme"), ("footer", "min,max,last,distinctCount,p95")])
+        assert is_harmless(drawn(panel, [frame.Table.new("A", [odd.clone(), texts(HOSTILE, [HOSTILE])])]))
+    }
+}
+
+test "thousands of rows are cut into pages" {
+    let big = frame.Table.new("A", [numbers("n", [i.to_f64() for i in 0..20_000])])
+    let markup = drawn(test_panel(.Table, [("sort_by", "-n")]), [big])
+    assert std.text.count(markup, "<td") == 500 && markup.contains("of 20000 rows") && markup.contains("p7.page=2")
+}
+
+test "names with commas can be sorted" {
+    let table = frame.Table.new("A", [numbers("a,b", [1.0, 2.0])])
+    assert sorts_text([SortBy { at: 0, down: true }], table) == "-a,b\n"
+    assert sorts_in("-a,b\n", table).len() == 1
+}

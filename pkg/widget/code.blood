@@ -1,0 +1,100 @@
+namespace widget
+
+priv const MOST_CODE: u64 = 60_000
+
+@derive(Copy, Eq)
+priv enum Tone { Plain, Word, Text, Number, Comment, Key }
+
+priv const WORDS: [str; 58] = [
+    "and", "as", "async", "await", "between", "break", "by", "case", "catch", "class", "const", "continue", "create"
+    "defer", "delete", "else", "enum", "export", "extends", "false", "fn", "for", "from", "func", "function", "go"
+    "group", "having", "if", "import", "in", "insert", "interface", "into", "join", "let", "limit", "match", "new"
+    "nil", "not", "null", "on", "or", "order", "package", "return", "select", "struct", "switch", "true", "type"
+    "update", "values", "var", "where", "while", "with"
+]
+
+priv fn put_code(mut out: str, source: str, language: str) {
+    let text = shorten(source, MOST_CODE)
+    let at: u64 = 0
+    while at < text.len() {
+        let (end, tone) = next_piece(text, at, language)
+        let piece = html.escape_text(cut(text, at, end))
+        if tone == .Plain {
+            out.push(piece)
+        } else {
+            out.push("<span class=\"${tone_class(tone)}\">$piece</span>")
+        }
+        at = end
+    }
+}
+
+priv fn tone_class(tone: Tone) -> str {
+    match tone {
+        .Plain => ""
+        .Word => "wd-k"
+        .Text => "wd-s"
+        .Number => "wd-n"
+        .Comment => "wd-c"
+        .Key => "wd-p"
+    }
+}
+
+priv fn next_piece(text: str, at: u64, language: str) -> (u64, Tone) {
+    let byte = text.byte(at)
+    if language == "text" || language == "plaintext" || language.is_empty() { return (text.len(), .Plain) }
+    if comment_end(text, at, language) is .Some(end) { return (end, .Comment) }
+    if byte == '"' || (byte == '\'' && language != "markdown" && language != "html" && language != "xml") || byte == '`' {
+        let end = quoted_end(text, at)
+        return (end, if followed_by_colon(text, end) { .Key } else { .Text })
+    }
+    if std.text.is_ascii_digit(byte) {
+        return (std.text.skip_bytes(text, at, { b => std.text.is_ascii_alnum(b) || b == '.' || b == '_' }), .Number)
+    }
+    if std.text.is_ascii_alpha(byte) || byte == '_' {
+        let end = std.text.skip_bytes(text, at, { b => std.text.is_ascii_alnum(b) || b == '_' || b == '-' })
+        if (language == "yaml") && followed_by_colon(text, end) { return (end, .Key) }
+        if language == "html" || language == "xml" {
+            let opened = at > 0 && (text.byte(at - 1) == '<' || text.byte(at - 1) == '/')
+            return (end, if opened { .Word } else { .Plain })
+        }
+        let word = cut(text, at, end)
+        let known = language != "markdown" && has(WORDS, if language == "sql" { std.text.ascii_lower_str(word) } else { word })
+        return (end, if known { .Word } else { .Plain })
+    }
+    if language == "markdown" && byte == '#' { return (line_end(text, at), .Word) }
+    (plain_end(text, at + 1), .Plain)
+}
+
+priv fn plain_end(text: str, from: u64) -> u64 {
+    std.text.skip_bytes(text, from, { b => b >= 128 || b == ' ' || b == '\n' || b == ',' || b == ';' || b == '(' || b == ')' })
+}
+
+priv fn comment_end(text: str, at: u64, language: str) -> Option<u64> {
+    let hash = language == "yaml" || language == "bash"
+    if hash && text.byte(at) == '#' { return .Some(line_end(text, at)) }
+    if language == "sql" && std.text.matches_at(text, at, "--") { return .Some(line_end(text, at)) }
+    if language == "html" || language == "xml" || language == "markdown" {
+        if !std.text.matches_at(text, at, "<!--") { return .None }
+        return .Some(std.num.min((text.find_from("-->", at) ?? text.len()) + 3, text.len()))
+    }
+    if language == "yaml" || language == "json" { return .None }
+    let slashes = text.byte(at) == '/' && at + 1 < text.len() && text.byte(at + 1) == '/'
+    if slashes { .Some(line_end(text, at)) } else { .None }
+}
+
+priv fn line_end(text: str, at: u64) -> u64 { text.find_from("\n", at) ?? text.len() }
+
+priv fn followed_by_colon(text: str, end: u64) -> bool {
+    let next = skip_spaces(text, end)
+    next < text.len() && text.byte(next) == ':'
+}
+
+priv fn quoted_end(text: str, at: u64) -> u64 {
+    let quote = text.byte(at)
+    let end = at + 1
+    while end < text.len() && text.byte(end) != quote && (text.byte(end) != '\n' || quote == '`') {
+        end += if text.byte(end) == '\\' { 2 } else { 1 }
+    }
+    let after_quote = std.num.min(end + 1, text.len())
+    if text.is_char_boundary(after_quote) { after_quote } else { text.floor_char_boundary(after_quote) }
+}

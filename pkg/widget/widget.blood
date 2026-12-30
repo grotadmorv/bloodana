@@ -1,0 +1,11 @@
+namespace widget
+
+pub fn draw(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> Option<html.Html> {
+    let out = ""
+    match panel.visual {
+        .Table => draw_table(mut out, panel, tables, view)
+        .Text => draw_text(mut out, panel)
+        _ => return .None
+    }
+    .Some(seal(move out))
+}

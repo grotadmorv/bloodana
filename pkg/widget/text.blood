@@ -1,0 +1,38 @@
+namespace widget
+
+priv fn draw_text(mut out: str, panel: dashboard.Panel) {
+    let content = panel.option("content", "")
+    if content.trim().is_empty() {
+        notice(mut out, "Nothing to read yet", "Write something in the content of this panel.")
+        return
+    }
+    match panel.option("mode", "markdown") {
+        "html" => {
+            out.push("<div class=\"wd-prose\">")
+            put_safe_html(mut out, content)
+            out.push("</div>")
+        }
+        "code" => put_listing(mut out, content, panel.option("language", "plaintext"), flag(panel.options, "show_line_numbers", false))
+        _ => put_markdown(mut out, content)
+    }
+}
+
+priv fn put_markdown(mut out: str, content: str) {
+    let options = md.Options { unsafe_html: true, heading_ids: false }
+    out.push("<div class=\"wd-prose\">")
+    put_safe_html(mut out, md.to_html_with(shorten(content, LONGEST_HTML), options))
+    out.push("</div>")
+}
+
+priv fn put_listing(mut out: str, content: str, language: str, numbered: bool) {
+    open(mut out, "div", [("class", "wd-code"), ("tabindex", "0"), ("role", "region"), ("aria-label", "Code, $language")])
+    if numbered {
+        let count = std.num.min(std.text.count(content, "\n") + if content.ends_with("\n") { 0 } else { 1 }, 10_000)
+        out.push("<pre class=\"wd-lines\" aria-hidden=\"true\">")
+        for line in 1..=count { out.push("$line\n") }
+        out.push("</pre>")
+    }
+    out.push("<pre><code>")
+    put_code(mut out, content, std.text.ascii_lower_str(language))
+    out.push("</code></pre></div>")
+}

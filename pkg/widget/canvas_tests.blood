@@ -1,0 +1,75 @@
+namespace widget
+
+priv fn plant_table() -> frame.Table {
+    frame.Table.new("A", [texts("host", ["web-1", "web-2"]), numbers("cpu", [10.0, 83.0]), numbers("flow", [1.0, -4.0])])
+}
+
+priv fn placed(settings: [(str, str)]) -> Area {
+    let options: Map<str, str> = Map.new()
+    for entry in settings { options.insert(entry.0.clone(), entry.1.clone()) }
+    area_of(options, 1_000.0, 500.0, (80.0, 40.0))
+}
+
+test "constraints place an element" {
+    let left = placed([("left", "10"), ("top", "20"), ("width", "100")])
+    assert left.left == 10.0 && left.top == 20.0 && left.width == 100.0 && left.height == 40.0
+    let right = placed([("horizontal", "right"), ("right", "10"), ("vertical", "bottom"), ("bottom", "20")])
+    assert right.left == 910.0 && right.top == 440.0
+    let both = placed([("horizontal", "left_right"), ("left", "100"), ("right", "50"), ("vertical", "top_bottom"), ("top", "400"), ("bottom", "400")])
+    assert both.width == 850.0 && both.height == 1.0
+    let middle_one = placed([("horizontal", "center"), ("vertical", "center")])
+    assert middle_one.left == 460.0 && middle_one.top == 230.0
+    let scaled = placed([("horizontal", "scale"), ("left", "10"), ("right", "40")])
+    assert scaled.left == 100.0 && scaled.width == 500.0
+}
+
+test "an anchor turns with its element" {
+    let spot = anchor_of(Area { left: 0.0, top: 0.0, width: 100.0, height: 50.0, turn: 90.0 }, 1.0, 0.0)
+    assert close_to(spot.x, 50.0, 0.001) && close_to(spot.y, 75.0, 0.001)
+}
+
+test "an element shows the last value of its field" {
+    let markup = drawn(test_panel(.Canvas, [("element.1.text_field", "cpu"), ("element.1.name", "CPU"), ("state.element", "1")]), [plant_table()])
+    assert markup.contains(">83</text>") && markup.contains("<aside") && markup.contains("<title>CPU\ncpu: 83</title>")
+    let missing = drawn(test_panel(.Canvas, [("element.1.text_field", "gone"), ("state.element", "1")]), [plant_table()])
+    assert missing.contains("no such field")
+    assert !drawn(test_panel(.Canvas, [("element.1.text", "a"), ("state.element", "99")]), []).contains("<aside")
+}
+
+test "every element type draws" {
+    for kind in ["metric_value", "text", "rectangle", "ellipse", "triangle", "parallelogram", "cloud", "icon", "server", "wind_turbine", "drone_top", "drone_front", "drone_side", "button", "unknown"] {
+        for server in ["single", "stack", "database", "terminal"] {
+            let markup = drawn(test_panel(.Canvas, [("element.1.type", kind.clone()), ("element.1.server_type", server.clone()), ("element.1.text", "words"), ("element.1.rpm", "20")]), [])
+            assert count_of(markup, "<g") == count_of(markup, "</g>")
+        }
+    }
+}
+
+test "a connection follows the sign of its field" {
+    let options = [("element.1.name", "a"), ("element.2.name", "b"), ("element.2.left", "300"), ("connection.1.from", "a"), ("connection.1.to", "b")]
+    let wire: Map<str, str> = Map.new()
+    wire.insert("direction_field", "flow")
+    assert wire_way([plant_table()], wire) == (false, true)
+    assert count_of(drawn(test_panel(.Canvas, options), []), "<polygon") == 1
+    assert !drawn(test_panel(.Canvas, [("element.1.name", "a"), ("connection.1.from", "a"), ("connection.1.to", "gone")]), []).contains("wd-wire")
+}
+
+test "one click opens the link itself" {
+    let link = [("element.1.type", "button"), ("element.1.link.1.url", ""), ("element.1.link.2.url", "/go"), ("element.1.link.2.one_click", "true")]
+    assert drawn(test_panel(.Canvas, link), []).contains("href=\"/go\"")
+}
+
+test "a hostile canvas stays harmless" {
+    let bad = "\"><script>alert(1)</script>"
+    let table = frame.Table.new("A", [texts("bad", [bad.clone()]), texts("url", ["javascript:alert(1)"]), numbers("huge", [1e308])])
+    let kinds: Vec<str> = ["text", "icon", "server", "button", "wind_turbine", bad.clone()]
+    for kind in kinds {
+        let markup = drawn(test_panel(.Canvas, [
+            ("element.1.type", kind.clone()), ("element.1.name", bad.clone()), ("element.1.text_field", "bad"), ("element.1.icon_field", "bad"), ("element.1.background", bad.clone()), ("element.1.background_image_field", "url")
+            ("element.1.width", "1e308"), ("element.1.left", "-1e308"), ("element.1.rotation", "nan"), ("element.1.rpm_field", "huge"), ("element.1.blink_rate_field", "huge"), ("element.1.link.1.url", "javascript:alert(1)")
+            ("element.1.link.1.title", bad.clone()), ("connection.1.from", "1"), ("connection.1.bends", "nan,1;1e308,-1e308;x"), ("connection.1.size_field", "huge"), ("background_image", "javascript:/x"), ("state.element", "1")
+        ]), [table.clone()])
+        assert is_harmless(markup) && !markup.contains("NaN")
+    }
+    assert drawn(test_panel(.Canvas, []), []).contains("canvas is empty")
+}

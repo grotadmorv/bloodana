@@ -1,0 +1,27 @@
+namespace widget
+
+priv const CANVAS_STYLE: str = r#"
+.wd-canvas{position:relative;height:100%;min-height:40px;overflow:hidden}
+.wd-canvas>svg{display:block;stroke:none;fill:none}
+.wd-canvas a{text-decoration:none}
+.wd-canvas a.wd-element:is(:hover,:focus-visible){outline:none;filter:brightness(1.15) drop-shadow(0 0 3px color-mix(in srgb,var(--text) 45%,transparent))}
+.wd-fill,.wd-lamp,.wd-status{fill:var(--c,currentColor);stroke:none}
+.wd-raised{fill:var(--raised);stroke:var(--line);stroke-width:1}
+.wd-outline{fill:none;stroke:var(--c,currentColor)}
+.wd-wording{fill:var(--c,currentColor);font-variant-numeric:tabular-nums}
+.wd-wording:not([class*=" "]):not([color]){fill:var(--text)}
+.wd-drawn .wd-icon{stroke:var(--c,currentColor)}
+.wd-drawn:not([class*=" "]):not([color]) .wd-icon{stroke:var(--text)}
+.wd-server,.wd-machine{fill:var(--raised);stroke:var(--muted);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.wd-machine{fill:var(--text);stroke:var(--text);stroke-width:1}
+.wd-machine .wd-thin,.wd-server .wd-thin{fill:none;stroke-width:2}
+.wd-server .wd-status{fill:var(--c,currentColor);stroke:none;fill-opacity:.85}
+.wd-server .wd-prompt{fill:none;stroke:var(--bg);stroke-width:3}
+.wd-button{fill:var(--accent)}
+.wd-button-secondary{fill:var(--raised);stroke:var(--line)}
+.wd-button-success{fill:color-mix(in srgb,var(--c) 60%,var(--bg))}
+.wd-button-destructive{fill:color-mix(in srgb,var(--accent) 55%,var(--bg))}
+.wd-wire{stroke:var(--c,currentColor);stroke-linecap:round;stroke-linejoin:round}
+.wd-wire polygon{fill:var(--c,currentColor);stroke:none}
+.wd-canvas .wd-card{top:8px;right:8px;max-height:calc(100% - 16px)}
+"#

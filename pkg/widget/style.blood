@@ -1,7 +1,7 @@
 namespace widget
 
 pub fn stylesheet() -> str {
-    let out = "$BASE_STYLE$TABLE_STYLE$LIST_STYLE$GRAPH_STYLE$FLAME_STYLE$TRACE_STYLE"
+    let out = "$BASE_STYLE$TABLE_STYLE$LIST_STYLE$GRAPH_STYLE$FLAME_STYLE$TRACE_STYLE$GEO_STYLE$CANVAS_STYLE"
     for tile in 0..=TILES { out.push(".wd-at-$tile{left:${tile * 10}px}") }
     for tile in 2..=TILES { out.push(".wd-tall-$tile{max-height:${tile * 10}px;overflow:auto}") }
     for depth in 0..=DEEPEST_INDENT { out.push(".wd-in-$depth{padding-left:${depth * 12}px}") }

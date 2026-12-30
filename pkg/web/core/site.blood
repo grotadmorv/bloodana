@@ -5,15 +5,18 @@ bundle Reach = { access.Store, Connections, Watching, dashboard.Store, source.Ga
 pub layer Site(move settings: Settings): http.App needs {
     access.Store, Connections, Watching, dashboard.Store, source.Gateway, Zones, std.sys.Clock, std.sys.Random
 } {
-    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        for at in 0..WAYS.len() { b.add(WAYS[at].method, WAYS[at].path, at.to_u32())? }
-    }
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_ways(mut b)? }
+    fn handle(mut req: http.Request) -> http.Response { answer_safely(settings, req) }
+}
 
-    fn handle(mut req: http.Request) -> http.Response {
-        let nonce = random_name()
-        let answer = answer_to(settings, req, nonce)
-        protect(move answer, nonce)
-    }
+priv fn add_ways(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    for at in 0..WAYS.len() { b.add(WAYS[at].method, WAYS[at].path, at.to_u32())? }
+}
+
+priv fn answer_safely(settings: Settings, req: http.Request) -> http.Response needs { Reach } {
+    let nonce = random_name()
+    let answer = answer_to(settings, req, nonce)
+    protect(move answer, nonce)
 }
 
 priv fn answer_to(settings: Settings, req: http.Request, nonce: str) -> http.Response needs { Reach } {

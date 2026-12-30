@@ -1,6 +1,6 @@
 namespace web
 
-priv const BASE_STYLE: str = r#"""
+priv const BASE_STYLE: str = r#"
 :root{
 --bg:#0a0a0b;--surface:#131315;--raised:#1b1b1f;--line:#2a2a30;--text:#f2ebe0;--muted:#9a938a;--accent:#ff2a1a;
 --ink:#0a0a0b;--good:#4cc38a;--warn:#f0b429;
@@ -69,4 +69,4 @@ h1{font-size:1.25rem}
 @media (prefers-reduced-motion:no-preference){
 a,button,summary,input,select,textarea{transition:background-color .12s,color .12s,border-color .12s}
 }
-"""#
+"#

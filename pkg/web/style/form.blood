@@ -1,6 +1,6 @@
 namespace web
 
-priv const FORM_STYLE: str = r#"""
+priv const FORM_STYLE: str = r#"
 .button{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:6px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--raised);color:var(--text);font:inherit;font-size:var(--body);text-decoration:none;cursor:pointer;white-space:nowrap}
 .button:hover{border-color:var(--muted)}
 .button.main{background:var(--accent);border-color:var(--accent);color:var(--ink);font-weight:600}
@@ -54,4 +54,4 @@ details.fold[open]{padding-bottom:16px}
 .button.tiny{min-height:32px}
 input:not([type=checkbox]):not([type=radio]),select,textarea{min-height:40px;font-size:1rem}
 }
-"""#
+"#

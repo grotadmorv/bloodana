@@ -1,0 +1,129 @@
+namespace web
+
+priv const OPEN_PAGES: [str; 45] = [
+    "/", "/dashboards", "/dashboards/new", "/playlists", "/library", "/import", "/d/one", "/d/one/panels/1", "/d/one/panels/1/inspect"
+    "/d/one/panels/1/inspect?tab=json", "/d/one/panels/1/data.csv", "/d/one/panels/1/edit", "/d/one/add", "/d/one/arrange", "/d/one/settings"
+    "/d/one/settings?tab=variables", "/d/one/settings?tab=links", "/d/one/settings?tab=annotations", "/d/one/json", "/d/one/versions"
+    "/d/one/share", "/d/one/delete", "/d/one/permissions", "/explore", "/explore?source=main&q=speed", "/explore?source=main&q=rows&format=table"
+    "/explore?split=1&source=main&q=speed&b.source=main&b.q=rows&b.format=table", "/alerts", "/alerts/new", "/alerts/contacts", "/alerts/policies"
+    "/alerts/silences", "/alerts/timings", "/alerts/history", "/connections", "/connections/new", "/connections/new?kind=prometheus"
+    "/connections/main", "/admin", "/admin/teams", "/admin/accounts", "/admin/organization", "/admin/trail", "/profile", "/d/one?kiosk=1"
+]
+
+test "the administrator opens every page" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        for path in OPEN_PAGES {
+            let answer = see(boss, path)
+            assert "$path ${answer.status}" == "$path 200"
+        }
+    }
+}
+
+test "a stranger opens nothing" {
+    provide { House } {
+        put_board("one")?
+        let _ = access.first_start()?
+        for path in OPEN_PAGES { assert see(stranger(), path).status == 303 }
+        for way in WAYS {
+            if way.method != .Post || way.page == .Login { continue }
+            let answer = send(stranger(), filled_path(way.path), [])
+            assert "${way.path} ${answer.status}" == "${way.path} 403"
+        }
+    }
+}
+
+priv fn filled_path(path: str) -> str {
+    path.replace("{uid}", "one").replace("{id}", "1").replace("{key}", "1").replace("{token}", "none")
+}
+
+priv const ADMIN_PAGES: [str; 9] = [
+    "/connections/new", "/connections/main", "/admin", "/admin/teams", "/admin/accounts", "/admin/organization", "/admin/trail"
+    "/d/one/permissions", "/connections/new?kind=prometheus"
+]
+
+priv const EDIT_PAGES: [str; 13] = [
+    "/dashboards/new", "/import", "/d/one/panels/1/edit", "/d/one/add", "/d/one/arrange", "/d/one/settings", "/d/one/versions", "/d/one/delete"
+    "/alerts/contacts", "/alerts/policies", "/alerts/timings", "/alerts/new", "/explore"
+]
+
+test "a viewer looks but does not change" {
+    provide { House } {
+        put_board("one")?
+        let _ = admin()?
+        let eve = member("eve", .Viewer)?
+        for path in ["/", "/dashboards", "/d/one", "/d/one/panels/1", "/d/one/panels/1/inspect", "/playlists", "/library", "/alerts", "/profile"] {
+            assert "$path ${see(eve, path).status}" == "$path 200"
+        }
+        for path in EDIT_PAGES { assert "$path ${see(eve, path).status}" == "$path 403" }
+        for path in ADMIN_PAGES { assert "$path ${see(eve, path).status}" == "$path 403" }
+        for way in WAYS {
+            if way.method != .Post || way.page == .Login || way.page == .Logout || way.page == .ChangePassword { continue }
+            let answer = send(eve, filled_path(way.path), [("title", "x"), ("name", "x"), ("text", "{}")])
+            assert "${way.path} ${answer.status}" == "${way.path} 403" || "${way.path} ${answer.status}" == "${way.path} 404"
+        }
+        assert dashboard.Store.dashboards()?.len() == 1
+        assert !body_of(see(eve, "/d/one")).contains("/d/one/add")
+    }
+}
+
+test "an editor changes dashboards but not sources or people" {
+    provide { House } {
+        put_board("one")?
+        let _ = admin()?
+        let ed = member("ed", .Editor)?
+        for path in EDIT_PAGES { assert "$path ${see(ed, path).status}" == "$path 200" }
+        for path in ["/connections/new", "/connections/main", "/admin", "/admin/accounts", "/admin/organization", "/admin/trail"] {
+            assert "$path ${see(ed, path).status}" == "$path 403"
+        }
+        for path in ["/connections", "/connections/main/test", "/connections/main/delete", "/admin/people", "/admin/accounts", "/admin/organization"] {
+            assert "$path ${send(ed, path, [("name", "x"), ("kind", "prometheus"), ("url", "http://10.0.0.1")]).status}" == "$path 403"
+        }
+        assert Connections.all().len() == 1
+    }
+}
+
+test "anonymous reading is off until the administrator allows it" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        assert see(stranger(), "/d/one").status == 303
+        assert goes_to(send(boss, "/admin/organization", [("organization", "Home"), ("anonymous", "on")])).starts_with("/admin/organization")
+        assert see(stranger(), "/d/one").status == 200
+        assert see(stranger(), "/d/one/settings").status == 403
+        assert see(stranger(), "/admin").status == 303 || see(stranger(), "/admin").status == 403
+        assert send(stranger(), "/folders", [("title", "x")]).status == 403
+    }
+}
+
+test "a folder kept for one person hides its dashboards from the others" {
+    provide { House } {
+        let boss = admin()?
+        let eve = member("eve", .Viewer)?
+        let ann = member("ann", .Viewer)?
+        assert goes_to(send(boss, "/folders", [("title", "Private")])).starts_with("/dashboards")
+        let folder = dashboard.Store.folders()?[0].uid
+        let _ = dashboard.Store.save(dashboard.Dashboard { folder_uid: folder.clone(), ..sample_board("one") }, 0)?
+        let eve_id = access.Store.directory()?.users[1].id
+        let rules: Vec<(str, str)> = [("r", "1"), ("r0.who", "user $eve_id"), ("r0.level", "Edit"), ("step", "save")]
+        assert goes_to(send(boss, "/folders/$folder/permissions", rules)).starts_with("/dashboards")
+        assert see(eve, "/d/one/settings").status == 200
+        assert see(ann, "/d/one").status == 403 || see(ann, "/d/one").status == 404
+        for path in ["/", "/dashboards", "/dashboards?q=Board"] { assert !body_of(see(ann, path)).contains("Board one") }
+    }
+}
+
+test "no page shows a secret or a hash" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        let hash = access.Store.directory()?.users[0].password_hash
+        for path in OPEN_PAGES {
+            let text = body_of(see(boss, path))
+            assert !text.contains(hash)
+            assert !text.contains("argon2id")
+            assert !text.contains(SECRET)
+        }
+    }
+}

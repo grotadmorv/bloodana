@@ -24,7 +24,7 @@ priv fn start(options: Options) needs { std.sys.Host } fails { Failure } {
             accessfile.Disk(places.data.clone()), filestore.Store.Files(places.data, places.provisioning, KEPT_VERSIONS), SourcesOnDisk(places.data)
             http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
             host.Disks.Df, host.Monitor.Live(host.KEPT_SAMPLES), RegistryOfConnections, gateway.Files(places.files), gateway.Router
-            ZoneFiles(ZONE_DIR), web.WatchingInMemory(web.Watched.nothing()), web.Site(settings_of(options))
+            ZoneFiles(ZONE_DIR), web.WatchingInMemory, web.Site(settings_of(options))
         } {
             welcome()?
             host.Monitor.sample()

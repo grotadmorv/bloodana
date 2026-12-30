@@ -1,0 +1,7 @@
+namespace web
+
+test "a select shows its choices" {
+    let text = select("Color", "color", [choice("r", "Red"), choice("b", "Blue")], "b").into_str()
+    assert text.contains("<option value='r' >Red</option>")
+    assert text.contains("<option value='b' selected>Blue</option>")
+}

@@ -1,0 +1,22 @@
+namespace web
+
+priv fn hold_configs() -> std.sync.Shared<std.sync.Mutex<Vec<source.Config>>> {
+    std.sync.Shared.new_mutex<Vec<source.Config>>([])
+}
+
+pub layer ConnectionsInMemory: Connections {
+    let room: std.sync.Shared<std.sync.Mutex<Vec<source.Config>>> = hold_configs()
+
+    fn all() -> Vec<source.Config> { std.sync.Shared.with_mutex(room, { configs => configs.clone() }) }
+
+    fn save(config: source.Config) fails { Unsaved } {
+        std.sync.Shared.with_mutex(room, { mut configs =>
+            configs.retain({ known => known.uid != config.uid })
+            configs.push(config.clone())
+        })
+    }
+
+    fn delete(uid: str) fails { Unsaved } {
+        std.sync.Shared.with_mutex(room, { mut configs => configs.retain({ known => known.uid != uid }) })
+    }
+}

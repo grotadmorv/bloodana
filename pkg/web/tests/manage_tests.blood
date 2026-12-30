@@ -1,0 +1,125 @@
+namespace web
+
+test "a source is connected, tested, kept secret and removed" {
+    provide { House } {
+        let boss = admin()?
+        let fields: Vec<(str, str)> = [("kind", "loki"), ("name", "Logs"), ("url", "http://127.0.0.1:3100"), ("secret", "s3cr3t-word")]
+        let made = send(boss, "/connections", fields)
+        assert made.status == 200
+        assert body_of(made).contains("Connected")
+        assert !body_of(made).contains("s3cr3t-word")
+        let config = Connections.all()[1]
+        assert config.secret == "s3cr3t-word"
+        let path = "/connections/${config.uid}"
+        assert !body_of(see(boss, path)).contains("s3cr3t-word")
+        let same: Vec<(str, str)> = [("uid", config.uid.clone()), ("kind", "loki"), ("name", "Logs 2"), ("url", "http://127.0.0.1:3100"), ("secret", "")]
+        assert send(boss, "/connections", same).status == 200
+        assert Connections.all()[1].secret == "s3cr3t-word"
+        let moved: Vec<(str, str)> = [("uid", config.uid.clone()), ("kind", "loki"), ("name", "Logs 2"), ("url", "http://other.test"), ("secret", "")]
+        assert send(boss, "/connections", moved).status == 200
+        assert Connections.all()[1].secret == ""
+        assert body_of(send(boss, "$path/test", [])).contains("It works")
+        assert goes_to(send(boss, "$path/delete", [])).starts_with("/connections")
+        assert Connections.all().len() == 1
+    }
+}
+
+test "a source with a wrong address is refused" {
+    provide { House } {
+        let boss = admin()?
+        for url in ["", "ftp://x", "file:///etc/passwd", "http://me:word@host"] {
+            assert send(boss, "/connections", [("kind", "prometheus"), ("name", "P"), ("url", url.clone())]).status == 400
+        }
+        assert send(boss, "/connections", [("kind", "unknown"), ("name", "P")]).status == 400
+        assert Connections.all().len() == 1
+    }
+}
+
+test "a user is added, changed, blocked and removed" {
+    provide { House } {
+        let boss = admin()?
+        let new: Vec<(str, str)> = [("id", "0"), ("login", "eve"), ("name", "Eve"), ("email", "eve@example.com"), ("role", "Viewer"), ("password", "long enough")]
+        assert goes_to(send(boss, "/admin/people", new)).starts_with("/admin")
+        assert send(boss, "/admin/people", new).status == 400
+        let eve = access.Store.directory()?.users[1].id
+        assert send(boss, "/admin/people", [("id", "$eve"), ("login", "eve"), ("name", "Eve"), ("email", "eve@example.com"), ("role", "Editor"), ("disabled", "on")]).status == 303
+        let changed = access.Store.directory()?.users[1]
+        assert changed.role == .Editor
+        assert changed.disabled
+        assert enter("eve", "long enough").cookies.starts_with(";")
+        assert send(boss, "/admin/people/$eve/remove", []).status == 303
+        assert access.Store.directory()?.users.len() == 1
+        let own = access.Store.directory()?.users[0].id
+        assert send(boss, "/admin/people/$own/remove", []).status == 400
+    }
+}
+
+test "a team and a service account are managed, and a key shows once" {
+    provide { House } {
+        let boss = admin()?
+        let own = access.Store.directory()?.users[0].id
+        assert send(boss, "/admin/teams", [("id", "0"), ("name", "Night"), ("member", "$own"), ("leader", "$own")]).status == 303
+        let team = access.Store.directory()?.teams[0]
+        assert team.members.len() == 1
+        assert team.members[0].admin
+        assert send(boss, "/admin/teams/${team.id}/remove", []).status == 303
+        assert send(boss, "/admin/accounts", [("id", "0"), ("name", "robot"), ("role", "Viewer")]).status == 303
+        let id = access.Store.directory()?.accounts[0].id
+        let answer = send(boss, "/admin/accounts/$id/keys", [("key", "ci"), ("ends", "30d")])
+        assert answer.status == 200
+        assert body_of(answer).contains("Copy this key now")
+        let text = body_of(answer)
+        let start = (text.find("<pre>") ?? 0) + 5
+        let key = text[start..text.find("</pre>") ?? start].clone()
+        assert !body_of(see(boss, "/admin/accounts")).contains(key)
+        assert http.call(.Get, "/dashboards", "Authorization: Bearer $key\r\n").status == 200
+        assert http.call(.Get, "/admin", "Authorization: Bearer $key\r\n").status == 403
+        assert http.call(.Get, "/dashboards", "Authorization: Bearer ${key}x\r\n").status == 303
+        let token = access.Store.directory()?.accounts[0].tokens[0].id
+        assert send(boss, "/admin/accounts/$id/keys/$token/remove", []).status == 303
+        assert http.call(.Get, "/dashboards", "Authorization: Bearer $key\r\n").status == 303
+        assert send(boss, "/admin/accounts/$id/remove", []).status == 303
+    }
+}
+
+test "an exported dashboard is imported again" {
+    provide { House } {
+        put_board("one")?
+        let boss = admin()?
+        let text = write_board(dashboard.Dashboard { uid: "two", title: "Second", ..sample_board("two") })
+        assert send(boss, "/import/review", [("text", text.clone())]).status == 200
+        assert send(boss, "/import", [("text", text), ("title", "Second"), ("folder", "")]).status == 303
+        assert dashboard.Store.dashboards()?.len() == 2
+        for bad in ["", "{", "[]", "null", std.text.repeat("[", 5_000)] { assert send(boss, "/import/review", [("text", bad.clone())]).status == 400 }
+    }
+}
+
+test "a panel goes from Explore to a new dashboard" {
+    provide { House } {
+        let boss = admin()?
+        assert goes_to(send(boss, "/explore/add", [("source", "main"), ("q", "speed"), ("format", "series"), ("title", "Pace"), ("board", "")])).starts_with("/d/")
+        assert dashboard.Store.dashboards()?[0].panels[0].queries[0].text == "speed"
+    }
+}
+
+test "contact points, silences, timings and policies are kept" {
+    provide { House } {
+        let boss = admin()?
+        assert send(boss, "/alerts/contacts", [("name", "Team"), ("channel", "slack"), ("address", "https://hooks.example.com/x"), ("secret", "hook-secret"), ("step", "save")]).status == 303
+        assert Watching.contacts().len() == 1
+        let page = body_of(see(boss, "/alerts/contacts/${Watching.contacts()[0].uid}"))
+        assert !page.contains("hook-secret")
+        assert see(boss, "/alerts/policies").status == 200
+        assert send(boss, "/alerts/contacts", [("name", ""), ("channel", "slack"), ("step", "save")]).status == 400
+        assert send(boss, "/alerts/contacts/${Watching.contacts()[0].uid}/delete", []).status == 303
+        assert Watching.contacts().is_empty()
+    }
+}
+
+test "the trail tells who did what" {
+    provide { House } {
+        let boss = admin()?
+        assert send(boss, "/admin/teams", [("id", "0"), ("name", "Night")]).status == 303
+        assert body_of(see(boss, "/admin/trail")).contains("Night")
+    }
+}

@@ -13,10 +13,12 @@ priv fn source_label(kind: source.Kind) -> str {
     sentence(kind.name()).replace(".", "")
 }
 
+priv fn is_connected(kind: source.Kind) -> bool { !(kind is .Mixed | .Dashboard | .Expression) }
+
 priv fn has_address(kind: source.Kind) -> bool { kind is .Prometheus | .Loki | .Json | .Csv }
 
 priv fn visible_sources(visit: Visit) -> Vec<source.Config> needs { source.Gateway } {
-    [config.clone() for config in source.Gateway.sources() if visit.may_query(config.uid)]
+    [config.clone() for config in source.Gateway.sources() if is_connected(config.kind) && visit.may_query(config.uid)]
 }
 
 priv fn sources_page(visit: Visit) -> http.Response needs { source.Gateway } {
@@ -35,7 +37,7 @@ priv fn source_item(visit: Visit, config: source.Config, is_admin: bool) -> html
     let name = if is_admin { html"<a class='name' href='$path'>${config.name}</a>" } else { html"<strong>${config.name}</strong>" }
     let kept = if config.is_default { badge("Default", "good") } else { html.Html.empty() }
     let test_it = if is_admin { post_button(visit, "$path/test", "Test", "tiny", []) } else { html.Html.empty() }
-    html"<li><span>$name <span class='meta'>${source_label(config.kind)} ${config.url}</span></span><span class='actions'>$kept${link_button("Explore", address("/explore", [("source", config.uid.clone())]), "tiny")}$test_it</span></li>"
+    html"<li><span>$name <span class='meta'>${if source_label(config.kind) == config.name { "" } else { source_label(config.kind) }} ${config.url}</span></span><span class='actions'>$kept${link_button("Explore", address("/explore", [("source", config.uid.clone())]), "tiny")}$test_it</span></li>"
 }
 
 priv fn find_source(uid: str) -> source.Config needs { Connections } fails { Problem } {

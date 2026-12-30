@@ -15,10 +15,10 @@ pub fn Watched.nothing() -> Watched {
     Watched { rules: [], standings: [], contacts: [], policy: alerting.Policy.root("default"), silences: [], timings: [], history: [], next_id: 1 }
 }
 
-priv fn hold_watched(first: Watched) -> std.sync.Shared<std.sync.Mutex<Watched>> { std.sync.Shared.new_mutex<Watched>(first.clone()) }
+priv fn hold_watched() -> std.sync.Shared<std.sync.Mutex<Watched>> { std.sync.Shared.new_mutex<Watched>(Watched.nothing()) }
 
-pub layer WatchingInMemory(move first: Watched): Watching {
-    let room: std.sync.Shared<std.sync.Mutex<Watched>> = hold_watched(first)
+pub layer WatchingInMemory: Watching {
+    let room: std.sync.Shared<std.sync.Mutex<Watched>> = hold_watched()
 
     fn rules() -> Vec<WatchedRule> { std.sync.Shared.with_mutex(room, { watched => watched.rules.clone() }) }
     fn standings() -> Vec<Standing> { std.sync.Shared.with_mutex(room, { watched => watched.standings.clone() }) }

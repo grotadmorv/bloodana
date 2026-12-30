@@ -33,14 +33,16 @@ priv fn area(label: str, name: str, value: str, rows: u64, extra: Extra = Extra 
 }
 
 priv fn select(label: str, name: str, choices: [Choice], current: str, extra: Extra = Extra {}) -> html.Html {
-    wrapped(label, name, extra.help, html"<select id='${slug(name)}' name='$name'>${options(choices, [current.clone()])}</select>")
+    let items = choice_items(choices, [current.clone()])
+    wrapped(label, name, extra.help, html"<select id='${slug(name)}' name='$name'>$items</select>")
 }
 
 priv fn select_many(label: str, name: str, choices: [Choice], current: Vec<str>, extra: Extra = Extra {}) -> html.Html {
-    wrapped(label, name, extra.help, html"<select id='${slug(name)}' name='$name' multiple size='4'>${options(choices, current)}</select>")
+    let items = choice_items(choices, current)
+    wrapped(label, name, extra.help, html"<select id='${slug(name)}' name='$name' multiple size='4'>$items</select>")
 }
 
-priv fn options(choices: [Choice], current: Vec<str>) -> Vec<html.Html> {
+priv fn choice_items(choices: [Choice], current: Vec<str>) -> Vec<html.Html> {
     [html"<option value='${item.value}' ${html.flag("selected", current.contains(item.value))}>${item.label}</option>" for item in choices]
 }
 

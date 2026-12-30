@@ -10,6 +10,7 @@ pub fn draw(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View)
         .DashboardList => draw_dashboard_list(mut out, panel, tables, view)
         .AnnotationList => draw_annotation_list(mut out, panel, tables, view)
         .NodeGraph => draw_node_graph(mut out, panel, tables, view)
+        .FlameGraph => draw_flame_graph(mut out, panel, tables, view)
         .Row => draw_row(mut out, panel)
         .Text => draw_text(mut out, panel)
         _ => return .None

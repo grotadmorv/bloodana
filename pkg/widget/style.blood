@@ -1,9 +1,10 @@
 namespace widget
 
 pub fn stylesheet() -> str {
-    let out = "$BASE_STYLE$TABLE_STYLE$LIST_STYLE$GRAPH_STYLE"
+    let out = "$BASE_STYLE$TABLE_STYLE$LIST_STYLE$GRAPH_STYLE$FLAME_STYLE"
     for tile in 0..=TILES { out.push(".wd-at-$tile{left:${tile * 10}px}") }
     for tile in 2..=TILES { out.push(".wd-tall-$tile{max-height:${tile * 10}px;overflow:auto}") }
+    for heat in 0..10 { out.push(".wd-heat-$heat{--c:color-mix(in oklab,var(--accent) ${heat * 11}%,#f2c14e)}") }
     out
 }
 

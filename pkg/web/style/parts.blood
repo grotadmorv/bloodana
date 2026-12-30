@@ -13,6 +13,7 @@ tr:last-child td{border-bottom:0}
 tbody tr:hover{background:var(--raised)}
 .list{border-top:1px solid var(--line)}
 .list>li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 24px;padding:8px 0;border-bottom:1px solid var(--line)}
+.list>li>span{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
 .list a.name{font:500 14px/24px var(--title);text-decoration:none}
 .list .meta{color:var(--muted);font-size:var(--small)}
 .columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:36px}

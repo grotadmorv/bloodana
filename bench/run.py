@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import platform
@@ -5,6 +6,7 @@ import re
 import statistics
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.request
 
@@ -17,6 +19,16 @@ WINDOW_MS = 3_600_000
 
 def spread(values):
     return {"median": round(statistics.median(values), 1), "min": round(min(values), 1), "max": round(max(values), 1)}
+
+
+def empty_image():
+    held = io.BytesIO()
+    with tarfile.open(fileobj=held, mode="w") as pack:
+        for name in ("lib", "lib64", "bin"):
+            link = tarfile.TarInfo(name)
+            link.type, link.linkname = tarfile.SYMTYPE, "usr/" + name
+            pack.addfile(link)
+    return held.getvalue()
 
 
 def start_prometheus(work):
@@ -117,7 +129,7 @@ def main():
     work = os.path.abspath(work)
     os.makedirs(work, exist_ok=True)
     if not docker("images", "-q", "bench-empty"):
-        subprocess.run(["docker", "import", "-", "bench-empty"], input=subprocess.run(["tar", "-c", "-T", "/dev/null", "-C", HERE, "links"], check=True, capture_output=True).stdout, check=True, capture_output=True)
+        subprocess.run(["docker", "import", "-", "bench-empty"], input=empty_image(), check=True, capture_output=True)
     path = work + "/results.json"
     results = json.load(open(path)) if os.path.exists(path) else {}
     start_prometheus(work)

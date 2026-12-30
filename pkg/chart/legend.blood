@@ -106,7 +106,7 @@ priv fn write_list(mut out: str, legend: Legend, start: u64, end: u64) {
         for at in 0..entry.values.len() {
             let heading = if at < legend.headings.len() { legend.headings[at].clone() } else { "" }
             open(mut out, "span", [])
-            if !heading.is_empty() { write(mut out, "$heading ") }
+            if !heading.is_empty() && !is_plain_last(legend.headings) { write(mut out, "$heading ") }
             element(mut out, "b", [], entry.values[at])
             close(mut out, "span")
         }
@@ -114,6 +114,8 @@ priv fn write_list(mut out: str, legend: Legend, start: u64, end: u64) {
     }
     close(mut out, "ul")
 }
+
+priv fn is_plain_last(headings: [str]) -> bool { headings.len() == 1 && headings[0] == frame.Calculation.LastNotNull.title() }
 
 priv fn write_table(mut out: str, legend: Legend, start: u64, end: u64) {
     open(mut out, "table", [])

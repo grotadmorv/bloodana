@@ -102,10 +102,24 @@ test "a form with too many fields is refused" {
 
 test "the stylesheet holds the tokens and no broken start" {
     let text = stylesheet()
-    assert text.trim().starts_with(":root{")
+    assert text.trim().starts_with("@font-face{")
+    assert text.contains("\n:root{")
     assert text.contains("--accent:#ff2a1a")
     assert text.contains("prefers-reduced-motion")
     assert !text.contains("\"\"\"")
+}
+
+test "the fonts come from the program itself, whole and cached for good" {
+    provide { House } {
+        for face in ["geist-mono.woff2", "geist-pixel.woff2", "departure-mono.woff2"] {
+            let answer = http.call(.Get, "/font/$face", "", "")
+            assert answer.status == 200
+            assert answer.header("content-type") == .Some("font/woff2")
+            assert (answer.header("cache-control") ?? "").contains("immutable")
+        }
+        assert http.call(.Get, "/font/other.woff2", "", "").status == 404
+    }
+    assert !stylesheet().contains("url(http")
 }
 
 test "no page holds a script but the live one" {

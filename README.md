@@ -2,18 +2,26 @@
 
 The monitoring and observability platform, written in [Blood](https://blood-lang.org).
 
-Bloodana lets you query, visualize, alert on and understand your metrics, wherever they are stored. It takes the concepts of [Grafana](https://github.com/grafana/grafana) and rebuilds them from scratch as one small native program.
+The goal: query, visualize and alert on your metrics, wherever they are stored. Bloodana takes the concepts of [Grafana](https://github.com/grafana/grafana) and rebuilds them from scratch as one small native program.
 
 > [!WARNING]
-> Bloodana is under construction, and Blood itself is pre-alpha. Do not use it in production. [docs/parity.md](docs/parity.md) lists what works today.
+> Bloodana is under construction: there is no server to run yet, only the engines below. Blood itself is pre-alpha.
 
-- **Visualizations:** graphs, stats, gauges, tables and more, drawn by the server.
-- **Dynamic dashboards:** template variables that appear as dropdowns at the top of the dashboard.
-- **Explore:** ad-hoc queries, without building a dashboard first.
-- **Alerting:** rules evaluated continuously, with routing, grouping and silences.
-- **Mixed data sources:** a data source per query, in the same graph.
+**Written and tested**
 
-## Get started
+- **Expressions:** math on labelled series, reduce, resample and thresholds.
+- **Transformations:** joins, group by, pivot, calculated fields, histograms, trendlines and more.
+- **Template variables:** Grafana's syntax and formatting options.
+- **Display:** units, thresholds and value mappings.
+
+**Next**
+
+- Data sources, dashboards and visualizations drawn by the server.
+- Explore, alerting with routing and silences, roles and permissions.
+
+[docs/parity.md](docs/parity.md) compares Bloodana with Grafana, line by line.
+
+## Build
 
 Needs Blood 0.0.26 and Clang 16 or later.
 
@@ -26,7 +34,7 @@ blood test
 
 Each folder in `pkg` is a package that declares its dependencies and the host access it may use. The domain packages declare `caps: []`: the compiler refuses any file, network or clock access in them.
 
-Every outside format is translated at the edge by its own package, so the domain never sees the vocabulary of Prometheus or Grafana.
+Every outside format will be translated at the edge by its own package, so the domain never sees the vocabulary of Prometheus or Grafana.
 
 ## Contributing
 

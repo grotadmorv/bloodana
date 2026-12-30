@@ -38,6 +38,34 @@ pub fn Calculation.name(calculation: Calculation) -> str {
     }
 }
 
+pub fn Calculation.title(calculation: Calculation) -> str {
+    match calculation {
+        .First => "First"
+        .FirstNotNull => "First *"
+        .Last => "Last"
+        .LastNotNull => "Last *"
+        .Min => "Min"
+        .MinAboveZero => "Min (above zero)"
+        .Max => "Max"
+        .Mean => "Mean"
+        .Median => "Median"
+        .Total => "Total"
+        .Count => "Count"
+        .Range => "Range"
+        .Delta => "Delta"
+        .Step => "Step"
+        .Difference => "Difference"
+        .DifferencePercent => "Difference percent"
+        .ChangeCount => "Change count"
+        .DistinctCount => "Distinct count"
+        .AllZeros => "All zeros"
+        .AllNulls => "All nulls"
+        .Variance => "Variance"
+        .StdDev => "StdDev"
+        .Percentile { rank } => "${rank}th %"
+    }
+}
+
 pub fn Calculation.all() -> Vec<Calculation> {
     [
         .First, .FirstNotNull, .Last, .LastNotNull

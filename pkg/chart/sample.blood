@@ -1,0 +1,27 @@
+namespace chart
+
+priv fn sampled(rows: [u64], xs: [f64], ys: [Option<f64>], scale: Scale, width: f64) -> Vec<u64> {
+    let columns = std.f64.max(width, 1.0)
+    if rows.len().to_f64() <= columns * 2.0 { return rows.to_vec() }
+    let kept: Vec<u64> = []
+    let start: u64 = 0
+    while start < rows.len() {
+        let column = std.f64.floor(share_in(scale, xs[rows[start]]) * columns)
+        let end = start + 1
+        while end < rows.len() && std.f64.floor(share_in(scale, xs[rows[end]]) * columns) == column { end += 1 }
+        push_extremes(mut kept, rows[start..end], ys)
+        start = end
+    }
+    kept
+}
+
+priv fn push_extremes(mut kept: Vec<u64>, rows: [u64], ys: [Option<f64>]) {
+    let lowest = rows[0]
+    let highest = rows[0]
+    for row in rows {
+        if (ys[row] ?? 0.0) < (ys[lowest] ?? 0.0) { lowest = row }
+        if (ys[row] ?? 0.0) > (ys[highest] ?? 0.0) { highest = row }
+    }
+    let wanted: Vec<u64> = [rows[0], std.num.min(lowest, highest), std.num.max(lowest, highest), rows[rows.len() - 1]]
+    for row in wanted { if kept.is_empty() || kept[kept.len() - 1] < row { kept.push(row) } }
+}

@@ -1,0 +1,60 @@
+namespace chart
+
+priv const KNOWN: Option<f64> = .Some(1.0)
+
+test "gaps split a line unless they are connected" {
+    let xs: Vec<f64> = [0.0, 1.0, 2.0, 3.0, 9.0]
+    let ys: Vec<Option<f64>> = [KNOWN, .None, KNOWN, KNOWN, KNOWN]
+    assert segments_of(xs, ys, joining_from(Map.new())) == [[0], [2, 3, 4]]
+    let always = sample_panel(.TimeSeries, [("connect_nulls", "always")]).options
+    assert segments_of(xs, ys, joining_from(always)) == [[0, 2, 3, 4]]
+    let apart = sample_panel(.TimeSeries, [("connect_nulls", "2"), ("disconnect", "5")]).options
+    assert segments_of(xs, ys, joining_from(apart)) == [[0, 2, 3], [4]]
+    let shorter = sample_panel(.TimeSeries, [("connect_nulls", "1ms")]).options
+    assert segments_of(xs, ys, joining_from(shorter)) == [[0], [2, 3, 4]]
+}
+
+test "sampling keeps the peaks" {
+    let count: u64 = 20_000
+    let xs = [i.to_f64() for i in 0..count]
+    let ys: Vec<Option<f64>> = [if i == 7_777 { .Some(900.0) } else if i == 12_345 { .Some(-900.0) } else { .Some(1.0) } for i in 0..count]
+    let rows = sampled([i for i in 0..count], xs, ys, Scale { curve: .Linear, low: 0.0, high: count.to_f64() }, 300.0)
+    assert rows.len() <= 1_204
+    assert rows.contains(7_777) && rows.contains(12_345)
+}
+
+test "stacking adds up, apart for each sign" {
+    let panel = sample_panel(.TimeSeries, [("stacking", "normal")])
+    let table = time_table(["a", "b"], [1.0, 3.0])
+    table.fields[2].cells[1] = .Number { value: -4.0 }
+    let tracks = stacked(read_lines(panel, [table.clone()], .Time, "", []).all)
+    assert tracks[1].bases == [.Some(1.0), .Some(0.0)]
+    assert tracks[1].tops == [.Some(2.0), .Some(-4.0)]
+    panel.options.insert("stacking", "percent")
+    let shares = stacked(read_lines(panel, [table], .Time, "", []).all)
+    assert shares[0].tops[0] == .Some(50.0) && shares[1].tops[0] == .Some(100.0)
+}
+
+test "smooth and stepped paths" {
+    let spots: Vec<Spot> = [Spot { x: 0.0, y: 0.0 }, Spot { x: 10.0, y: 5.0 }, Spot { x: 20.0, y: 0.0 }]
+    assert line_path(spots, .Linear) == "M0 0L10 5L20 0"
+    assert line_path(spots, .StepAfter) == "M0 0H10V5H20V0"
+    assert line_path(spots, .StepBefore) == "M0 0V5H10V0H20"
+    assert line_path(spots, .Smooth).starts_with("M0 0C3.33 1.67 6.67 5 10 5")
+}
+
+test "overrides change one field" {
+    let panel = sample_panel(.TimeSeries, [("fill", "10")])
+    let settings = Map.new<str, str>()
+    settings.insert("color", "red")
+    settings.insert("unit", "bytes")
+    settings.insert("display_name", "$${__field.name} total")
+    settings.insert("threshold_steps", "blue,80:red")
+    panel.overrides = [dashboard.Override { when: .Like { pattern: "/^w/" }, settings }]
+    let lines = read_lines(panel, [time_table(["reads", "writes"], [1.0, 2.0])], .Time, "", []).all
+    assert lines[0].tint.class == "s0" && lines[0].title == "reads"
+    assert lines[1].tint.class == "c-red" && lines[1].title == "writes total" && lines[1].style.unit == "bytes"
+    assert lines[1].style.thresholds.steps[0].start == 80.0
+    assert choice(lines[1].settings, "fill", "") == "10"
+    assert sides_for(lines) == ["left", "right"]
+}

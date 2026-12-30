@@ -1,0 +1,274 @@
+namespace chart
+
+priv const MOST_SPANS: u64 = 20_000
+priv const MOST_STATES: u64 = 20
+
+priv struct Span {
+    start: f64
+    end: f64
+    cell: frame.Cell
+    text: str
+    tint: Tint
+}
+
+priv struct Lane {
+    title: str
+    settings: Map<str, str>
+    style: display.Style
+    paint: Paint
+    spans: Vec<Span>
+}
+
+priv struct Known { texts: Vec<str> }
+
+priv fn draw_states(panel: dashboard.Panel, tables: [frame.Table], annotations: [dashboard.Annotation], view: dashboard.View, lasting: bool) -> html.Html {
+    let options = panel.options
+    let known = Known { texts: [] }
+    let all = lanes_from(panel, tables, view, lasting, mut known)
+    if all.is_empty() { return notice(panel, if no_rows(tables) { "No data" } else { "The data has no time field with states" }) }
+    let size = number_in(options, "page_size", 200.0, 1.0, 200.0).to_u64()
+    let pages = (all.len() + size - 1) / size
+    let page = number_in(options, "page", 1.0, 1.0, pages.to_f64()).to_u64() - 1
+    let lanes = all.slice(page * size, std.num.min(all.len(), (page + 1) * size))
+    let whole = view_area(view)
+    let legend = legend_for(options, state_entries(lanes), [], whole, "list")
+    let room = drawing_room(legend, whole)
+    let hidden = choice(options, "axis", "auto") == "hidden"
+    let widest: f64 = 0.0
+    for lane in lanes { widest = std.f64.max(widest, text_width(lane.title, TICK_SIZE)) }
+    let left: f64 = if hidden { 4.0 } else { number_in(options, "axis_width", std.f64.min(widest + 14.0, room.w * 0.3), 0.0, room.w * 0.8) }
+    let zones = offsets_from(options, view.offset_minutes)
+    let area = inset(room, left, 6.0, 16.0, 8.0 + 14.0 * zones.len().to_f64())
+    let across = time_scale(view.range)
+    if !lasting {
+        for lane in lanes { if lane.spans.len().to_f64() > area.w / 2.0 { return notice(panel, "Too many points to show: ${lane.spans.len()}. Widen the interval or shorten the time range") } }
+    }
+    let out = sheet(panel, legend, room, "${counted(all.len(), "row", "rows")} of states")
+    open(mut out, "defs", [])
+    write_blends(mut out, [lane.paint.clone() for lane in lanes])
+    close(mut out, "defs")
+    write_time_axis(mut out, area, view.range, across, zones, false)
+    let hits: Vec<Hit> = []
+    let step = area.h / lanes.len().to_f64()
+    for i in 0..lanes.len() {
+        let height = std.f64.max(step * number_in(options, "row_height", 0.9, 0.0, 1.0), 1.0)
+        let row = Area { y: area.y + i.to_f64() * step + (step - height) / 2.0, h: height, ..area }
+        if !hidden && (step >= 11.0 || i % std.f64.ceil(11.0 / step).to_u64() == 0) {
+            text_at(mut out, area.x - 8.0, row.y + height / 2.0 + 4.0, "ch-end", cut_to(lanes[i].title, left - 10.0, TICK_SIZE))
+        }
+        write_lane(mut out, mut hits, options, view.offset_minutes, row, across, lanes[i], lasting)
+    }
+    write_notes(mut out, bare_scene(room, area, across), notes_for(panel, annotations, view.range), options, view.offset_minutes)
+    write_hits(mut out, room, hits, "ch-band", options)
+    if pages > 1 { text_at(mut out, 4.0, bottom_of(room) - 6.0, "ch-start", "Page ${page + 1} of $pages") }
+    sealed(move out, legend)
+}
+
+priv fn lanes_from(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View, lasting: bool, mut known: Known) -> Vec<Lane> {
+    let lanes: Vec<Lane> = []
+    let budget = MOST_SPANS
+    for table in tables {
+        let times = [field.clone() for field in table.fields if field.kind == .Time]
+        if times.is_empty() { continue }
+        for field in table.fields {
+            if field.kind == .Time || lanes.len() >= 2_000 { continue }
+            let settings = settings_for(panel, table, field)
+            if hidden_in(settings, "viz") { continue }
+            let style = dashboard.restyled(panel.style, settings)
+            let paint = paint_for(settings, field.name, lanes.len(), if field.kind == .Number { "thresholds" } else { "states" })
+            let extent = extent_of(field.numbers())
+            let moments = moments_of(times, field)
+            let spans = if lasting { lasting_spans(moments, settings, view) } else { single_spans(moments, view) }
+            let lane = Lane { title: title_for(field, settings), settings, style, paint, spans: [] }
+            for span in spans {
+                if budget == 0 { break }
+                budget -= 1
+                lane.spans.push(colored(span, lane, field.kind, extent, mut known))
+            }
+            lanes.push(lane)
+        }
+    }
+    lanes
+}
+
+priv struct Moments {
+    starts: Vec<f64>
+    ends: Vec<Option<f64>>
+    cells: Vec<frame.Cell>
+}
+
+priv fn moments_of(times: [frame.Field], field: frame.Field) -> Moments {
+    let rows: Vec<(f64, u64)> = []
+    for row in 0..std.num.min(times[0].cells.len(), field.cells.len()) {
+        if finite(times[0].cells[row].as_number()) is .Some(at) { rows.push((at, row)) }
+    }
+    rows.sort_by({ (a: (f64, u64), b: (f64, u64)) -> std.Ordering => compare(a.0, b.0) })
+    let moments = Moments { starts: [], ends: [], cells: [] }
+    for pair in rows {
+        moments.starts.push(pair.0)
+        moments.ends.push(if times.len() > 1 { finite(times[1].cell(pair.1).as_number()) } else { .None })
+        moments.cells.push(field.cells[pair.1].clone())
+    }
+    moments
+}
+
+priv fn is_gap(cell: frame.Cell) -> bool {
+    match cell {
+        .Null | .Nested { .. } => true
+        .Sparkline { value, .. } => value.is_none()
+        .Text { value } => value.is_empty()
+        .Number { value } => std.f64.is_nan(value)
+        .Truth { .. } | .Time { .. } => false
+    }
+}
+
+priv fn plain_span(start: f64, end: f64, cell: frame.Cell) -> Span {
+    Span { start, end, cell: cell.clone(), text: "", tint: slot_tint(0) }
+}
+
+priv fn lasting_spans(moments: Moments, settings: Map<str, str>, view: dashboard.View) -> Vec<Span> {
+    let joining = joining_from(settings)
+    let merges = flag(settings, "merge", true)
+    let from = view.range.from_ms.to_f64()
+    let to = view.range.to_ms.to_f64()
+    let finish = std.f64.min(to, std.f64.max(view.now_ms.to_f64(), from))
+    let spans: Vec<Span> = []
+    let count = moments.starts.len()
+    for i in 0..count {
+        let cell = moments.cells[i]
+        if is_gap(cell) { continue }
+        let start = moments.starts[i]
+        let next = i + 1
+        while next < count && is_gap(moments.cells[next]) { next += 1 }
+        let resumes = if next < count { moments.starts[next] } else { std.f64.max(finish, start) }
+        let bridged = next == i + 1 || resumes - start <= joining.over_nulls
+        let end = if bridged { resumes } else { moments.starts[i + 1] }
+        if moments.ends[i] is .Some(given) { end = std.f64.max(given, start) }
+        if end - start > joining.apart { end = start + joining.apart }
+        if end < from || start > to { continue }
+        let last = spans.len()
+        if merges && last > 0 && spans[last - 1].end >= start && spans[last - 1].cell == cell {
+            spans[last - 1].end = std.f64.max(spans[last - 1].end, end)
+        } else {
+            spans.push(plain_span(start, end, cell))
+        }
+    }
+    spans
+}
+
+priv fn single_spans(moments: Moments, view: dashboard.View) -> Vec<Span> {
+    let from = view.range.from_ms.to_f64()
+    let to = view.range.to_ms.to_f64()
+    let apart = to - from
+    for i in 1..moments.starts.len() {
+        let gap = moments.starts[i] - moments.starts[i - 1]
+        if gap > 0.0 { apart = std.f64.min(apart, gap) }
+    }
+    if moments.starts.len() < 2 { apart = apart / 20.0 }
+    let spans: Vec<Span> = []
+    for i in 0..moments.starts.len() {
+        let at = moments.starts[i]
+        if is_gap(moments.cells[i]) || at < from || at > to { continue }
+        spans.push(plain_span(at - apart / 2.0, at + apart / 2.0, moments.cells[i]))
+    }
+    spans
+}
+
+priv fn colored(span: Span, lane: Lane, kind: frame.Kind, extent: Extent, mut known: Known) -> Span {
+    let shown = lane.style.show(span.cell, extent.low, extent.high)
+    let ranked = kind == .Number && !(lane.paint is .Flat { .. } | .Shade { .. })
+    let tint = if ranked { value_tint(lane.paint, lane.style, span.cell.as_number(), extent) } else { mapped_tint(state_tint(lane, shown.text, mut known), lane.style, span.cell) }
+    Span { start: span.start, end: span.end, cell: span.cell.clone(), text: shown.text.clone(), tint }
+}
+
+priv fn state_tint(lane: Lane, text: str, mut known: Known) -> Tint {
+    if choice(lane.settings, "color", "") is "" {
+        for i in 0..known.texts.len() { if known.texts[i] == text { return slot_tint(i) } }
+        if known.texts.len() < 1_000 { known.texts.push(text.clone()) }
+        return slot_tint(known.texts.len() - 1)
+    }
+    value_tint(lane.paint, lane.style, .None, no_extent())
+}
+
+priv fn write_lane(
+    mut out: str, mut hits: Vec<Hit>, options: Map<str, str>, offset: i64, row: Area, across: Scale, lane: Lane, lasting: bool
+) {
+    let column = if lasting { 1.0 } else { number_in(options, "column_width", 0.9, 0.0, 1.0) }
+    let fill = px(number_in(lane.settings, "fill", 80.0, 0.0, 100.0) / 100.0)
+    let line_width = number_in(lane.settings, "line_width", 0.0, 0.0, 10.0)
+    let drawn_to = row.x - 1.0
+    for span in lane.spans {
+        let left = std.f64.max(x_in(row, across, span.start), row.x)
+        let right = std.f64.min(x_in(row, across, span.end), right_of(row))
+        let trimmed = std.f64.max((right - left) * column, 1.0)
+        let start = left + std.f64.max(right - left - trimmed, 0.0) / 2.0
+        if start + trimmed - drawn_to < 0.4 { continue }
+        drawn_to = start + trimmed
+        let gap: f64 = if lasting && trimmed > 4.0 { 1.0 } else { 0.0 }
+        let block = Area { x: start, y: row.y, w: std.f64.max(trimmed - gap, 0.5), h: row.h }
+        let head = "${full_time(span.start.to_i64(), offset, window.SECOND)}${if lasting { " to ${full_time(span.end.to_i64(), offset, window.SECOND)}" } else { "" }}"
+        leaf(mut out, "rect", [
+            ("x", px(block.x)), ("y", px(block.y)), ("width", px(block.w)), ("height", px(block.h)), ("class", span.tint.class.clone())
+            ("fill", span.tint.ink.clone()), ("fill-opacity", fill.clone()), ("stroke", if line_width > 0.0 { span.tint.ink.clone() } else { "" })
+            ("stroke-width", if line_width > 0.0 { px(line_width) } else { "" })
+        ])
+        write_state_text(mut out, options, span, block)
+        if hidden_in(lane.settings, "tooltip") { continue }
+        hits.push(Hit { area: block, round: false, head, rows: [TipRow { tint: span.tint.clone(), name: lane.title.clone(), value: span.text.clone(), rank: 0.0 }] })
+    }
+}
+
+priv fn write_state_text(mut out: str, options: Map<str, str>, span: Span, block: Area) {
+    let mode = choice(options, "values", "auto")
+    let width = text_width(span.text, TICK_SIZE)
+    if mode == "never" || (mode != "always" && (width + 10.0 > block.w || block.h < 14.0)) { return }
+    let y = block.y + block.h / 2.0 + 4.0
+    match choice(options, "align", "left") {
+        "center" => text_at(mut out, block.x + block.w / 2.0, y, "ch-middle ch-over", shortened(span.text, 100))
+        "right" => text_at(mut out, right_of(block) - 5.0, y, "ch-end ch-over", shortened(span.text, 100))
+        _ => text_at(mut out, block.x + 5.0, y, "ch-start ch-over", shortened(span.text, 100))
+    }
+}
+
+priv fn state_entries(lanes: [Lane]) -> Vec<Entry> {
+    let entries: Vec<Entry> = []
+    let seen: Vec<str> = []
+    for lane in lanes {
+        if hidden_in(lane.settings, "legend") { continue }
+        let brackets = lane.paint == .ByThreshold && lane.style.mappings.is_empty() && has_numbers(lane)
+        if brackets {
+            for entry in bracket_entries(lane) {
+                if seen.contains(entry.name) { continue }
+                seen.push(entry.name.clone())
+                entries.push(entry.clone())
+            }
+            continue
+        }
+        if lane.paint is .Blend { .. } { continue }
+        for span in lane.spans {
+            if entries.len() >= MOST_STATES { return entries }
+            if seen.contains(span.text) { continue }
+            seen.push(span.text.clone())
+            entries.push(Entry { tint: span.tint.clone(), mark: .Block, name: span.text.clone(), values: [] })
+        }
+    }
+    entries
+}
+
+priv fn has_numbers(lane: Lane) -> bool {
+    for span in lane.spans { if span.cell is .Number { .. } { return true } }
+    false
+}
+
+priv fn bracket_entries(lane: Lane) -> Vec<Entry> {
+    let thresholds = lane.style.thresholds
+    let unit = display.Unit.find(if thresholds.mode == .Percentage { "percent" } else { lane.style.unit })
+    let steps = thresholds.steps.clone()
+    steps.sort_by({ (a: display.Step, b: display.Step) -> std.Ordering => compare(a.start, b.start) })
+    let first = if steps.is_empty() { "All values" } else { "< ${unit.show(steps[0].start, lane.style.decimals)}" }
+    let entries: Vec<Entry> = [Entry { tint: color_tint(thresholds.base), mark: .Block, name: first, values: [] }]
+    for i in 0..std.num.min(steps.len(), MOST_STEPS) {
+        entries.push(Entry { tint: color_tint(steps[i].color), mark: .Block, name: "${unit.show(steps[i].start, lane.style.decimals)}+", values: [] })
+    }
+    entries
+}

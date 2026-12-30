@@ -1,0 +1,15 @@
+namespace dashboard
+
+test "a field setting beats the panel and an override beats both" {
+    let panel = Panel.new(1, "cpu", .Gauge, Place { x: 0, y: 0, w: 12, h: 8 })
+    panel.style.high = .Some(50.0)
+    let field = frame.Field.new("cpu", .Number, [.Number { value: 1.0 }])
+    let table = frame.Table.new("A", [field.clone()])
+    assert panel.style_for(table, field).high == .Some(50.0)
+    field.config.insert("max", "100")
+    assert panel.style_for(table, field).high == .Some(100.0)
+    let settings: Map<str, str> = Map.new()
+    settings.insert("max", "200")
+    panel.overrides = [Override { when: .Named { name: "cpu" }, settings }]
+    assert panel.style_for(table, field).high == .Some(200.0)
+}

@@ -1,0 +1,75 @@
+namespace testdata
+
+@derive(Copy, Eq, Show)
+pub enum Scenario {
+    RandomWalk, RandomWalkTable, PredictablePulse, CsvWave, CsvMetricValues, CsvContent, StaticTable, States, Ohlc, Scatter
+    Trend, LinearHeatmap, ExponentialHeatmap, Logs, NodeGraph, FlameGraph, Trace, Annotations, Places, NoData, OutsideRange
+    Failing
+}
+
+pub fn Scenario.all() -> Vec<Scenario> {
+    [
+        .RandomWalk, .RandomWalkTable, .PredictablePulse, .CsvWave, .CsvMetricValues, .CsvContent, .StaticTable, .States
+        .Ohlc, .Scatter, .Trend, .LinearHeatmap, .ExponentialHeatmap, .Logs, .NodeGraph, .FlameGraph, .Trace, .Annotations
+        .Places, .NoData, .OutsideRange, .Failing
+    ]
+}
+
+pub fn Scenario.name(scenario: Scenario) -> str {
+    match scenario {
+        .RandomWalk => "random_walk"
+        .RandomWalkTable => "random_walk_table"
+        .PredictablePulse => "predictable_pulse"
+        .CsvWave => "predictable_csv_wave"
+        .CsvMetricValues => "csv_metric_values"
+        .CsvContent => "csv_content"
+        .StaticTable => "table_static"
+        .States => "states"
+        .Ohlc => "ohlc"
+        .Scatter => "scatter"
+        .Trend => "trend"
+        .LinearHeatmap => "linear_heatmap_bucket_data"
+        .ExponentialHeatmap => "exponential_heatmap_bucket_data"
+        .Logs => "logs"
+        .NodeGraph => "node_graph"
+        .FlameGraph => "flame_graph"
+        .Trace => "trace"
+        .Annotations => "annotations"
+        .Places => "places"
+        .NoData => "no_data_points"
+        .OutsideRange => "datapoints_outside_range"
+        .Failing => "server_error_500"
+    }
+}
+
+pub fn Scenario.title(scenario: Scenario) -> str {
+    match scenario {
+        .RandomWalk => "Random walk"
+        .RandomWalkTable => "Random walk table"
+        .PredictablePulse => "Predictable pulse"
+        .CsvWave => "Predictable CSV wave"
+        .CsvMetricValues => "CSV metric values"
+        .CsvContent => "CSV content"
+        .StaticTable => "Table static"
+        .States => "Service states"
+        .Ohlc => "Open, high, low, close"
+        .Scatter => "Scatter points"
+        .Trend => "Trend over a number"
+        .LinearHeatmap => "Linear heatmap bucket data"
+        .ExponentialHeatmap => "Exponential heatmap bucket data"
+        .Logs => "Logs"
+        .NodeGraph => "Node graph"
+        .FlameGraph => "Flame graph"
+        .Trace => "Trace"
+        .Annotations => "Annotations"
+        .Places => "Places on a map"
+        .NoData => "No data points"
+        .OutsideRange => "Datapoints outside range"
+        .Failing => "Conditional error"
+    }
+}
+
+pub fn Scenario.from_name(name: str) -> Option<Scenario> {
+    for scenario in Scenario.all() { if scenario.name() == name { return .Some(scenario) } }
+    .None
+}

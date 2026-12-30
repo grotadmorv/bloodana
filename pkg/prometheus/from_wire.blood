@@ -1,0 +1,76 @@
+namespace prometheus
+
+pub const NAME: str = "__name__"
+
+priv const FARTHEST_SECONDS: f64 = 2.5e11
+
+@derive(Eq, Show)
+pub struct Reading {
+    pub series: Vec<frame.Series>
+    pub text: Option<str>
+}
+
+pub fn read_result(data: std.json.DocNode) -> Reading fails { source.Failure } {
+    let .Some(result) = data.get("result") else { fail source.Failure { reason: "the answer has no result" } }
+    match upstream.text_at(data, "resultType") {
+        "matrix" => Reading { series: read_all(result, "values"), text: .None }
+        "vector" => Reading { series: read_all(result, "value"), text: .None }
+        "scalar" => {
+            let points: Vec<frame.Point> = []
+            if read_point(result) is .Some(point) { points.push(point) }
+            Reading { series: [frame.Series.new("", frame.Labels.empty(), points)], text: .None }
+        }
+        "string" => {
+            let .Some(said) = result.at(1) else { fail source.Failure { reason: "the answer has an empty string" } }
+            Reading { series: [], text: .Some(said.as_str() ?? "") }
+        }
+        other => fail source.Failure { reason: "the answer has an unknown type: $other" }
+    }
+}
+
+pub fn show_metric(labels: frame.Labels) -> str {
+    let name = labels.get(NAME) ?? ""
+    let rest = labels.without(NAME)
+    if rest.is_empty() { name } else { "$name${rest.text()}" }
+}
+
+priv fn read_all(result: std.json.DocNode, key: str) -> Vec<frame.Series> {
+    let all: Vec<frame.Series> = []
+    if !result.is_array() { return all }
+    let walk = result.elems()
+    while walk.next(result) is .Some(item) {
+        let labels = if item.get("metric") is .Some(metric) { upstream.labels_in(metric) } else { frame.Labels.empty() }
+        let points: Vec<frame.Point> = []
+        if item.get(key) is .Some(values) {
+            if key == "value" {
+                if read_point(values) is .Some(point) { points.push(point) }
+            } else if values.is_array() {
+                let inner = values.elems()
+                while inner.next(values) is .Some(pair) { if read_point(pair) is .Some(point) { points.push(point) } }
+            }
+        }
+        all.push(frame.Series { name: "", labels, points })
+    }
+    all
+}
+
+priv fn read_point(pair: std.json.DocNode) -> Option<frame.Point> {
+    if !pair.is_array() { return .None }
+    let .Some(first) = pair.at(0) else { return .None }
+    let .Some(second) = pair.at(1) else { return .None }
+    let .Some(seconds) = first.as_f64() else { return .None }
+    if !(std.f64.abs(seconds) <= FARTHEST_SECONDS) { return .None }
+    .Some(frame.Point { at_ms: std.f64.round(seconds * 1_000.0).to_i64(), value: read_number(second.as_str() ?? "") })
+}
+
+pub fn read_number(text: str) -> Option<f64> {
+    match text {
+        "NaN" => .None
+        "+Inf" | "Inf" => .Some(std.f64.INFINITY)
+        "-Inf" => .Some(std.f64.NEG_INFINITY)
+        _ => {
+            let value = std.num.parse_f64(text) catch { std.Malformed { .. } => return .None }
+            .Some(value)
+        }
+    }
+}

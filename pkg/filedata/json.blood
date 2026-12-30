@@ -1,0 +1,76 @@
+namespace filedata
+
+priv const DEEPEST: u64 = 4
+
+pub fn read_json(text: str, selector: str, source: str) -> frame.Table fails { source.Failure } {
+    let root = std.json.Value.parse(text) catch { bad => fail source.Failure { reason: "the JSON is broken at byte ${bad.offset()}" } }
+    let picked = select(root, selector)?
+    let grid = Grid { names: [], places: Map.new(), columns: [], rows: 0 }
+    match picked {
+        .List { .. } => {
+            if picked.len() > MOST_ROWS { fail source.Failure { reason: "the JSON has more than $MOST_ROWS rows" } }
+            for i in 0..picked.len() {
+                if picked.at_view(i) is .Some(item) { grid.add_row(item)? }
+            }
+        }
+        _ => grid.add_row(picked)?
+    }
+    grid.finish(source)
+}
+
+priv struct Grid {
+    names: Vec<str>
+    places: Map<str, u64>
+    columns: Vec<Vec<frame.Cell>>
+    rows: u64
+}
+
+priv fn Grid.add_row(mut grid: Grid, item: std.json.Value) fails { source.Failure } {
+    match item {
+        .Object { keys, values } => for i in 0..item.len() { grid.add_value(keys[i], values[i], 1)? }
+        .List { .. } => for i in 0..std.num.min(item.len(), MOST_COLUMNS) {
+            if item.at_view(i) is .Some(value) { grid.add_value("column ${i + 1}", value, DEEPEST)? }
+        }
+        _ => grid.add_value("value", item, DEEPEST)?
+    }
+    grid.rows += 1
+    if grid.rows * grid.names.len() > MOST_CELLS { fail source.Failure { reason: "the JSON has more than $MOST_CELLS cells" } }
+}
+
+priv fn Grid.add_value(mut grid: Grid, name: str, value: std.json.Value, depth: u64) fails { source.Failure } {
+    if depth < DEEPEST && value is .Object { keys, values } {
+        for i in 0..value.len() { grid.add_value("$name.${keys[i]}", values[i], depth + 1)? }
+        return
+    }
+    let place = grid.place_of(name)?
+    while grid.columns[place].len() < grid.rows { grid.columns[place].push(.Null) }
+    if grid.columns[place].len() == grid.rows { grid.columns[place].push(cell_of(value)) }
+}
+
+priv fn Grid.place_of(mut grid: Grid, name: str) -> u64 fails { source.Failure } {
+    if grid.places.lookup(name) is .Some(place) { return place }
+    if grid.names.len() == MOST_COLUMNS { fail source.Failure { reason: "the JSON has more than $MOST_COLUMNS columns" } }
+    let place = grid.names.len()
+    grid.names.push(name.clone())
+    grid.places.insert(name.clone(), place)
+    grid.columns.push([])
+    place
+}
+
+priv fn Grid.finish(mut grid: Grid, source: str) -> frame.Table {
+    for column in mut grid.columns {
+        column.reserve(grid.rows - std.num.min(column.len(), grid.rows))
+        while column.len() < grid.rows { column.push(.Null) }
+    }
+    build_table(source, grid.names, grid.columns)
+}
+
+priv fn cell_of(value: std.json.Value) -> frame.Cell {
+    match value {
+        .Null => .Null
+        .Bool { value: truth } => .Truth { value: truth }
+        .Number { .. } => frame.Cell.of(value.as_f64())
+        .Str { value: text } => .Text { value: text.clone() }
+        .List { .. } | .Object { .. } => .Text { value: value.encode() }
+    }
+}

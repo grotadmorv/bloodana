@@ -1,0 +1,118 @@
+namespace chart
+
+@derive(Copy)
+priv struct Shows {
+    name: bool
+    value: bool
+}
+
+priv fn shows_for(panel: dashboard.Panel, reading: Reading, many: bool) -> Shows {
+    match choice(panel.options, "text", "auto") {
+        "value" => Shows { name: false, value: true }
+        "name" => Shows { name: true, value: false }
+        "none" => Shows { name: false, value: false }
+        "value_and_name" => Shows { name: true, value: true }
+        _ => Shows { name: many || panel.title.is_empty() || reading.named, value: true }
+    }
+}
+
+priv fn draw_stat(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> html.Html {
+    let readings = read_values(panel, tables, "thresholds")
+    if readings.is_empty() { return notice(panel, "No data") }
+    let room = view_area(view)
+    let flow: Flow = match choice(panel.options, "orientation", "auto") {
+        "horizontal" => .Row
+        "vertical" => .Column
+        _ => .Auto
+    }
+    let tiles = tiles_for(readings.len(), room, flow, TileSize { ratio: 2.4, least_w: 60.0, least_h: 34.0, gap: 6.0 })
+    let legend = legend_for(panel.options, [], [], room, "hidden")
+    let out = tile_sheet(panel, legend, room, tiles.whole, readings_summary(readings))
+    write_blends_of(mut out, readings)
+    for i in 0..readings.len() { write_stat(mut out, panel, readings[i], tiles.each[i], readings.len() > 1) }
+    sealed(move out, legend)
+}
+
+priv fn write_stat(mut out: str, panel: dashboard.Panel, reading: Reading, tile: Area, many: bool) {
+    let mode = choice(panel.options, "color_mode", "value")
+    let filled = mode.starts_with("background")
+    open(mut out, "g", [("class", "ch-tile")])
+    element(mut out, "title", [], "${reading.title}: ${reading.text}")
+    if filled {
+        leaf(mut out, "rect", [
+            ("x", px(tile.x)), ("y", px(tile.y)), ("width", px(tile.w)), ("height", px(tile.h)), ("rx", "4"), ("class", reading.tint.class.clone())
+            ("fill", if mode == "background" { stat_gradient(mut out, reading) } else { reading.tint.ink.clone() })
+        ])
+    } else {
+        rect_at(mut out, tile, "ch-target")
+    }
+    let has_graph = choice(panel.options, "graph", "area") == "area" && tile.h >= 60.0 && tile.w >= 60.0 && reading.xs.len() > 1
+    if has_graph {
+        let strip = Area { x: tile.x, y: tile.y + tile.h * 0.7, w: tile.w, h: tile.h * 0.3 }
+        if filled {
+            let pale = reading.clone()
+            pale.tint = Tint { class: if over_class(reading) == "ch-over" { "ch-shadow" } else { "ch-pale" }, ink: "currentColor", again: false }
+            spark(mut out, strip, pale, "0.25")
+        } else {
+            spark(mut out, strip, reading, "0.15")
+        }
+    }
+    let ink = if filled { over_class(reading) } else if mode == "none" { "ch-strong" } else { "ch-tone" }
+    write_stat_texts(mut out, panel, reading, if has_graph { Area { h: tile.h * 0.7, ..tile } } else { tile }, many, ink)
+    close(mut out, "g")
+}
+
+priv fn stat_gradient(mut out: str, reading: Reading) -> str {
+    if reading.tint.class.is_empty() { return reading.tint.ink.clone() }
+    let name = "ch-slant-${reading.tint.class}"
+    open(mut out, "linearGradient", [("id", name.clone()), ("x1", "0"), ("y1", "0"), ("x2", "1"), ("y2", "1")])
+    leaf(mut out, "stop", [("offset", "0"), ("class", "ch-stop ${reading.tint.class}")])
+    leaf(mut out, "stop", [("offset", "1"), ("class", "ch-stop ${reading.tint.class}"), ("stop-opacity", "0.72")])
+    close(mut out, "linearGradient")
+    "url(#$name)"
+}
+
+priv fn write_stat_texts(mut out: str, panel: dashboard.Panel, reading: Reading, tile: Area, many: bool, ink: str) {
+    let options = panel.options
+    let shows = shows_for(panel, reading, many)
+    let change: Option<f64> = if flag(options, "percent_change", false) && choice(options, "show", "calculate") == "calculate" { reading.change } else { .None }
+    let pad = std.f64.min(10.0, tile.w * 0.06)
+    let wide = shows.name && shows.value && flag(options, "wide_layout", true) && tile.w > tile.h * 2.6 && tile.w > 160.0
+    let centered = choice(options, "text_align", "auto") == "center" || (!many && !wide)
+    let name_size = number_in(options, "title_size", std.f64.min(std.f64.max(tile.h * 0.16, 11.0), 18.0), 4.0, 200.0)
+    let x = if centered && !wide { tile.x + tile.w / 2.0 } else { tile.x + pad }
+    let anchor = if centered && !wide { "ch-middle" } else { "ch-start" }
+    let name_room: f64 = if shows.name && !wide { name_size * 1.3 } else { 0.0 }
+    let change_room: f64 = if change.is_some() { std.f64.max(tile.h * 0.14, 12.0) } else { 0.0 }
+    let value_width = if wide { tile.w * 0.55 } else { tile.w } - pad * 2.0
+    let fitted = fitting(reading.text, value_width, (tile.h - name_room - change_room) * 0.62, 9.0, 120.0)
+    let value_size = number_in(options, "value_size", fitted, 4.0, 400.0)
+    let block = name_room + change_room + if shows.value { value_size } else { 0.0 }
+    let y = tile.y + std.f64.max((tile.h - block) / 2.0, 0.0)
+    if shows.name {
+        let limit = if wide { tile.w * 0.45 - pad } else { tile.w - pad * 2.0 }
+        let class = if ink.starts_with("ch-over") { ink.clone() } else { "ch-quiet" }
+        sized_text(mut out, x, if wide { tile.y + tile.h / 2.0 + name_size * 0.35 } else { y + name_size }, name_size, "$anchor $class", cut_to(reading.title, limit, name_size))
+        if !wide { y = y + name_room }
+    }
+    if !shows.value { return }
+    let value_x = if wide { right_of(tile) - pad } else { x }
+    let value_anchor = if wide { "ch-end" } else { anchor }
+    open(mut out, "g", [("class", reading.tint.class.clone()), ("fill", reading.tint.ink.clone())])
+    sized_text(mut out, value_x, y + value_size * 0.86, value_size, "$value_anchor ch-value $ink", cut_to(reading.text, value_width, value_size))
+    close(mut out, "g")
+    let .Some(share) = change else { return }
+    let size = number_in(options, "percent_size", change_room * 0.85, 4.0, 200.0)
+    let color = if ink.starts_with("ch-over") { "" } else { change_class(choice(options, "percent_color", "standard"), share, reading.tint) }
+    open(mut out, "g", [("class", color), ("fill", "currentColor")])
+    let arrow = if share > 0.0 { "▲ +" } else if share < 0.0 { "▼ " } else { "" }
+    let class = if ink.starts_with("ch-over") { ink.clone() } else { "ch-tone" }
+    sized_text(mut out, value_x, y + value_size + size, size, "$value_anchor $class", "$arrow${display.show_number(share * 100.0, .Some(1))}%")
+    close(mut out, "g")
+}
+
+priv fn change_class(mode: str, share: f64, tint: Tint) -> str {
+    if mode == "same" { return tint.class.clone() }
+    if share == 0.0 { return "c-gray" }
+    if (share > 0.0) == (mode != "inverted") { "c-green" } else { "c-red" }
+}

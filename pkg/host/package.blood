@@ -1,0 +1,12 @@
+Package {
+    name: "host"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Process]
+    deps: [
+        Dep { name: "alerting" }
+        Dep { name: "frame" }
+        Dep { name: "pattern" }
+        Dep { name: "source" }
+        Dep { name: "window" }
+    ]
+}

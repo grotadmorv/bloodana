@@ -10,18 +10,22 @@ What Bloodana covers, checked against the Grafana documentation. A line is marke
 | Units | Engine, 32 units |
 | Thresholds and value mappings | Engine |
 | Expressions: math, reduce, resample, threshold | Engine |
-| Transformations | Engine, 23 of them |
-| Transformations: config from query results, format string, format time, group to nested tables, heatmap, join by labels, lookup fields, prepare time series, smoothing, spatial, time series to table | Not started |
-| Data sources | Not started |
+| Transformations | Engine, 34 of them; not applied to annotations, and lookup only knows countries, US states and airports |
+| Data source: this machine, 37 live metrics | Engine, history in memory |
+| Data source: Prometheus | Engine, tested against stand-ins only; no exemplars or native histograms |
+| Data source: Loki | Engine, tested against stand-ins only |
+| Data sources: CSV, JSON, test data, mixed, another panel, expressions | Engine |
+| Other data sources, plugins, streaming | Not started |
 | Dashboards, nested folders, versions with compare and restore, library panels, playlists, snapshots, annotations, links | Engine, kept in files |
 | Dashboard variables: query, custom, text box, constant, data source, interval, switch, label filters | Engine, label filters are not added to queries by themselves |
 | Repeated panels and rows, field overrides, relative time | Engine |
 | Provisioning | Engine, read at start only |
-| Visualizations | Not started |
+| Time series, bar chart, stat, gauge, bar gauge, pie, state timeline, status history, heatmap, histogram, candlestick, trend, XY chart | Engine, drawn as SVG on the server; no zoom by dragging, no shared crosshair, no legend click |
+| Table, logs, text, news, node graph, flame graph, traces, geomap, canvas, lists | Not started |
 | Explore | Not started |
 | Alert rule states, pending period, no data, errors, missing series | Engine |
 | Notification policies, grouping, repeat | Engine |
-| Silences, mute and active timings, inhibition | Engine, time zones as a fixed offset |
+| Silences, mute and active timings, inhibition | Engine, with named time zones |
 | Contact points, message templates, rule groups, keep firing for | Not started |
 | Users, roles, teams, service accounts, folder and dashboard permissions, public links | Engine, one organization |
 | Custom roles, LDAP, OAuth | Not started |

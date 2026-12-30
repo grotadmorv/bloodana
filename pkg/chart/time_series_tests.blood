@@ -1,0 +1,81 @@
+namespace chart
+
+test "a time series draws one path for each series" {
+    let page = drawn(.TimeSeries, [], [time_table(["web", "api"], [1.0, 5.0, 3.0])])
+    assert page.starts_with("<div class=\"ch\">")
+    assert count_of(page, "class=\"ch-line s") == 2
+    assert page.contains("aria-label=\"load: 2 series, web, api\"")
+    assert page.contains("ch-tip-head")
+}
+
+test "options change the drawing" {
+    let table = time_table(["web"], [10.0, 50.0, 30.0])
+    assert page_of(.TimeSeries, [("tooltip", "hidden")], table).contains("ch-tip") == false
+    assert page_of(.TimeSeries, [("legend", "hidden")], table).contains("ch-legend") == false
+    assert page_of(.TimeSeries, [("legend", "table"), ("legend_values", "max")], table).contains("<th scope=\"col\">Max</th>")
+    assert page_of(.TimeSeries, [("draw", "bars")], table).contains("ch-line") == false
+    assert page_of(.TimeSeries, [("thresholds", "dashed"), ("threshold_steps", "40:red")], table).contains("stroke-dasharray=\"6 4\"")
+    assert page_of(.TimeSeries, [("thresholds", "area"), ("threshold_steps", "40:red")], table).contains("ch-region c-red")
+    assert page_of(.TimeSeries, [("axis", "hidden")], table).contains("ch-end") == false
+    assert page_of(.TimeSeries, [("values", "always")], table).contains(">50</text>")
+    assert page_of(.TimeSeries, [("hide_in", "legend")], table).contains("ch-legend") == false
+}
+
+test "notes show points and regions of this panel" {
+    let point = dashboard.Annotation {
+        id: 1, dashboard_uid: "", panel_id: .Some(7), from_ms: NOW + 60_000, to_ms: NOW + 60_000, text: "deploy <1>", tags: ["a"], author: "sam"
+    }
+    let other = dashboard.Annotation { panel_id: .Some(8), text: "elsewhere", ..point.clone() }
+    let span = dashboard.Annotation { panel_id: .None, to_ms: NOW + 120_000, text: "outage", ..point.clone() }
+    let found = draw_with(sample_panel(.TimeSeries, []), [time_table(["web"], [1.0, 2.0])], [point, other, span], sample_view())
+    let .Some(page) = found else { assert false; return }
+    assert page.as_str().contains("deploy &lt;1&gt; [a] (sam)")
+    assert !page.as_str().contains("elsewhere")
+    assert count_of(page.as_str().clone(), "ch-note-area") == 1
+}
+
+test "hostile text stays text" {
+    let evil = "\"><script>alert(1)</script>"
+    let page = drawn(.TimeSeries, [("legend", "table"), ("axis_label", evil.clone())], [time_table([evil], [1.0, 2.0])])
+    assert !page.contains("<script")
+    assert !page.contains("\"><script")
+}
+
+test "empty, null and odd numbers never break a line chart" {
+    assert drawn(.TimeSeries, [], []).contains("No data")
+    assert drawn(.TimeSeries, [], [frame.Table.new("A", [number_field("a", [1.0])])]).contains("no time field")
+    let nothing = time_table(["a"], [1.0, 2.0])
+    nothing.fields[1].cells = [.Null, .Null]
+    assert page_of(.TimeSeries, [], nothing).contains("ch-plot")
+    let odd = time_table(["a", "b"], [std.f64.NAN, std.f64.INFINITY, -std.f64.INFINITY, std.f64.MAX, -std.f64.MAX, 0.0])
+    let stackings: Vec<str> = ["none", "normal", "percent"]
+    let choices: Vec<str> = ["linear", "log10", "log2", "symlog"]
+    for scale in choices {
+        for stacking in stackings {
+            let page = page_of(.TimeSeries, [("scale", scale.clone()), ("stacking", stacking.clone()), ("fill", "20"), ("interpolation", "smooth"), ("values", "always")], odd)
+            assert page.contains("ch-plot") && !page.contains("=\"NaN") && !page.contains("inf")
+        }
+    }
+}
+
+test "many points stay within the pixel budget" {
+    let values = [std.f64.sin(i.to_f64()) for i in 0..30_000u64]
+    let table = frame.Table.new("A", [
+        frame.Field.new("Time", .Time, [frame.Cell.Time { ms: NOW + i.to_i64() * 120 } for i in 0..30_000u64]), number_field("a", values)
+    ])
+    assert page_of(.TimeSeries, [], table).len() < 200_000
+}
+
+test "a hostile view is made sane" {
+    let view = dashboard.View {
+        width: std.f64.NAN, height: -5.0, range: window.TimeRange { from_ms: std.i64.MAX, to_ms: std.i64.MIN }, offset_minutes: std.i64.MIN, now_ms: 0
+    }
+    assert draw(sample_panel(.TimeSeries, []), [time_table(["a"], [1.0, 2.0])], view).is_some()
+}
+
+test "a trend needs rising values" {
+    let up = frame.Table.new("A", [number_field("rpm", [1.0, 2.0, 3.0]), number_field("torque", [5.0, 9.0, 7.0])])
+    assert count_of(page_of(.Trend, [], up), "class=\"ch-line s0\"") == 1
+    let down = frame.Table.new("A", [number_field("rpm", [3.0, 2.0]), number_field("torque", [5.0, 9.0])])
+    assert page_of(.Trend, [], down).contains("ascending")
+}

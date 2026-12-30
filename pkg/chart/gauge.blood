@@ -1,0 +1,186 @@
+namespace chart
+
+priv const PIECES: u64 = 60
+
+priv struct Dial {
+    ring: Ring
+    start: f64
+    sweep: f64
+    neutral: f64
+    reading: Reading
+}
+
+priv fn draw_gauge(panel: dashboard.Panel, tables: [frame.Table], view: dashboard.View) -> html.Html {
+    let options = panel.options
+    let readings = read_values(panel, tables, "thresholds")
+    if readings.is_empty() { return notice(panel, "No data") }
+    let room = view_area(view)
+    let manual = choice(options, "gauge_size", "auto") == "manual"
+    let flow: Flow = match choice(options, "orientation", "auto") {
+        "horizontal" => .Column
+        "vertical" => .Row
+        _ => .Auto
+    }
+    let least_w = if manual { number_in(options, "min_width", 75.0, 40.0, 1_000.0) } else { 40.0 }
+    let least_h = if manual { number_in(options, "min_height", 75.0, 40.0, 1_000.0) } else { 40.0 }
+    let tiles = tiles_for(readings.len(), room, flow, TileSize { ratio: 1.0, least_w, least_h, gap: 8.0 })
+    let legend = legend_for(options, [], [], room, "hidden")
+    let out = tile_sheet(panel, legend, room, tiles.whole, readings_summary(readings))
+    write_blends_of(mut out, readings)
+    for i in 0..readings.len() { write_gauge(mut out, panel, readings[i], tiles.each[i], shows_for(panel, readings[i], readings.len() > 1)) }
+    sealed(move out, legend)
+}
+
+priv fn write_gauge(mut out: str, panel: dashboard.Panel, reading: Reading, tile: Area, shows: Shows) {
+    let options = panel.options
+    let circle = choice(options, "style", "arc") == "circle"
+    let name_size = number_in(options, "title_size", std.f64.min(std.f64.max(tile.h * 0.08, 11.0), 16.0), 4.0, 200.0)
+    let foot: f64 = if shows.name { name_size * 1.5 } else { 0.0 }
+    let band = flag(options, "threshold_band", true) && !reading.style.thresholds.steps.is_empty()
+    let labels = flag(options, "threshold_labels", false)
+    let margin: f64 = 2.0 + if labels { 26.0 } else { 0.0 }
+    let height = tile.h - foot - margin * 2.0
+    let radius = std.f64.max(std.f64.min(tile.w / 2.0 - margin, if circle { height / 2.0 } else { height / 1.5 }), 6.0)
+    let used = if circle { radius * 2.0 } else { radius * 1.5 }
+    let top = tile.y + std.f64.max((tile.h - foot - used) / 2.0, margin)
+    let bar_outer = if band { radius * 0.93 } else { radius }
+    let thickness = bar_outer * number_in(options, "bar_width", 0.5, 0.1, 1.0) * 0.5
+    let ring = Ring { x: tile.x + tile.w / 2.0, y: top + radius, inner: bar_outer - thickness, outer: bar_outer }
+    let neutral = display.share_of(number(reading.settings, "neutral") ?? reading.extent.low, reading.extent.low, reading.extent.high)
+    let dial = Dial { ring, start: if circle { 0.0 } else { -1.0 / 3.0 }, sweep: if circle { 1.0 } else { 2.0 / 3.0 }, neutral, reading: reading.clone() }
+    open(mut out, "g", [("class", "ch-tile")])
+    element(mut out, "title", [], "${reading.title}: ${reading.text}")
+    if flag(options, "center_glow", false) { write_center_glow(mut out, dial) }
+    write_dial(mut out, dial, options)
+    if band { write_threshold_band(mut out, Dial { ring: Ring { inner: radius * 0.955, outer: radius, ..ring }, ..dial.clone() }) }
+    if labels { write_dial_labels(mut out, dial, radius + 6.0, number(reading.settings, "neutral")) }
+    if shows.value {
+        let wide = ring.inner * 1.6
+        let size = number_in(options, "value_size", fitting(reading.text, wide, ring.inner * 0.62, 8.0, 96.0), 4.0, 400.0)
+        open(mut out, "g", [("class", reading.tint.class.clone()), ("fill", reading.tint.ink.clone())])
+        sized_text(mut out, ring.x, ring.y + size * 0.32, size, "ch-middle ch-value ch-tone", cut_to(reading.text, wide, size))
+        close(mut out, "g")
+        if flag(options, "sparkline", true) && ring.inner > 30.0 {
+            spark(mut out, Area { x: ring.x - ring.inner * 0.5, y: ring.y + size * 0.32 + ring.inner * 0.12, w: ring.inner, h: ring.inner * 0.28 }, reading, "0.15")
+        }
+    }
+    if shows.name {
+        let y = top + used + foot * 0.75 + if circle { 0.0 } else { margin * 0.3 }
+        sized_text(mut out, ring.x, std.f64.min(y, bottom_of(tile) - 2.0), name_size, "ch-middle ch-quiet", cut_to(reading.title, tile.w - 4.0, name_size))
+    }
+    close(mut out, "g")
+}
+
+priv fn write_dial(mut out: str, dial: Dial, options: Map<str, str>) {
+    let segments = number_in(options, "segments", 1.0, 1.0, 100.0).to_u64()
+    let share = display.share_of(dial.reading.value ?? dial.reading.extent.low, dial.reading.extent.low, dial.reading.extent.high)
+    let known = dial.reading.value.is_some()
+    let start = if known { std.f64.min(share, dial.neutral) } else { 0.0 }
+    let end = if known { std.f64.max(share, dial.neutral) } else { 0.0 }
+    let class = if flag(options, "bar_glow", false) { "ch-glow ${dial.reading.tint.class}" } else { "" }
+    if segments > 1 {
+        write_segments(mut out, dial, segments, start, end, number_in(options, "segment_gap", 0.3, 0.0, 1.0), class)
+        return
+    }
+    leaf(mut out, "path", [("d", ring_path(dial.ring, dial.start, dial.start + dial.sweep)), ("class", "ch-rest")])
+    let rounded_ends = choice(options, "bar_style", "flat") == "rounded"
+    open(mut out, "g", [("class", class)])
+    let varied = flag(options, "gradient_effect", true) && !(dial.reading.paint is .Flat { .. } | .Shade { .. })
+    if !varied {
+        write_piece(mut out, dial, start, end, dial.reading.tint)
+    } else {
+        for i in 0..PIECES {
+            let from = std.f64.max(i.to_f64() / PIECES.to_f64(), start)
+            let to = std.f64.min((i + 1).to_f64() / PIECES.to_f64(), end)
+            if to > from { write_piece(mut out, dial, from, std.f64.min(to + 0.002, end), tint_on(dial, (from + to) / 2.0)) }
+        }
+    }
+    if rounded_ends && end > start {
+        write_cap(mut out, dial, start, if varied { tint_on(dial, start) } else { dial.reading.tint.clone() })
+        write_cap(mut out, dial, end, if varied { tint_on(dial, end) } else { dial.reading.tint.clone() })
+        write_marker(mut out, dial, share, choice(options, "marker", "point"))
+    }
+    close(mut out, "g")
+}
+
+priv fn tint_on(dial: Dial, share: f64) -> Tint {
+    let extent = dial.reading.extent
+    value_tint(dial.reading.paint, unmapped(dial.reading.style), .Some(extent.low + (extent.high - extent.low) * share), extent)
+}
+
+priv fn unmapped(style: display.Style) -> display.Style {
+    let plain = style.clone()
+    plain.mappings = []
+    plain
+}
+
+priv fn write_piece(mut out: str, dial: Dial, start: f64, end: f64, tint: Tint) {
+    let path = ring_path(dial.ring, dial.start + dial.sweep * start, dial.start + dial.sweep * end)
+    if !path.is_empty() { leaf(mut out, "path", [("d", path), ("class", tint.class.clone()), ("fill", tint.ink.clone())]) }
+}
+
+priv fn write_segments(mut out: str, dial: Dial, segments: u64, start: f64, end: f64, gap: f64, class: str) {
+    let size = 1.0 / segments.to_f64()
+    open(mut out, "g", [("class", class.clone())])
+    for i in 0..segments {
+        let from = i.to_f64() * size
+        let lit = end > start && from < end - 0.000001 && from + size > start + 0.000001
+        let half = size * gap * 0.4
+        if lit {
+            write_piece(mut out, dial, from + half, from + size - half, tint_on(dial, from + size / 2.0))
+        } else {
+            leaf(mut out, "path", [("d", ring_path(dial.ring, dial.start + dial.sweep * (from + half), dial.start + dial.sweep * (from + size - half))), ("class", "ch-rest")])
+        }
+    }
+    close(mut out, "g")
+}
+
+priv fn write_cap(mut out: str, dial: Dial, share: f64, tint: Tint) {
+    let spot = spot_on(dial.ring, (dial.ring.inner + dial.ring.outer) / 2.0, dial.start + dial.sweep * share)
+    leaf(mut out, "circle", [("cx", px(spot.x)), ("cy", px(spot.y)), ("r", px((dial.ring.outer - dial.ring.inner) / 2.0)), ("class", tint.class.clone()), ("fill", tint.ink.clone())])
+}
+
+priv fn write_marker(mut out: str, dial: Dial, share: f64, kind: str) {
+    if kind != "point" && kind != "glow" { return }
+    let spot = spot_on(dial.ring, (dial.ring.inner + dial.ring.outer) / 2.0, dial.start + dial.sweep * share)
+    let radius = (dial.ring.outer - dial.ring.inner) * 0.22
+    leaf(mut out, "circle", [("cx", px(spot.x)), ("cy", px(spot.y)), ("r", px(radius)), ("class", if kind == "glow" { "ch-marker ch-glow" } else { "ch-marker" })])
+}
+
+priv fn write_threshold_band(mut out: str, dial: Dial) {
+    let extent = dial.reading.extent
+    let last: f64 = 0.0
+    let color = dial.reading.style.thresholds.base
+    for step in threshold_steps(dial.reading.style.thresholds, extent.low, extent.high) {
+        let share = display.share_of(step.start, extent.low, extent.high)
+        write_piece(mut out, dial, last, share, color_tint(color))
+        last = share
+        color = step.color
+    }
+    write_piece(mut out, dial, last, 1.0, color_tint(color))
+}
+
+priv fn write_dial_labels(mut out: str, dial: Dial, radius: f64, neutral: Option<f64>) {
+    let extent = dial.reading.extent
+    let values = [step.start for step in threshold_steps(dial.reading.style.thresholds, extent.low, extent.high)]
+    if neutral is .Some(value) { values.push(value) }
+    for value in values {
+        if value < extent.low || value > extent.high { continue }
+        let turn = dial.start + dial.sweep * display.share_of(value, extent.low, extent.high)
+        let spot = spot_on(dial.ring, radius, turn)
+        let lean = std.f64.sin(turn * std.f64.TAU)
+        let class = if lean > 0.2 { "ch-start" } else if lean < -0.2 { "ch-end" } else { "ch-middle" }
+        text_at(mut out, spot.x, spot.y + 3.0, class, display.Unit.find(dial.reading.style.unit).show(value, dial.reading.style.decimals))
+    }
+}
+
+priv fn write_center_glow(mut out: str, dial: Dial) {
+    let tint = dial.reading.tint
+    if tint.class.is_empty() { return }
+    let name = "ch-center-${tint.class}"
+    open(mut out, "radialGradient", [("id", name.clone())])
+    leaf(mut out, "stop", [("offset", "0"), ("class", "ch-stop ${tint.class}"), ("stop-opacity", "0.35")])
+    leaf(mut out, "stop", [("offset", "1"), ("class", "ch-stop ${tint.class}"), ("stop-opacity", "0")])
+    close(mut out, "radialGradient")
+    leaf(mut out, "circle", [("cx", px(dial.ring.x)), ("cy", px(dial.ring.y)), ("r", px(dial.ring.inner)), ("fill", "url(#$name)")])
+}

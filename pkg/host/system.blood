@@ -1,0 +1,76 @@
+namespace host
+
+priv const MODES: [str; 8] = ["user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal"]
+
+pub fn read_stat(text: str) -> Vec<Raw> {
+    let all: Vec<Raw> = []
+    for line in text.lines() {
+        let words = line.split_whitespace()
+        if words.len() < 2 { continue }
+        match words[0] {
+            "ctxt" => all.push(Raw.new("context_switches_per_second", [], .PerSecond { count: number_in(words[1]), scale: 1.0 }))
+            "processes" => all.push(Raw.new("process_forks_per_second", [], .PerSecond { count: number_in(words[1]), scale: 1.0 }))
+            "procs_running" => all.push(Raw.gauge("processes_running", [], number_in(words[1])))
+            "procs_blocked" => all.push(Raw.gauge("processes_blocked", [], number_in(words[1])))
+            _ => if words[0].starts_with("cpu") && words.len() > MODES.len() { add_cpu(words, mut all) }
+        }
+    }
+    all
+}
+
+priv fn add_cpu(words: [str], mut all: Vec<Raw>) {
+    let ticks = numbers_in(words[1..MODES.len() + 1])
+    let whole: f64 = 0.0
+    for tick in ticks { whole += tick }
+    let core = words[0][3..words[0].len()].clone()
+    let name = if core.is_empty() { "total" } else { core.clone() }
+    all.push(Raw.new("cpu_usage_percent", [("cpu", name)], .Percent { part: whole - ticks[3] - ticks[4], whole }))
+    if !core.is_empty() { return }
+    for i in 0..MODES.len() {
+        all.push(Raw.new("cpu_mode_percent", [("mode", MODES[i].clone())], .Percent { part: ticks[i], whole }))
+    }
+}
+
+pub fn read_load(text: str) -> Vec<Raw> {
+    let words = text.split_whitespace()
+    if words.len() < 4 { return [] }
+    let threads = words[3].split("/")
+    [
+        Raw.gauge("load_average", [("window", "1m")], number_in(words[0]))
+        Raw.gauge("load_average", [("window", "5m")], number_in(words[1]))
+        Raw.gauge("load_average", [("window", "15m")], number_in(words[2]))
+        Raw.gauge("threads_total", [], number_in(threads[threads.len() - 1]))
+    ]
+}
+
+pub fn read_uptime(text: str) -> Vec<Raw> {
+    let words = text.split_whitespace()
+    if words.is_empty() { return [] }
+    [Raw.gauge("uptime_seconds", [], number_in(words[0]))]
+}
+
+pub fn read_memory(text: str) -> Vec<Raw> {
+    let bytes: Map<str, f64> = Map.new()
+    for line in text.lines() {
+        let words = line.split_whitespace()
+        if words.len() >= 2 { bytes.insert(words[0].trim_matches(":"), number_in(words[1]) * 1_024.0) }
+    }
+    let total = bytes.lookup("MemTotal") ?? 0.0
+    if total <= 0.0 { return [] }
+    let free = bytes.lookup("MemFree") ?? 0.0
+    let available = bytes.lookup("MemAvailable") ?? free
+    let swap = bytes.lookup("SwapTotal") ?? 0.0
+    let swapped = swap - (bytes.lookup("SwapFree") ?? 0.0)
+    [
+        Raw.gauge("memory_total_bytes", [], total)
+        Raw.gauge("memory_used_bytes", [], total - available)
+        Raw.gauge("memory_available_bytes", [], available)
+        Raw.gauge("memory_free_bytes", [], free)
+        Raw.gauge("memory_cached_bytes", [], (bytes.lookup("Cached") ?? 0.0) + (bytes.lookup("SReclaimable") ?? 0.0))
+        Raw.gauge("memory_buffers_bytes", [], bytes.lookup("Buffers") ?? 0.0)
+        Raw.gauge("memory_used_percent", [], (total - available) / total * 100.0)
+        Raw.gauge("swap_total_bytes", [], swap)
+        Raw.gauge("swap_used_bytes", [], swapped)
+        Raw.gauge("swap_used_percent", [], if swap > 0.0 { swapped / swap * 100.0 } else { 0.0 })
+    ]
+}

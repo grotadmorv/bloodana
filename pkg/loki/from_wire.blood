@@ -1,0 +1,66 @@
+namespace loki
+
+priv const MOST_LINES: u64 = 5_000
+
+priv struct Line {
+    ns: i64
+    text: str
+    labels: frame.Labels
+}
+
+pub fn read_streams(result: std.json.DocNode, ref_id: str) -> frame.Table {
+    let lines: Vec<Line> = []
+    if result.is_array() {
+        let walk = result.elems()
+        while walk.next(result) is .Some(item) { read_stream(item, mut lines) }
+    }
+    lines.sort_by({ (a: Line, b: Line) -> std.Ordering => if a.ns > b.ns { .Less } else if a.ns < b.ns { .Greater } else { .Equal } })
+    to_table(lines, ref_id)
+}
+
+priv fn read_stream(item: std.json.DocNode, mut lines: Vec<Line>) {
+    let labels = if item.get("stream") is .Some(stream) { upstream.labels_in(stream) } else { frame.Labels.empty() }
+    let .Some(values) = item.get("values") else { return }
+    if !values.is_array() { return }
+    let walk = values.elems()
+    while walk.next(values) is .Some(pair) {
+        if lines.len() == MOST_LINES { return }
+        if !pair.is_array() { continue }
+        let .Some(first) = pair.at(0) else { continue }
+        let .Some(second) = pair.at(1) else { continue }
+        let ns = std.num.parse_i64(first.as_str() ?? "") catch { std.Malformed { .. } | std.Overflow { .. } => continue }
+        lines.push(Line { ns, text: second.as_str() ?? "", labels: with_details(labels, pair) })
+    }
+}
+
+priv fn with_details(labels: frame.Labels, pair: std.json.DocNode) -> frame.Labels {
+    let all = labels.clone()
+    let .Some(third) = pair.at(2) else { return all }
+    for label in upstream.labels_in(third).all() { all.set(label.name, label.value) }
+    if third.get("structuredMetadata") is .Some(details) {
+        for label in upstream.labels_in(details).all() { all.set(label.name, label.value) }
+    }
+    if third.get("parsed") is .Some(details) {
+        for label in upstream.labels_in(details).all() { all.set(label.name, label.value) }
+    }
+    all
+}
+
+priv fn to_table(lines: [Line], ref_id: str) -> frame.Table {
+    let times: Vec<frame.Cell> = []
+    let texts: Vec<frame.Cell> = []
+    let levels: Vec<frame.Cell> = []
+    let labels: Vec<frame.Cell> = []
+    let ids: Vec<frame.Cell> = []
+    for i in 0..lines.len() {
+        times.push(.Time { ms: lines[i].ns / 1_000_000 })
+        texts.push(.Text { value: lines[i].text.clone() })
+        levels.push(.Text { value: detect_level(lines[i].labels, lines[i].text).name() })
+        labels.push(.Text { value: lines[i].labels.text() })
+        ids.push(.Text { value: "${lines[i].ns}-$i" })
+    }
+    frame.Table.new(ref_id, [
+        frame.Field.new(frame.TIME, .Time, times), frame.Field.new("Line", .Text, texts), frame.Field.new("level", .Text, levels)
+        frame.Field.new("labels", .Text, labels), frame.Field.new("id", .Text, ids)
+    ])
+}

@@ -1,0 +1,50 @@
+namespace prometheus
+
+pub fn to_series_tables(all: [frame.Series], query: source.Query, step_ms: Option<i64>) -> Vec<frame.Table> {
+    let tables: Vec<frame.Table> = []
+    for series in all {
+        let table = frame.Table.from_series(query.ref_id, if step_ms is .Some(step) { source.with_gaps(series, step) } else { series.clone() })
+        let shown = show_metric(series.labels)
+        let name = if shown.is_empty() { query.text.clone() } else { shown }
+        table.name = name.clone()
+        table.fields[1].config.insert(frame.DISPLAY_NAME.clone(), name)
+        tables.push(table)
+    }
+    source.apply_legend(mut tables, query.legend)
+    tables
+}
+
+pub fn to_heatmap(all: [frame.Series], ref_id: str) -> frame.Table {
+    let buckets: Vec<Bucket> = []
+    let moments: Vec<i64> = []
+    for series in all {
+        let .Some(le) = series.labels.get("le") else { continue }
+        let .Some(limit) = read_number(le) else { continue }
+        let counts: Map<i64, f64> = Map.new()
+        for point in series.points {
+            moments.push(point.at_ms)
+            if point.value is .Some(value) { counts.insert(point.at_ms, value) }
+        }
+        buckets.push(Bucket { le, limit, counts })
+    }
+    moments.sort()
+    moments.dedup()
+    buckets.sort_by({ (a: Bucket, b: Bucket) -> std.Ordering => if a.limit < b.limit { .Less } else if a.limit > b.limit { .Greater } else { .Equal } })
+    let fields: Vec<frame.Field> = [frame.Field.new(frame.TIME, .Time, [frame.Cell.Time { ms } for ms in moments])]
+    for i in 0..buckets.len() {
+        let cells: Vec<frame.Cell> = []
+        for ms in moments {
+            let below = if i == 0 { 0.0 } else { buckets[i - 1].counts.lookup(ms) ?? 0.0 }
+            let found = buckets[i].counts.lookup(ms)
+            cells.push(if found is .Some(total) { frame.Cell.Number { value: std.num.max(total - below, 0.0) } } else { frame.Cell.Null })
+        }
+        fields.push(frame.Field.new(buckets[i].le, .Number, cells))
+    }
+    frame.Table.new(ref_id, fields)
+}
+
+priv struct Bucket {
+    le: str
+    limit: f64
+    counts: Map<i64, f64>
+}

@@ -1,0 +1,146 @@
+namespace chart
+
+priv fn every_plot() -> Vec<dashboard.Visual> { [.BarChart, .StateTimeline, .StatusHistory, .Heatmap, .Histogram, .Candlestick, .XyChart] }
+
+priv fn text_field(name: str, values: [str]) -> frame.Field { frame.Field.new(name, .Text, [frame.Cell.Text { value: value.clone() } for value in values]) }
+
+priv fn candle_table(values: [f64]) -> frame.Table { time_table(["open", "high", "low", "close", "volume", "extra"], values) }
+
+test "every plot survives empty, null, odd, equal and negative values" {
+    let evil = "\"><script>alert(1)</script>"
+    let scales: Vec<str> = ["linear", "log10", "symlog"]
+    for visual in every_plot() {
+        assert drawn(visual, [], []).contains("ch-empty")
+        for values in odd_samples() {
+            for scale in scales {
+                let table = candle_table(values)
+                table.fields.push(number_field(evil, values))
+                assert is_sound(page_of(visual, [("scale", scale.clone()), ("values", "always"), ("extra", "include"), ("x_unit", evil.clone())], table))
+            }
+        }
+        let nothing = time_table(["a"], [1.0, 2.0])
+        nothing.fields[1].cells = [.Null, .Null]
+        assert is_sound(page_of(visual, [], nothing))
+    }
+}
+
+test "large data stays bounded" {
+    let count: u64 = 20_000
+    let fields: Vec<frame.Field> = [frame.Field.new("Time", .Time, [frame.Cell.Time { ms: NOW + i.to_i64() * 180 } for i in 0..count])]
+    let names: Vec<str> = ["open", "high", "low", "close"]
+    for name in names { fields.push(number_field(name, [std.f64.sin(i.to_f64()) * 50.0 for i in 0..count])) }
+    let table = frame.Table.new("A", fields)
+    for visual in every_plot() {
+        let size = page_of(visual, [], table).len()
+        assert size > 100 && size < 5_000_000
+    }
+}
+
+test "hostile sizes are held" {
+    let table = candle_table([1.0, 5.0, 2.0])
+    let numbers: Vec<str> = ["1e300", "-1e300", "1e-300", "NaN", "0"]
+    let keys: Vec<str> = [
+        "bucket_size", "bucket_count", "bucket_offset", "x_buckets", "y_buckets", "x_bucket", "y_bucket", "page", "page_size", "row_height", "column_width"
+        "label_length", "label_rotate", "group_width", "bar_width", "bar_radius", "text_size", "axis_width", "color_min", "color_max", "color_steps", "exponent"
+        "cell_gap", "cell_decimals", "x_min", "x_max", "min", "max", "point_size", "legend_width"
+    ]
+    for number in numbers {
+        for key in keys { for visual in every_plot() { assert is_sound(page_of(visual, [(key.clone(), number.clone()), ("calculate", "on")], table)) } }
+    }
+}
+
+test "bars follow orientation, stacking, color and tooltip" {
+    let table = frame.Table.new("A", [text_field("city", ["Paris", "Lyon"]), number_field("web", [10.0, 20.0]), number_field("shop", [30.0, 40.0])])
+    let page = page_of(.BarChart, [], table)
+    assert page.contains(">Paris<") && page.contains(">40<")
+    assert page_of(.BarChart, [("stacking", "percent")], table).contains(">100%<")
+    assert page_of(.BarChart, [("label_rotate", "45")], table).contains("rotate(45")
+    assert page_of(.BarChart, [("label_length", "2")], table).contains(">Pa...<")
+    assert page_of(.BarChart, [("orientation", "horizontal")], table) != page
+    assert !page_of(.BarChart, [("tooltip", "hidden")], table).contains("ch-tip")
+    assert count_of(page_of(.BarChart, [("tooltip", "single")], table), "class=\"ch-hit\"") == 4
+}
+
+test "a state timeline merges equal states and stops at nulls" {
+    let table = time_table([], [0.0, 1.0, 2.0, 3.0])
+    table.fields.push(text_field("door", ["open", "open", "", "shut"]))
+    let view = dashboard.View { now_ms: NOW + window.HOUR, ..sample_view() }
+    let states: Vec<(str, u64)> = [("on", 2), ("off", 3)]
+    for state in states {
+        let found = draw(sample_panel(.StateTimeline, [("merge", state.0.clone())]), [table.clone()], view)
+        let .Some(page) = found else { assert false; return }
+        assert count_of(page.as_str().clone(), "class=\"ch-hit\"") == state.1
+    }
+}
+
+test "a status history refuses more points than pixels" {
+    assert page_of(.StatusHistory, [], time_table(["a"], [i.to_f64() for i in 0..900u64])).contains("ch-plot")
+    let dense = frame.Table.new("A", [
+        frame.Field.new("Time", .Time, [frame.Cell.Time { ms: NOW + i.to_i64() * 1_000 } for i in 0..900u64]), number_field("a", [i.to_f64() for i in 0..900u64])
+    ])
+    assert page_of(.StatusHistory, [], dense).contains("Too many points")
+    assert count_of(page_of(.StatusHistory, [], time_table(["a"], [1.0, 1.0, 2.0])), "class=\"ch-hit\"") == 3
+}
+
+test "states and heatmaps show notes" {
+    let note = dashboard.Annotation { id: 1, dashboard_uid: "", panel_id: .None, from_ms: NOW, to_ms: NOW + 60_000, text: "outage", tags: [], author: "" }
+    let visuals: Vec<dashboard.Visual> = [.StateTimeline, .StatusHistory, .Heatmap, .Candlestick]
+    for visual in visuals {
+        let found = draw_with(sample_panel(visual, []), [candle_table([1.0, 2.0, 3.0])], [note.clone()], sample_view())
+        let .Some(page) = found else { assert false; return }
+        assert page.as_str().contains("outage")
+    }
+}
+
+test "a histogram counts every value once" {
+    let table = frame.Table.new("A", [number_field("a", [0.0, 1.0, 1.5, 9.0, 10.0])])
+    let buckets = counted_buckets(sample_panel(.Histogram, [("bucket_size", "5")]), [table])
+    assert [value ?? 0.0 for value in buckets.lines[0].values] == [3.0, 1.0, 1.0]
+    let ready = frame.Table.new("A", [number_field("xMin", [0.0, 5.0]), number_field("xMax", [5.0, 10.0]), number_field("a", [3.0, 2.0])])
+    let .Some(kept) = ready_buckets(sample_panel(.Histogram, []), [ready]) else { assert false; return }
+    assert kept.edges.len() == 2 && kept.lines.len() == 1
+}
+
+test "a heatmap counts, or takes ready buckets in order" {
+    let table = time_table(["a"], [1.0, 1.0, 1.0, 9.0])
+    let heat = heat_counts(sample_panel(.Heatmap, []), [table], sample_view(), view_area(sample_view()))
+    let total: f64 = 0.0
+    for cell in heat.cells { total = total + cell.count }
+    assert total == 4.0
+    let ready = heat_from(sample_panel(.Heatmap, []), [time_table(["10", "+Inf", "2"], [1.0, 2.0])], sample_view(), view_area(sample_view()))
+    assert ready.names == ["2", "10", "+Inf"]
+}
+
+test "candles take their colors from either strategy" {
+    let table = time_table([], [0.0, 1.0])
+    table.fields.push(number_field("Open", [10.0, 14.0]))
+    table.fields.push(number_field("High", [20.0, 20.0]))
+    table.fields.push(number_field("Low", [5.0, 5.0]))
+    table.fields.push(number_field("Close", [15.0, 12.0]))
+    let page = page_of(.Candlestick, [], table)
+    assert page.contains("ch-solid c-green") && page.contains("ch-solid c-red")
+    assert page_of(.Candlestick, [("color_strategy", "since_prior_close")], table).contains("ch-hollow")
+    assert !page_of(.Candlestick, [("candle_style", "ohlc")], table).contains("ch-solid")
+    assert page_of(.Candlestick, [], time_table(["a"], [1.0])).contains("no open")
+}
+
+test "an xy chart maps fields by hand or by itself" {
+    let table = frame.Table.new("A", [number_field("x", [1.0, 2.0]), number_field("y", [3.0, 4.0]), number_field("size", [1.0, 2.0])])
+    assert count_of(page_of(.XyChart, [("tooltip", "hidden")], table), "<circle") == 4
+    assert count_of(page_of(.XyChart, [("tooltip", "hidden"), ("size_field", "size")], table), "<circle") == 2
+    assert count_of(page_of(.XyChart, [("tooltip", "hidden"), ("mapping", "manual"), ("series", "A:x:y")], table), "<circle") == 2
+    assert page_of(.XyChart, [("show", "both")], table).contains("ch-line")
+}
+
+test "field overrides reach the style, the mappings and the marks" {
+    let panel = sample_panel(.StateTimeline, [])
+    let mappings: Vec<display.Mapping> = [display.Mapping { when: .Value { text: "1" }, text: .Some("running"), color: .Some(.Purple) }]
+    let settings: Map<str, str> = Map.new()
+    settings.insert("mappings", dashboard.encode(mappings))
+    settings.insert("unit", "percent")
+    panel.overrides = [dashboard.Override { when: .Named { name: "job" }, settings }]
+    let found = draw(panel, [time_table(["job", "other"], [1.0, 2.0])], sample_view())
+    let .Some(page) = found else { assert false; return }
+    assert page.as_str().contains("running") && page.as_str().contains("c-purple")
+    assert page.as_str().contains(">2%<") && page.as_str().contains(">2<")
+}

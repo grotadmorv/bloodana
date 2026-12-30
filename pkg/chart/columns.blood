@@ -1,0 +1,163 @@
+namespace chart
+
+@derive(Copy)
+priv struct Slot {
+    start: f64
+    size: f64
+}
+
+priv struct Columns {
+    room: Area
+    area: Area
+    upright: bool
+    lines: Vec<Line>
+    tracks: Vec<Track>
+    axes: Vec<Axis>
+    axis_of: Vec<u64>
+    slots: Vec<Slot>
+    heads: Vec<str>
+    options: Map<str, str>
+    id: str
+    group: f64
+    bar: f64
+    fill: f64
+}
+
+priv fn block_of(columns: Columns, slot: Slot, low: f64, high: f64, scale: Scale) -> Area {
+    let area = columns.area
+    if columns.upright {
+        let top = y_in(area, scale, high)
+        return Area { x: slot.start, w: slot.size, y: top, h: y_in(area, scale, low) - top }
+    }
+    let left = x_in(area, scale, low)
+    Area { x: left, w: x_in(area, scale, high) - left, y: slot.start, h: slot.size }
+}
+
+priv fn is_stacked(columns: Columns) -> bool {
+    for line in columns.lines { if !stack_key(line).is_empty() { return true } }
+    false
+}
+
+priv fn bar_slot(columns: Columns, slot: Slot, at: u64) -> Slot {
+    let shared = is_stacked(columns) || columns.lines.len() < 2
+    let count: f64 = if shared { 1.0 } else { columns.lines.len().to_f64() }
+    let group = if shared { slot.size } else { slot.size * columns.group }
+    let each = group / count
+    let size = std.f64.max(each * columns.bar, 0.5)
+    let place: f64 = if shared { 0.0 } else { at.to_f64() }
+    Slot { start: slot.start + (slot.size - group) / 2.0 + place * each + (each - size) / 2.0, size }
+}
+
+priv fn write_columns(mut out: str, columns: Columns) -> Vec<Hit> {
+    let single = tip_mode(columns.options) == "single"
+    let hits: Vec<Hit> = []
+    let inks = [fill_ink(mut out, columns.lines[i], "${columns.id}-$i", columns.area, columns.axes[columns.axis_of[i]].scale) for i in 0..columns.lines.len()]
+    for row in 0..columns.slots.len() {
+        let slot = columns.slots[row]
+        let whole = if columns.upright { Area { x: slot.start, w: slot.size, ..columns.area } } else { Area { y: slot.start, h: slot.size, ..columns.area } }
+        for i in 0..columns.lines.len() {
+            let block = track_block(columns, row, i)
+            let .Some(area) = block else { continue }
+            write_bar_block(mut out, columns, row, i, area, inks[i])
+            if single && !hidden_in(columns.lines[i].settings, "tooltip") { hits.push(Hit { area, round: false, head: columns.heads[row].clone(), rows: [column_row(columns, row, i)] }) }
+        }
+        if single { continue }
+        let rows = [column_row(columns, row, i) for i in 0..columns.lines.len() if !hidden_in(columns.lines[i].settings, "tooltip")]
+        hits.push(Hit { area: whole, round: false, head: columns.heads[row].clone(), rows: ordered(rows, columns.options) })
+    }
+    hits
+}
+
+priv fn write_column_hits(mut out: str, columns: Columns, hits: [Hit]) {
+    let marked = flag(columns.options, "highlight", false) || tip_mode(columns.options) == "single"
+    write_hits(mut out, columns.room, hits, if marked { "ch-band" } else { "ch-target" }, columns.options)
+}
+
+priv fn column_row(columns: Columns, row: u64, i: u64) -> TipRow {
+    let line = columns.lines[i]
+    let value = line.values[row]
+    TipRow { tint: row_tint(line, row), name: line.title.clone(), value: shown_value(line, value), rank: value ?? 0.0 }
+}
+
+priv fn track_block(columns: Columns, row: u64, i: u64) -> Option<Area> {
+    let track = columns.tracks[i]
+    let scale = columns.axes[columns.axis_of[i]].scale
+    let .Some(top) = track.tops[row] else { return .None }
+    if !accepts(scale.curve, top) { return .None }
+    let start = track.bases[row] ?? 0.0
+    let base = if accepts(scale.curve, start) { std.f64.min(std.f64.max(start, scale.low), scale.high) } else { scale.low }
+    let end = std.f64.min(std.f64.max(top, scale.low), scale.high)
+    .Some(block_of(columns, bar_slot(columns, columns.slots[row], i), std.f64.min(base, end), std.f64.max(base, end), scale))
+}
+
+priv fn write_bar_block(mut out: str, columns: Columns, row: u64, i: u64, block: Area, ink: str) {
+    let line = columns.lines[i]
+    let value = line.values[row]
+    let own = line.paint is .ByThreshold | .Blend { .. }
+    let scheme = choice(line.settings, "gradient", "none") == "scheme"
+    let tint = row_tint(line, row)
+    let thin = std.f64.min(block.w, block.h)
+    let gap: f64 = if is_stacked(columns) && (if columns.upright { block.h } else { block.w }) > 3.0 { 1.0 } else { 0.0 }
+    let radius = std.f64.min(number_in(columns.options, "bar_radius", 0.0, 0.0, 0.5) * std.f64.min(columns.slots[row].size, 60.0), thin / 2.0)
+    let width = number_in(line.settings, "line_width", 0.0, 0.0, 10.0)
+    leaf(mut out, "rect", [
+        ("x", px(block.x)), ("y", px(block.y + if columns.upright { gap } else { 0.0 })), ("width", px(block.w - if columns.upright { 0.0 } else { gap }))
+        ("height", px(block.h - if columns.upright { gap } else { 0.0 })), ("rx", if radius > 0.0 { px(radius) } else { "" }), ("class", tint.class.clone())
+        ("fill", if (own && !scheme) || tint.class != line.tint.class { tint.ink.clone() } else { ink.clone() }), ("fill-opacity", px(number_in(line.settings, "fill", columns.fill, 0.0, 100.0) / 100.0))
+        ("stroke", if width > 0.0 { tint.ink.clone() } else { "" }), ("stroke-width", if width > 0.0 { px(width) } else { "" })
+    ])
+    write_block_value(mut out, columns, line, value, block)
+}
+
+priv fn write_block_value(mut out: str, columns: Columns, line: Line, value: Option<f64>, block: Area) {
+    let mode = choice(line.settings, "values", "auto")
+    if mode == "never" { return }
+    let text = shortened(shown_value(line, value), 24)
+    let size = number_in(columns.options, "text_size", TICK_SIZE, 4.0, 60.0)
+    let width = text_width(text, size)
+    let inside = is_stacked(columns)
+    let middle_x = block.x + block.w / 2.0
+    let middle_y = block.y + block.h / 2.0 + size * 0.35
+    if inside {
+        if mode == "always" || (width + 4.0 <= block.w && size + 4.0 <= block.h) { sized_text(mut out, middle_x, middle_y, size, "ch-middle ch-over", text) }
+        return
+    }
+    if columns.upright {
+        let below = (value ?? 0.0) < 0.0
+        let y = if below { bottom_of(block) + size + 2.0 } else { block.y - 4.0 }
+        if mode == "always" || (width <= block.w + 6.0 && y > size) { sized_text(mut out, middle_x, std.f64.max(y, size), size, "ch-middle ch-strong", text) }
+        return
+    }
+    let fits = right_of(block) + width + 6.0 <= right_of(columns.area) + 16.0
+    if mode == "always" || size <= block.h + 4.0 {
+        sized_text(mut out, right_of(block) + if fits { 5.0 } else { -5.0 }, middle_y, size, if fits { "ch-start ch-strong" } else { "ch-end ch-over" }, text)
+    }
+}
+
+priv struct ValueAxes {
+    axes: Vec<Axis>
+    axis_of: Vec<u64>
+}
+
+priv fn value_axes(lines: [Line], tracks: [Track], length: f64, hide: bool) -> ValueAxes {
+    let found = ValueAxes { axes: [], axis_of: [] }
+    let sides = sides_for(lines)
+    let keys = ["${sides[i]}|${axis_key(lines[i])}" for i in 0..lines.len()]
+    let across = Scale { curve: .Linear, low: -LARGEST, high: LARGEST }
+    for i in 0..lines.len() {
+        let known: Option<u64> = .None
+        for at in 0..found.axes.len() { if found.axes[at].key == keys[i] { known = .Some(at) } }
+        if known is .Some(at) {
+            found.axis_of.push(at)
+            continue
+        }
+        let members = [j for j in 0..lines.len() if keys[j] == keys[i]]
+        let axis = member_axis(lines, tracks, members, if hide { "hidden" } else { sides[i] }, across, length)
+        axis.key = keys[i].clone()
+        found.axis_of.push(found.axes.len())
+        found.axes.push(axis)
+    }
+    found
+}
+
+priv fn as_bars(mut lines: Vec<Line>) { for line in mut lines { line.settings.insert("draw", "bars") } }

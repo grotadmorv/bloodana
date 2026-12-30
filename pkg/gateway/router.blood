@@ -1,0 +1,70 @@
+namespace gateway
+
+priv const MOST_QUERIES: u64 = 64
+
+pub layer Router: source.Gateway needs { Registry, http.Client, filedata.Reader, host.Monitor } {
+    fn sources() -> Vec<source.Config> { [without_secret(config) for config in Registry.configs()] }
+
+    fn run(queries: [source.Query], request: source.Request) -> Vec<source.Answer> { run_all(queries, request, Map.new()) }
+
+    fn run_after(queries: [source.Query], request: source.Request, panels: Map<u64, Vec<frame.Table>>) -> Vec<source.Answer> {
+        run_all(queries, request, panels)
+    }
+
+    fn values(source_uid: str, text: str, request: source.Request) -> Vec<str> fails { source.Failure } {
+        list_values(find_config(Registry.configs(), source_uid)?, text, request)?
+    }
+
+    fn check(source_uid: str) -> str fails { source.Failure } { check_health(find_config(Registry.configs(), source_uid)?)? }
+}
+
+priv fn run_all(queries: [source.Query], request: source.Request, panels: Map<u64, Vec<frame.Table>>) -> Vec<source.Answer>
+    needs { Registry, http.Client, filedata.Reader, host.Monitor } {
+    let configs = Registry.configs()
+    let taken = queries[0..std.num.min(queries.len(), MOST_QUERIES)]
+    let wanted = needed(taken)
+    let outcomes: Map<str, Outcome> = Map.new()
+    let answers: Vec<source.Answer> = []
+    let kept: Vec<source.Query> = []
+    let ids: Set<str> = Set.new()
+    for query in taken {
+        if !ids.insert(query.ref_id.clone()) {
+            answers.push(failed(query.ref_id, "${query.ref_id} is used twice"))
+            continue
+        }
+        kept.push(query.clone())
+        if query.operation.is_some() || (query.hidden && !wanted.contains(query.ref_id)) { continue }
+        outcomes.insert(query.ref_id.clone(), outcome_of(configs, query, request, panels))
+    }
+    compute(kept, mut outcomes, request.range)
+    for query in kept {
+        if query.hidden { continue }
+        answers.push(match outcomes.get_view(query.ref_id) {
+            .Some(.Tables { tables }) => source.Answer { ref_id: query.ref_id.clone(), tables: tables.clone(), failure: .None }
+            .Some(.Items { items }) => source.Answer {
+                ref_id: query.ref_id.clone(), tables: from_items(items, query, request.range.to_ms), failure: .None
+            }
+            .Some(.Failed { reason }) => failed(query.ref_id, reason.clone())
+            .None => failed(query.ref_id, "${query.ref_id} was not run")
+        })
+    }
+    for query in queries[taken.len()..queries.len()] { answers.push(failed(query.ref_id, "a panel runs $MOST_QUERIES queries at most")) }
+    answers
+}
+
+priv fn outcome_of(configs: [source.Config], query: source.Query, request: source.Request, panels: Map<u64, Vec<frame.Table>>) -> Outcome
+    needs { http.Client, filedata.Reader, host.Monitor } {
+    try { .Tables { tables: ask(find_config(configs, query.source_uid)?, query, request, panels)? } } catch {
+        source.Failure { reason } => .Failed { reason }
+    }
+}
+
+priv fn needed(queries: [source.Query]) -> Set<str> {
+    let wanted: Set<str> = Set.new()
+    for query in queries { for input in inputs_of(query) { let _ = wanted.insert(input.clone()) } }
+    wanted
+}
+
+priv fn failed(ref_id: str, move reason: str) -> source.Answer {
+    source.Answer { ref_id: ref_id.clone(), tables: [], failure: .Some(source.Failure { reason }) }
+}

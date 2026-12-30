@@ -42,6 +42,21 @@ pub struct Config {
     pub options: Map<str, str>
 }
 
+impl Show for Config {
+    fn show(config: Config, mut out: str) { out.push("source.Config(${config.uid}, ${config.kind.name()})") }
+}
+
+pub fn Config.new(uid: str, name: str, kind: Kind) -> Config {
+    Config {
+        uid: uid.clone(), name: name.clone(), kind, url: "", user: "", secret: "", scrape_ms: 15_000, is_default: false
+        options: Map.new()
+    }
+}
+
+pub fn Config.option(config: Config, name: str, otherwise: str) -> str {
+    config.options.lookup(name) ?? otherwise.clone()
+}
+
 @derive(Copy, Eq, Show)
 pub enum Format { Series, Table, Logs }
 
@@ -65,11 +80,29 @@ pub fn Query.new(ref_id: str, source_uid: str, text: str) -> Query {
     }
 }
 
+pub fn Query.option(query: Query, name: str, otherwise: str) -> str {
+    query.options.lookup(name) ?? otherwise.clone()
+}
+
+pub fn Query.panel_id(query: Query) -> Option<u64> {
+    let text = query.option("panel", query.text).trim()
+    let id = std.num.parse_u64(text) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    .Some(id)
+}
+
 @derive(Copy, Eq, Show)
 pub struct Request {
     pub range: window.TimeRange
     pub interval_ms: i64
     pub max_points: u64
+}
+
+pub fn Request.step_ms(request: Request, least_ms: i64, most_points: u64) -> i64 {
+    if request.range.to_ms <= request.range.from_ms { return std.num.max(least_ms, 1) }
+    let most = std.num.clamp(most_points, 1, 1_000_000).to_i64()
+    let forced = request.range.length_ms() / most + 1
+    let wanted = std.num.max(std.num.max(request.interval_ms, least_ms), 1)
+    if wanted >= forced { wanted } else { window.round_step(forced) }
 }
 
 @derive(Eq, Show)
@@ -82,6 +115,9 @@ pub struct Answer {
 pub service Gateway {
     fn sources() -> Vec<Config>
     fn run(queries: [Query], request: Request) -> Vec<Answer>
+    fn run_after(queries: [Query], request: Request, _panels: Map<u64, Vec<frame.Table>>) -> Vec<Answer> {
+        Gateway.run(queries, request)
+    }
     fn values(source_uid: str, text: str, request: Request) -> Vec<str> fails { Failure }
     fn check(source_uid: str) -> str fails { Failure }
 }

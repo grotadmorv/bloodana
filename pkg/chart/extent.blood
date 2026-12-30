@@ -1,0 +1,104 @@
+namespace chart
+
+@derive(Copy, Eq, Show)
+priv struct Extent {
+    low: f64
+    high: f64
+}
+
+priv fn widened(extent: Extent, value: f64) -> Extent {
+    if !std.f64.is_finite(value) { return extent }
+    Extent { low: std.f64.min(extent.low, value), high: std.f64.max(extent.high, value) }
+}
+
+priv fn no_extent() -> Extent { Extent { low: std.f64.INFINITY, high: std.f64.NEG_INFINITY } }
+
+priv fn is_nothing(extent: Extent) -> bool { extent.low > extent.high }
+
+priv fn extent_of(values: [Option<f64>]) -> Extent {
+    let extent = no_extent()
+    for value in values { if value is .Some(x) { extent = widened(extent, x) } }
+    extent
+}
+
+priv fn joined(a: Extent, b: Extent) -> Extent { widened(widened(a, b.low), b.high) }
+
+priv struct Limits {
+    low: Option<f64>
+    high: Option<f64>
+    soft_low: Option<f64>
+    soft_high: Option<f64>
+    centered: bool
+    from_zero: bool
+}
+
+priv fn limits_from(settings: Map<str, str>, style: display.Style, from_zero: bool) -> Limits {
+    Limits {
+        low: style.low, high: style.high, soft_low: number(settings, "soft_min"), soft_high: number(settings, "soft_max")
+        centered: flag(settings, "centered_zero", false), from_zero
+    }
+}
+
+priv fn scale_for(data: Extent, limits: Limits, curve: Curve, count: u64, binary: bool) -> Scale {
+    let extent = data
+    if limits.soft_low is .Some(low) { if accepts(curve, low) { extent = widened(extent, low) } }
+    if limits.soft_high is .Some(high) { if accepts(curve, high) { extent = widened(extent, high) } }
+    if limits.from_zero && accepts(curve, 0.0) { extent = widened(extent, 0.0) }
+    if is_nothing(extent) { extent = if curve is .Log { .. } { Extent { low: 1.0, high: 100.0 } } else { Extent { low: 0.0, high: 100.0 } } }
+    extent = rounded(spread(extent, curve), curve, count, binary)
+    if limits.centered && !(curve is .Log { .. }) {
+        let size = std.f64.max(std.f64.abs(extent.low), std.f64.abs(extent.high))
+        extent = Extent { low: -size, high: size }
+    }
+    let low = hard(limits.low, curve) ?? extent.low
+    let high = hard(limits.high, curve) ?? extent.high
+    if low < high { return Scale { curve, low, high } }
+    let kept = spread(Extent { low, high: low }, curve)
+    Scale { curve, low: kept.low, high: kept.high }
+}
+
+priv fn exact_scale(data: Extent, low: Option<f64>, high: Option<f64>) -> Scale {
+    let extent = spread(if is_nothing(data) { Extent { low: 0.0, high: 1.0 } } else { data }, .Linear)
+    let start = low ?? extent.low
+    let end = high ?? extent.high
+    if start < end { return Scale { curve: .Linear, low: start, high: end } }
+    Scale { curve: .Linear, low: extent.low, high: extent.high }
+}
+
+priv fn hard(limit: Option<f64>, curve: Curve) -> Option<f64> {
+    let .Some(value) = limit else { return .None }
+    if accepts(curve, value) { .Some(value) } else { .None }
+}
+
+priv fn spread(extent: Extent, curve: Curve) -> Extent {
+    let size = std.f64.max(std.f64.abs(extent.low), std.f64.abs(extent.high))
+    if size >= SMALLEST && extent.high / 4.0 - extent.low / 4.0 > size * 1.0e-13 { return extent }
+    match curve {
+        .Log { base } => Extent { low: std.f64.max(extent.low / base, SMALLEST), high: held(extent.high * base) }
+        _ => {
+            if size < SMALLEST { return Extent { low: 0.0, high: 1.0 } }
+            if extent.low > 0.0 { return Extent { low: 0.0, high: held(extent.high * 1.25) } }
+            Extent { low: held(extent.low * 1.25), high: 0.0 }
+        }
+    }
+}
+
+priv fn rounded(extent: Extent, curve: Curve, count: u64, binary: bool) -> Extent {
+    match curve {
+        .Linear => {
+            let step = nice_step(extent.low, extent.high, count, binary)
+            Extent {
+                low: held(std.f64.floor(extent.low / step + 0.000001) * step)
+                high: held(std.f64.ceil(extent.high / step - 0.000001) * step)
+            }
+        }
+        .Log { base } => Extent {
+            low: held(std.f64.pow(base, std.f64.floor(forward(curve, extent.low) + 0.000001)))
+            high: held(std.f64.pow(base, std.f64.ceil(forward(curve, extent.high) - 0.000001)))
+        }
+        .SymLog { .. } => Extent {
+            low: backward(curve, std.f64.floor(forward(curve, extent.low) + 0.000001))
+            high: backward(curve, std.f64.ceil(forward(curve, extent.high) - 0.000001))
+        }
+    }
+}

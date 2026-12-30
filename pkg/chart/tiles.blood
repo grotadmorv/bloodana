@@ -1,0 +1,86 @@
+namespace chart
+
+@derive(Copy, Eq, Show)
+priv enum Flow { Auto, Row, Column }
+
+priv struct Tiles {
+    whole: Area
+    each: Vec<Area>
+}
+
+@derive(Copy)
+priv struct TileSize {
+    ratio: f64
+    least_w: f64
+    least_h: f64
+    gap: f64
+}
+
+priv fn tiles_for(count: u64, room: Area, flow: Flow, size: TileSize) -> Tiles {
+    let columns: u64 = match flow {
+        .Row => count
+        .Column => 1
+        .Auto => best_columns(count, room, size)
+    }
+    let across = std.num.max(columns, 1)
+    let rows = (count + across - 1) / across
+    let w = std.f64.max((room.w + size.gap) / across.to_f64() - size.gap, size.least_w)
+    let h = std.f64.max((room.h + size.gap) / std.num.max(rows, 1).to_f64() - size.gap, size.least_h)
+    let each = [
+        Area { x: room.x + (i % across).to_f64() * (w + size.gap), y: room.y + (i / across).to_f64() * (h + size.gap), w, h } for i in 0..count
+    ]
+    let whole = Area {
+        w: std.f64.max(room.w, across.to_f64() * (w + size.gap) - size.gap), h: std.f64.max(room.h, rows.to_f64() * (h + size.gap) - size.gap), ..room
+    }
+    Tiles { whole, each }
+}
+
+priv fn best_columns(count: u64, room: Area, size: TileSize) -> u64 {
+    let best: u64 = 1
+    let largest: f64 = -1.0
+    for columns in 1..=std.num.min(count, 100) {
+        let rows = (count + columns - 1) / columns
+        let w = (room.w + size.gap) / columns.to_f64() - size.gap
+        let h = (room.h + size.gap) / rows.to_f64() - size.gap
+        if columns > 1 && w < size.least_w { break }
+        let score = std.f64.min(w / size.ratio, h)
+        if score > largest + 0.01 {
+            largest = score
+            best = columns
+        }
+    }
+    best
+}
+
+priv fn tile_sheet(panel: dashboard.Panel, legend: Legend, room: Area, whole: Area, summary: str) -> str {
+    let out = sheet(panel, legend, whole, summary)
+    if whole.w > room.w + 1.0 { return out.replace("class=\"ch-plot\"", "class=\"ch-plot ch-wide\"") }
+    if whole.h > room.h + 1.0 { return out.replace("class=\"ch-plot\"", "class=\"ch-plot ch-tall\"") }
+    out
+}
+
+priv fn write_blends_of(mut out: str, readings: [Reading]) {
+    open(mut out, "defs", [])
+    write_blends(mut out, [reading.paint.clone() for reading in readings])
+    close(mut out, "defs")
+}
+
+priv fn sized_text(mut out: str, x: f64, y: f64, size: f64, class: str, text: str) {
+    element(mut out, "text", [("x", px(x)), ("y", px(y)), ("class", class.clone()), ("font-size", px(size))], text)
+}
+
+priv fn fitting(text: str, width: f64, height: f64, least: f64, most: f64) -> f64 {
+    let wide = width / std.f64.max(text_width(text, 1.0), 0.6)
+    std.f64.min(std.f64.max(std.f64.min(wide, height), least), most)
+}
+
+priv fn cut_to(text: str, width: f64, size: f64) -> str {
+    if text_width(text, size) <= width * 1.02 { return text.clone() }
+    shortened(text, std.f64.max(width / (size * 0.58) - 1.0, 1.0).to_u64())
+}
+
+priv fn over_class(reading: Reading) -> str {
+    let .Blend { stops } = reading.paint else { return "ch-over" }
+    let share = display.share_of(reading.value ?? reading.extent.low, reading.extent.low, reading.extent.high)
+    if stops[0] == "ch-dim" && share < 0.35 { "ch-over-dim" } else { "ch-over" }
+}

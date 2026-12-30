@@ -1,0 +1,59 @@
+namespace host
+
+pub const PROCESSES: str = "processes"
+
+@derive(Eq, Show)
+pub struct Metric {
+    pub name: str
+    pub unit: str
+    pub labels: str
+    pub summary: str
+}
+
+pub fn Metric.all() -> Vec<Metric> {
+    let known: Vec<(str, str, str, str)> = [
+        ("cpu_usage_percent", "percent", "cpu", "Busy time of each core, and of all of them as cpu=\"total\"")
+        ("cpu_mode_percent", "percent", "mode", "Time of all cores by mode: user, system, iowait and others")
+        ("load_average", "short", "window", "Tasks running or waiting, over 1m, 5m and 15m")
+        ("memory_total_bytes", "bytes", "", "Memory of the machine")
+        ("memory_used_bytes", "bytes", "", "Memory that programs cannot get")
+        ("memory_available_bytes", "bytes", "", "Memory that programs can still get")
+        ("memory_free_bytes", "bytes", "", "Memory used by nothing")
+        ("memory_cached_bytes", "bytes", "", "Memory holding copies of files")
+        ("memory_buffers_bytes", "bytes", "", "Memory holding raw disk blocks")
+        ("memory_used_percent", "percent", "", "Share of the memory in use")
+        ("swap_total_bytes", "bytes", "", "Size of the swap")
+        ("swap_used_bytes", "bytes", "", "Swap in use")
+        ("swap_used_percent", "percent", "", "Share of the swap in use")
+        ("disk_read_bytes_per_second", "binBps", "device", "Bytes read from each disk")
+        ("disk_written_bytes_per_second", "binBps", "device", "Bytes written to each disk")
+        ("disk_reads_per_second", "rps", "device", "Reads completed by each disk")
+        ("disk_writes_per_second", "wps", "device", "Writes completed by each disk")
+        ("disk_busy_percent", "percent", "device", "Time each disk had work to do")
+        ("disk_requests_in_flight", "short", "device", "Requests each disk is serving")
+        ("filesystem_size_bytes", "bytes", "device, mount", "Size of each file system")
+        ("filesystem_used_bytes", "bytes", "device, mount", "Space used on each file system")
+        ("filesystem_available_bytes", "bytes", "device, mount", "Space left for programs on each file system")
+        ("filesystem_used_percent", "percent", "device, mount", "Share of each file system in use")
+        ("network_received_bytes_per_second", "binBps", "interface", "Bytes received by each interface")
+        ("network_sent_bytes_per_second", "binBps", "interface", "Bytes sent by each interface")
+        ("network_received_packets_per_second", "cps", "interface", "Packets received by each interface")
+        ("network_sent_packets_per_second", "cps", "interface", "Packets sent by each interface")
+        ("network_errors_per_second", "cps", "interface, direction", "Packets with errors")
+        ("network_drops_per_second", "cps", "interface, direction", "Packets dropped")
+        ("processes_total", "short", "", "Processes on the machine")
+        ("processes_running", "short", "", "Tasks ready to run")
+        ("processes_blocked", "short", "", "Tasks waiting for a disk")
+        ("threads_total", "short", "", "Threads on the machine")
+        ("process_forks_per_second", "cps", "", "Processes started")
+        ("context_switches_per_second", "cps", "", "Switches from one task to another")
+        ("uptime_seconds", "s", "", "Time since the machine started")
+        ("temperature_celsius", "celsius", "chip, sensor", "Temperature of each sensor")
+    ]
+    [Metric { name: row.0.clone(), unit: row.1.clone(), labels: row.2.clone(), summary: row.3.clone() } for row in known]
+}
+
+pub fn Metric.find(name: str) -> Option<Metric> {
+    for known in Metric.all() { if known.name == name { return .Some(known.clone()) } }
+    .None
+}

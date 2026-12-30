@@ -214,3 +214,11 @@ test "what a visual does not read is told" {
     same(read.notices.len(), 4)
     same_boards(read.dashboard, import(export(read.dashboard))?.dashboard)
 }
+
+test "an old panel tells what its visual does not read" {
+    let text = r#"{"title":"t","timezone":"utc","panels":[
+        {"type":"graph","id":1,"title":"G","lines":true,"linewidth":1,"xaxis":{"mode":"time"},"seriesOverrides":[{"alias":"low","fillBelowTo":"high"}]},
+        {"type":"graph","id":2,"title":"H","bars":true,"lines":false,"steppedLine":true,"xaxis":{"mode":"histogram"}}]}"#
+    let told = std.text.join([notice.text() for notice in import(text)?.notices], "\n")
+    same(told, "G, seriesOverrides.0: this visual does not read fillBelowTo \"high\"\nH, type: this visual does not read lineInterpolation \"stepAfter\"")
+}

@@ -5,12 +5,18 @@ priv const OLD_CALCULATIONS: [(str, str); 5] = [("min", "min"), ("max", "max"), 
 priv struct OldLooks {
     settings: Vec<Setting>
     options: Map<str, str>
+    lost: Vec<str>
 }
 
 priv fn keep(mut looks: OldLooks, path: str, value: str) {
     if value.is_empty() { return }
     let full = if path.starts_with("custom.") { "$FIELD$path" } else { path.clone() }
-    let _ = put_setting(mut looks.options, looks.settings, full, value)
+    let drawn_anyway = value == "never" || (path == "custom.drawStyle" && value == "bars")
+    if put_setting(mut looks.options, looks.settings, full, value) == .Unknown && !drawn_anyway { looks.lost.push("$path ${quoted(value)}") }
+}
+
+priv fn tell_lost(mut draft: Draft, node: Node, lost: [str]) {
+    if !lost.is_empty() { draft.note(node, "this visual does not read ${std.text.join(lost.to_vec(), ", ").replace("custom.", "").replace("options.", "")}") }
 }
 
 priv fn is_old(draft: Draft, item: Node, written: str) -> bool {
@@ -19,13 +25,14 @@ priv fn is_old(draft: Draft, item: Node, written: str) -> bool {
 }
 
 priv fn read_old_looks(mut draft: Draft, item: Node, written: str, move settings: Vec<Setting>, mut panel: dashboard.Panel) {
-    let looks = OldLooks { settings, options: Map.new() }
+    let looks = OldLooks { settings, options: Map.new(), lost: [] }
     match written {
         "graph" => read_old_graph(mut draft, item, mut looks, mut panel)
         "singlestat" => read_single_stat(mut draft, item, mut looks, mut panel)
         "table-old" | "table" => read_old_table(mut draft, item, mut looks, mut panel)
         _ => read_old_pie(mut draft, item, mut looks, mut panel)
     }
+    tell_lost(mut draft, draft.at(item, "type"), looks.lost)
     for entry in looks.options.entries() { panel.options.insert(entry.0.clone(), entry.1.clone()) }
 }
 
@@ -154,8 +161,9 @@ priv fn read_series_overrides(mut draft: Draft, item: Node, settings: [Setting],
         } else {
             .Named { name: alias }
         }
-        let looks = OldLooks { settings: copied(settings), options: Map.new() }
+        let looks = OldLooks { settings: copied(settings), options: Map.new(), lost: [] }
         read_series_override(mut draft, rule, right, mut looks)
+        tell_lost(mut draft, rule, looks.lost)
         if !looks.options.is_empty() { overrides.push(dashboard.Override { when, settings: looks.options.clone() }) }
     }
 }

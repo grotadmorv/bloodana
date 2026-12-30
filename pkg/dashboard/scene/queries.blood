@@ -1,0 +1,42 @@
+namespace dashboard
+
+pub fn Tile.queries(tile: Tile, bindings: Bindings, sources: [source.Config]) -> Vec<source.Query> {
+    let narrow = tile.bindings(bindings)
+    [filled_query(query, narrow, sources) for query in runnable(tile.panel.queries)]
+}
+
+pub fn runnable(queries: [source.Query]) -> Vec<source.Query> {
+    let needed: Set<str> = Set.new()
+    let waiting = [query.ref_id.clone() for query in queries if !query.hidden]
+    while !waiting.is_empty() {
+        let ref_id = waiting.pop() ?? ""
+        if !needed.insert(ref_id.clone()) { continue }
+        for query in queries {
+            if query.ref_id != ref_id { continue }
+            if query.operation is .Some(operation) { waiting.append_move(move operation.inputs() ?? []) }
+        }
+    }
+    [query.clone() for query in queries if needed.contains(query.ref_id)]
+}
+
+pub fn shown_answers(queries: [source.Query], answers: [source.Answer]) -> Vec<source.Answer> {
+    let hidden: Set<str> = Set.new()
+    for query in queries { if query.hidden { hidden.insert(query.ref_id.clone()) } }
+    [answer.clone() for answer in answers if !hidden.contains(answer.ref_id)]
+}
+
+priv fn filled_query(query: source.Query, bindings: Bindings, sources: [source.Config]) -> source.Query {
+    let filled = query.clone()
+    filled.source_uid = bindings.fill(query.source_uid, "raw")
+    let shape = "glob"
+    if query.operation.is_none() && find_source(sources, filled.source_uid) is .Some(config) {
+        filled.source_uid = config.uid.clone()
+        shape = list_shape_of(config.kind)
+    }
+    filled.text = bindings.fill(query.text, shape)
+    filled.legend = bindings.fill_title(query.legend)
+    let options: Map<str, str> = Map.new()
+    for entry in query.options.entries() { options.insert(entry.0.clone(), bindings.fill(entry.1, shape)) }
+    filled.options = options
+    filled
+}

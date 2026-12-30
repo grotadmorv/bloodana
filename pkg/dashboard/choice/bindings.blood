@@ -1,12 +1,19 @@
 namespace dashboard
 
 @derive(Eq, Show)
+pub struct Narrowing {
+    pub name: str
+    pub choice: Choice
+}
+
+@derive(Eq, Show)
 pub struct Bindings {
     priv listed: variable.Scope
     priv plain: variable.Scope
+    priv narrowings: Vec<Narrowing>
 }
 
-pub fn Bindings.empty() -> Bindings { Bindings { listed: variable.Scope.empty(), plain: variable.Scope.empty() } }
+pub fn Bindings.empty() -> Bindings { Bindings { listed: variable.Scope.empty(), plain: variable.Scope.empty(), narrowings: [] } }
 
 pub fn Bindings.at(range: window.TimeRange, interval_ms: i64, scrape_ms: i64) -> Bindings {
     let bindings = Bindings.empty()
@@ -33,6 +40,7 @@ pub fn Bindings.bind(mut bindings: Bindings, chosen: Chosen) {
 
 pub fn Bindings.narrowed(bindings: Bindings, name: str, choice: Choice) -> Bindings {
     let narrow = bindings.clone()
+    narrow.narrowings.push(Narrowing { name: name.clone(), choice: choice.clone() })
     narrow.plain.bindings.retain({ known => known.name != name })
     narrow.listed.bind(variable.Binding { name: name.clone(), values: [choice.value.clone()], text: choice.text.clone() })
     narrow
@@ -57,4 +65,9 @@ pub fn list_shape_of(kind: source.Kind) -> str {
         .Prometheus | .Loki => "regex"
         _ => "glob"
     }
+}
+
+priv fn narrowed_choice(bindings: Bindings, name: str) -> Option<Choice> {
+    for known in bindings.narrowings { if known.name == name { return .Some(known.choice.clone()) } }
+    .None
 }

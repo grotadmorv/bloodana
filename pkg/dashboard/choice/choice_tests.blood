@@ -17,7 +17,7 @@ priv fn known_sources() -> Vec<source.Config> {
     [config("p1", "prom-prod", .Prometheus, true), config("p2", "prom-test", .Prometheus, false), config("l1", "logs", .Loki, false)]
 }
 
-priv layer source.Gateway.Canned: source.Gateway {
+pub layer source.Gateway.Canned: source.Gateway {
     fn sources() -> Vec<source.Config> { known_sources() }
     fn run(_queries: [source.Query], _request: source.Request) -> Vec<source.Answer> { [] }
     fn values(source_uid: str, text: str, _request: source.Request) -> Vec<str> fails { source.Failure } {

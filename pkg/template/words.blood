@@ -1,0 +1,86 @@
+namespace template
+
+priv const LARGEST_TEXT: u64 = 1_048_576
+
+priv fn title(text: str) -> str {
+    let out = ""
+    let starts = true
+    for code in text.chars() {
+        let letter = std.text.from_scalar(code)
+        out.push(if starts { std.text.upper(letter) } else { letter })
+        starts = !(code >= 128 || code == 39 || is_word(code.to_u8()))
+    }
+    out
+}
+
+priv fn join(separator: str, items: [Value]) -> str fails { Invalid } {
+    let parts: Vec<str> = []
+    let size: u64 = 0
+    for item in items {
+        let part = to_text(item)?
+        size += part.len() + separator.len()
+        if size > LARGEST_TEXT { fail Invalid { reason: "a joined text is too long" } }
+        parts.push(part)
+    }
+    std.text.join(parts, separator)
+}
+
+priv fn compile(text: str) -> pattern.Pattern fails { Invalid } {
+    pattern.Pattern.compile(text) catch { pattern.Invalid { reason } => fail Invalid { reason: "invalid pattern: $reason" } }
+}
+
+priv fn replace_all(wanted: str, replacement: str, text: str) -> str fails { Invalid } {
+    if text.len() > LARGEST_TEXT || replacement.len() > LARGEST_TEXT || (text.len() + 1) * (replacement.len() + 1) > LARGEST_TEXT * 4 {
+        fail Invalid { reason: "a replacement is too large" }
+    }
+    compile(wanted)?.replace(text, replacement)
+}
+
+priv fn strip_port(text: str) -> str {
+    let end = std.text.rfind(text, ":") catch { std.NotFound {} => return text.clone() }
+    let host = text[0..end].clone()
+    if host.starts_with("[") && host.ends_with("]") { return host[1..host.len() - 1].clone() }
+    if host.contains(":") { text.clone() } else { host }
+}
+
+priv fn strip_domain(text: str) -> str {
+    let host = strip_port(text)
+    let port = if host.len() < text.len() && !text.starts_with("[") { text[host.len()..text.len()].clone() } else { "" }
+    if is_address(host) { return text.clone() }
+    let end = host.find(".") catch { std.NotFound {} => return text.clone() }
+    "${host[0..end]}$port"
+}
+
+priv fn is_address(host: str) -> bool {
+    if host.contains(":") { return true }
+    for i in 0..host.len() { if !std.text.is_ascii_digit(host.byte(i)) && host.byte(i) != 46 { return false } }
+    true
+}
+
+priv fn escape_html(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&#34;").replace("'", "&#39;")
+}
+
+priv fn escape_script(text: str) -> str {
+    let out = ""
+    for code in text.chars() {
+        match code {
+            92 => out.push("\\\\")
+            39 => out.push("\\'")
+            34 => out.push("\\\"")
+            60 | 62 | 38 | 61 => out.push("\\u00${std.text.upper(std.enc.hex_str([code.to_u8()]))}")
+            _ => if code < 32 {
+                out.push("\\u00${std.text.upper(std.enc.hex_str([code.to_u8()]))}")
+            } else {
+                out.push_scalar(code)
+            }
+        }
+    }
+    out
+}
+
+priv fn escape_query(text: str) -> str {
+    let out = ""
+    std.url.encode_form(mut out, text)
+    out
+}

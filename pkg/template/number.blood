@@ -1,0 +1,132 @@
+namespace template
+
+priv const GO_DIGITS: i64 = 6
+priv const HUMAN_DIGITS: i64 = 4
+
+priv struct Digits {
+    is_negative: bool
+    text: str
+    exponent: i64
+}
+
+priv fn show_number(x: f64) -> str {
+    if !std.f64.is_finite(x) { return show_special(x) }
+    arrange(read_digits("$x"), if x == 0.0 { 1 } else { GO_DIGITS })
+}
+
+priv fn show_significant(x: f64, digits: i64) -> str {
+    if !std.f64.is_finite(x) { return show_special(x) }
+    let kept = std.num.clamp(digits, 1, 18)
+    arrange(read_digits(std.text.fmt_f64_sci(x, (kept - 1).to_u64())), kept)
+}
+
+priv fn to_whole(text: str) -> Option<i64> {
+    let digits = text.replace("+", "")
+    .Some(std.num.parse_i64(digits) catch { std.Malformed { .. } | std.Overflow { .. } => return .None })
+}
+
+priv fn show_human(x: f64) -> str { show_significant(x, HUMAN_DIGITS) }
+
+priv fn show_special(x: f64) -> str {
+    if std.f64.is_nan(x) { "NaN" } else if x > 0.0 { "+Inf" } else { "-Inf" }
+}
+
+priv fn read_digits(shown: str) -> Digits {
+    let is_negative = shown.starts_with("-")
+    let digits = ""
+    let exponent: i64 = 0
+    let is_past_point = false
+    for i in 0..shown.len() {
+        let byte = shown.byte(i)
+        if byte == 101 {
+            exponent += to_whole(shown[i + 1..shown.len()]) ?? 0
+            break
+        }
+        if byte == 46 { is_past_point = true }
+        if byte < 48 || byte > 57 { continue }
+        if digits.is_empty() && byte == 48 {
+            if is_past_point { exponent -= 1 }
+            continue
+        }
+        if !is_past_point && !digits.is_empty() { exponent += 1 }
+        if is_past_point && digits.is_empty() { exponent -= 1 }
+        digits.push_byte(byte)
+    }
+    while digits.ends_with("0") { digits = digits[0..digits.len() - 1].clone() }
+    if digits.is_empty() { return Digits { is_negative, text: "0", exponent: 0 } }
+    Digits { is_negative, text: digits, exponent }
+}
+
+priv fn arrange(digits: Digits, threshold: i64) -> str {
+    let out = if digits.is_negative { "-" } else { "" }
+    let text = digits.text
+    let exponent = digits.exponent
+    if exponent < -4 || exponent >= threshold {
+        out.push(text[0..1])
+        if text.len() > 1 { out.push(".${text[1..text.len()]}") }
+        let size = if exponent < 0 { -exponent } else { exponent }
+        out.push("e${if exponent < 0 { "-" } else { "+" }}${if size < 10 { "0" } else { "" }}$size")
+        return out
+    }
+    if exponent < 0 {
+        out.push("0.${std.text.repeat("0", (-exponent - 1).to_u64())}$text")
+        return out
+    }
+    let whole = (exponent + 1).to_u64()
+    if text.len() <= whole {
+        out.push("$text${std.text.repeat("0", whole - text.len())}")
+    } else {
+        out.push("${text[0..whole]}.${text[whole..text.len()]}")
+    }
+    out
+}
+
+priv fn humanize(value: f64, base: f64) -> str {
+    let size = std.f64.abs(value)
+    if value == 0.0 || !std.f64.is_finite(value) { return show_human(value) }
+    if base == 1_024.0 {
+        if size <= 1.0 { return show_human(value) }
+        return scale_down(value, base, ["ki", "Mi", "Gi", "Ti", "Pi", "Ei", "Zi", "Yi"])
+    }
+    if size >= 1.0 { return scale_down(value, base, ["k", "M", "G", "T", "P", "E", "Z", "Y"]) }
+    scale_up(value)
+}
+
+priv fn scale_down(value: f64, base: f64, prefixes: [str]) -> str {
+    let prefix = ""
+    let scaled = value
+    for next in prefixes {
+        if std.f64.abs(scaled) < base { break }
+        prefix = next.clone()
+        scaled = scaled / base
+    }
+    "${show_human(scaled)}$prefix"
+}
+
+priv fn scale_up(value: f64) -> str {
+    let prefix = ""
+    let scaled = value
+    for next in ["m", "u", "n", "p", "f", "a", "z", "y"] {
+        if std.f64.abs(scaled) >= 1.0 { break }
+        prefix = next.clone()
+        scaled = scaled * 1_000.0
+    }
+    "${show_human(scaled)}$prefix"
+}
+
+priv fn humanize_duration(seconds: f64) -> str {
+    if !std.f64.is_finite(seconds) { return show_human(seconds) }
+    if seconds == 0.0 { return "0s" }
+    let size = std.f64.abs(seconds)
+    if size < 1.0 { return "${scale_up(seconds)}s" }
+    if size < 60.0 { return "${show_human(seconds)}s" }
+    let sign = if seconds < 0.0 { "-" } else { "" }
+    let whole = size.to_i64()
+    let rest = whole % 60
+    let minutes = whole / 60 % 60
+    let hours = whole / 3_600 % 24
+    let days = whole / 86_400
+    if days > 0 { return "$sign${days}d ${hours}h ${minutes}m ${rest}s" }
+    if hours > 0 { return "$sign${hours}h ${minutes}m ${rest}s" }
+    "$sign${minutes}m ${rest}s"
+}

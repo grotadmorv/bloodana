@@ -1,0 +1,186 @@
+namespace template
+
+priv fn call(name: str, args: [Value], toolbox: Toolbox) -> Value needs { Zones } fails { Invalid } {
+    if text_call(name, args, toolbox)? is .Some(text) { return .Text { value: text } }
+    match name {
+        "len" => .Whole { value: size_of(one(name, args)?)? }
+        "index" => index(args)?
+        "slice" => slice(args)?
+        "not" => .Truth { value: one(name, args)?.is_empty() }
+        "eq" => .Truth { value: is_any_same(args)? }
+        "ne" => .Truth { value: !is_same(first_of(name, args, 2)?, args[1]) }
+        "lt" => .Truth { value: is_ordered(first_of(name, args, 2)?, args[1])? == .Less }
+        "le" => .Truth { value: is_ordered(first_of(name, args, 2)?, args[1])? != .Greater }
+        "gt" => .Truth { value: is_ordered(first_of(name, args, 2)?, args[1])? == .Greater }
+        "ge" => .Truth { value: is_ordered(first_of(name, args, 2)?, args[1])? != .Less }
+        "match" => .Truth { value: compile(to_text(first_of(name, args, 2)?)?)?.is_match(to_text(args[1])?) }
+        "toTime" => seconds_to_time(one(name, args)?)?
+        "parseDuration" => .Number { value: read_seconds(to_text(one(name, args)?)?)? }
+        "stringSlice" | "coll.Slice" => .List { items: args.to_vec() }
+        "coll.Append" => {
+            let items = to_list(args[check_count(name, args, 2)? - 1])?
+            items.push(args[0].clone())
+            .List { items }
+        }
+        "coll.Dict" => to_dictionary(args)?
+        "args" => .Record { entries: [Entry { name: "arg$i", value: args[i].clone() } for i in 0..args.len()] }
+        "data.JSON" => read_document(to_text(one(name, args)?)?)?
+        "time.Now" => {
+            let _ = check_count(name, args, 0)?
+            Value.utc(toolbox.now_ms)
+        }
+        "tz" => {
+            let zone = to_text(first_of(name, args, 2)?)?
+            let .Time { ms, .. } = args[1] else { fail Invalid { reason: "tz needs a time" } }
+            let _ = locate(ms, zone)?
+            .Time { ms, zone }
+        }
+        _ => fail Invalid { reason: "unknown function $name" }
+    }
+}
+
+priv fn text_call(name: str, args: [Value], toolbox: Toolbox) -> Option<str> needs { Zones } fails { Invalid } {
+    .Some(match name {
+        "print" => print_all(args, false)?
+        "println" => "${print_all(args, true)?}\n"
+        "printf" => print_formatted(to_text(some_of(name, args)?)?, args[1..args.len()])?
+        "html" => escape_html(print_all(args, false)?)
+        "js" => escape_script(print_all(args, false)?)
+        "urlquery" => escape_query(print_all(args, false)?)
+        "title" => title(to_text(one(name, args)?)?)
+        "toUpper" => std.text.upper(to_text(one(name, args)?)?)
+        "toLower" => std.text.lower(to_text(one(name, args)?)?)
+        "trimSpace" => std.text.trim(to_text(one(name, args)?)?)
+        "safeHtml" => to_text(one(name, args)?)?
+        "stripPort" => strip_port(to_text(one(name, args)?)?)
+        "stripDomain" => strip_domain(to_text(one(name, args)?)?)
+        "join" => join(to_text(first_of(name, args, 2)?)?, to_list(args[1])?)?
+        "reReplaceAll" => replace_all(to_text(first_of(name, args, 3)?)?, to_text(args[1])?, to_text(args[2])?)?
+        "humanize" => humanize(to_number(one(name, args)?)?, 1_000.0)
+        "humanize1024" => humanize(to_number(one(name, args)?)?, 1_024.0)
+        "humanizeDuration" => humanize_duration(to_number(one(name, args)?)?)
+        "humanizePercentage" => "${show_human(to_number(one(name, args)?)? * 100.0)}%"
+        "humanizeTimestamp" => show(seconds_to_time(one(name, args)?)?)?
+        "date" => {
+            let layout = to_text(first_of(name, args, 2)?)?
+            let .Time { ms, zone } = args[1] else { fail Invalid { reason: "date needs a time" } }
+            format_moment(locate(ms, zone)?, layout)
+        }
+        "data.ToJSON" => write_document(one(name, args)?)?
+        "data.ToJSONPretty" => write_pretty(args[check_count(name, args, 2)? - 1], to_text(args[0])?)?
+        "externalURL" => toolbox.external_url.clone()
+        "pathPrefix" => path_of(toolbox.external_url)
+        "graphLink" => explore_link(to_text(one(name, args)?)?, false)?
+        "tableLink" => explore_link(to_text(one(name, args)?)?, true)?
+        _ => return .None
+    })
+}
+
+priv fn check_count(name: str, args: [Value], wanted: u64) -> u64 fails { Invalid } {
+    if args.len() != wanted { fail Invalid { reason: "$name takes $wanted arguments" } }
+    wanted
+}
+
+priv fn first_of(name: str, args: [Value], wanted: u64) -> Value fails { Invalid } {
+    let _ = check_count(name, args, wanted)?
+    args[0].clone()
+}
+
+priv fn one(name: str, args: [Value]) -> Value fails { Invalid } { first_of(name, args, 1)? }
+
+priv fn some_of(name: str, args: [Value]) -> Value fails { Invalid } {
+    if args.is_empty() { fail Invalid { reason: "$name needs an argument" } }
+    args[0].clone()
+}
+
+priv fn is_any_same(args: [Value]) -> bool fails { Invalid } {
+    if args.len() < 2 { fail Invalid { reason: "eq takes at least 2 arguments" } }
+    for other in args[1..args.len()] { if is_same(args[0], other) { return true } }
+    false
+}
+
+priv fn size_of(value: Value) -> i64 fails { Invalid } {
+    match value {
+        .Text { value: text } => text.len().to_i64()
+        .List { items } => items.len().to_i64()
+        .Labels { labels } => labels.len().to_i64()
+        .Record { entries } => entries.len().to_i64()
+        .Missing => 0
+        _ => fail Invalid { reason: "this value has no length" }
+    }
+}
+
+priv fn index(args: [Value]) -> Value fails { Invalid } {
+    let found = some_of("index", args)?
+    for key in args[1..args.len()] {
+        found = match found {
+            .List { items } => {
+                let at = to_whole_number(key)?
+                if at < 0 || at.to_u64() >= items.len() { fail Invalid { reason: "index $at is out of range" } }
+                items[at.to_u64()].clone()
+            }
+            .Labels { labels } => .Text { value: labels.get(to_text(key)?) ?? "" }
+            .Record { .. } => entry_of(found, to_text(key)?)
+            .Missing => .Missing
+            _ => fail Invalid { reason: "this value cannot be indexed" }
+        }
+    }
+    found
+}
+
+priv fn slice(args: [Value]) -> Value fails { Invalid } {
+    let whole = some_of("slice", args)?
+    if args.len() > 3 { fail Invalid { reason: "slice takes at most 3 arguments" } }
+    let size = size_of(whole)?
+    let from = if args.len() > 1 { to_whole_number(args[1])? } else { 0 }
+    let to = if args.len() > 2 { to_whole_number(args[2])? } else { size }
+    if from < 0 || to < from || to > size { fail Invalid { reason: "a slice is out of range" } }
+    let start = from.to_u64()
+    let end = to.to_u64()
+    match whole {
+        .List { items } => .List { items: items[start..end].to_vec() }
+        .Text { value: text } => {
+            if !text.is_char_boundary(start) || !text.is_char_boundary(end) { fail Invalid { reason: "a slice cuts a character" } }
+            .Text { value: text[start..end].clone() }
+        }
+        _ => fail Invalid { reason: "this value cannot be sliced" }
+    }
+}
+
+priv fn print_all(args: [Value], spaced: bool) -> str needs { Zones } fails { Invalid } {
+    let out = ""
+    for i in 0..args.len() {
+        let is_text = args[i] is .Text { .. } || (i > 0 && args[i - 1] is .Text { .. })
+        if i > 0 && (spaced || !is_text) { out.push(" ") }
+        out.push(show(args[i])?)
+    }
+    out
+}
+
+priv fn read_seconds(text: str) -> f64 fails { Invalid } {
+    let total: i64 = 0
+    let at: u64 = 0
+    if text.is_empty() || text.len() > 64 { fail Invalid { reason: "invalid duration" } }
+    while at < text.len() {
+        let unit = std.text.skip_bytes(text, at, { byte => std.text.is_ascii_digit(byte) })
+        let end = std.text.skip_bytes(text, unit, { byte => std.text.is_ascii_alpha(byte) })
+        if end == at { fail Invalid { reason: "invalid duration $text" } }
+        let part = window.parse_duration(text[at..end]) catch { _ => fail Invalid { reason: "invalid duration $text" } }
+        total = std.i64.saturating_add(total, part)
+        at = end
+    }
+    total.to_f64() / 1_000.0
+}
+
+priv fn path_of(url: str) -> str {
+    let start = url.find("://") catch { std.NotFound {} => return "" }
+    let end = url.find_from("/", start + 3) catch { std.NotFound {} => return "" }
+    url[end..url.len()].clone()
+}
+
+priv fn explore_link(text: str, is_table: bool) -> str fails { Invalid } {
+    let wanted = read_document(text)?
+    let source = std.json.encode(to_text(entry_of(wanted, "datasource"))?)
+    let expression = std.json.encode(to_text(entry_of(wanted, "expr"))?)
+    "/explore?left=[\"now-1h\",\"now\",$source,{\"datasource\":$source,\"expr\":$expression,\"instant\":$is_table,\"range\":${!is_table}}]"
+}

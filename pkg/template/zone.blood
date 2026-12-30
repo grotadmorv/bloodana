@@ -1,0 +1,15 @@
+namespace template
+
+@derive(Eq, Show)
+pub struct Offset {
+    pub seconds: i64
+    pub name: str
+}
+
+pub service Zones {
+    fn offset(zone: str, at_ms: i64) -> Option<Offset>
+}
+
+pub layer Zones.Utc: Zones {
+    fn offset(_zone: str, _at_ms: i64) -> Option<Offset> { .None }
+}

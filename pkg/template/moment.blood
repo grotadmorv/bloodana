@@ -1,0 +1,181 @@
+namespace template
+
+priv const DAY_MS: i64 = 86_400_000
+priv const EARLIEST_MS: i64 = -62_135_596_800_000
+priv const LATEST_MS: i64 = 253_402_300_799_999
+priv const SHOWN_LAYOUT: str = "2006-01-02 15:04:05.999999999 -0700 MST"
+priv const STAMP_LAYOUT: str = "2006-01-02T15:04:05.999999999Z07:00"
+
+pub fn stamp(ms: i64) -> str {
+    format_moment(Moment { ms, offset: Offset { seconds: 0, name: UTC } }, STAMP_LAYOUT)
+}
+
+priv struct Moment {
+    ms: i64
+    offset: Offset
+}
+
+@derive(Copy, Eq)
+priv enum Part {
+    Year, ShortYear, Month, MonthTwo, MonthShort, MonthLong, Day, DayTwo, DaySpaced, DayOfYear, WeekdayShort, WeekdayLong
+    Hour, HalfDay, HalfDayTwo, Minute, MinuteTwo, Second, SecondTwo, Upper, Lower, Name
+    Offset { with_colon: bool, with_minutes: bool, with_z: bool }
+}
+
+priv fn locate(ms: i64, zone: str) -> Moment needs { Zones } fails { Invalid } {
+    if ms < EARLIEST_MS || ms > LATEST_MS { fail Invalid { reason: "a time is out of range" } }
+    if zone == UTC || zone.is_empty() { return Moment { ms, offset: Offset { seconds: 0, name: UTC } } }
+    let .Some(offset) = Zones.offset(zone, ms) else { fail Invalid { reason: "unknown time zone $zone" } }
+    if offset.seconds < -86_400 || offset.seconds > 86_400 { fail Invalid { reason: "invalid time zone $zone" } }
+    Moment { ms, offset }
+}
+
+priv fn local_ms(moment: Moment) -> i64 { moment.ms + moment.offset.seconds * 1_000 }
+
+priv fn day_number(moment: Moment) -> i64 { floor_div(local_ms(moment), DAY_MS) }
+
+priv fn civil_date(moment: Moment) -> std.time.Date { std.time.civil_from_days(day_number(moment)) }
+
+priv fn clock_part(moment: Moment, unit_ms: i64, size: i64) -> i64 {
+    (local_ms(moment) - day_number(moment) * DAY_MS) / unit_ms % size
+}
+
+priv fn hour_of(moment: Moment) -> i64 { clock_part(moment, 3_600_000, 24) }
+
+priv fn year_day(moment: Moment) -> i64 {
+    let january = std.time.Date { month: 1, day: 1, ..civil_date(moment) }
+    day_number(moment) - std.time.days_from_civil(january) + 1
+}
+
+priv fn floor_div(a: i64, b: i64) -> i64 {
+    let quotient = a / b
+    if a % b < 0 { quotient - 1 } else { quotient }
+}
+
+priv fn add_date(ms: i64, years: i64, months: i64, days: i64) -> i64 fails { Invalid } {
+    for amount in [years, months, days] {
+        if amount > 100_000 || amount < -100_000 { fail Invalid { reason: "a date shift is too large" } }
+    }
+    let day = floor_div(ms, DAY_MS)
+    let date = std.time.civil_from_days(day)
+    let first = std.time.Date { day: 1, ..date }
+    let .Some(moved) = std.time.add_months_checked(first, years * 12 + months) else {
+        fail Invalid { reason: "a date shift is too large" }
+    }
+    (std.time.days_from_civil(moved) + date.day.to_i64() - 1 + days) * DAY_MS + (ms - day * DAY_MS)
+}
+
+priv fn format_moment(moment: Moment, layout: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < layout.len() {
+        if fraction_size(layout, at) is .Some(size) {
+            out.push(show_fraction(clock_part(moment, 1, 1_000), layout.byte(at + 1) == 57, size - 1, layout[at..at + 1]))
+            at += size
+            continue
+        }
+        if find_part(layout, at) is .Some((part, size)) {
+            out.push(show_part(moment, part))
+            at += size
+            continue
+        }
+        let next = at + 1
+        while !layout.is_char_boundary(next) { next += 1 }
+        out.push(layout[at..next])
+        at = next
+    }
+    out
+}
+
+priv fn find_part(layout: str, at: u64) -> Option<(Part, u64)> {
+    let parts: Vec<(str, Part)> = [
+        ("January", .MonthLong), ("Monday", .WeekdayLong), ("2006", .Year), ("Jan", .MonthShort), ("Mon", .WeekdayShort)
+        ("MST", .Name), ("002", .DayOfYear), ("Z07:00", .Offset { with_colon: true, with_minutes: true, with_z: true })
+        ("Z0700", .Offset { with_colon: false, with_minutes: true, with_z: true })
+        ("-07:00", .Offset { with_colon: true, with_minutes: true, with_z: false })
+        ("-0700", .Offset { with_colon: false, with_minutes: true, with_z: false })
+        ("Z07", .Offset { with_colon: false, with_minutes: false, with_z: true })
+        ("-07", .Offset { with_colon: false, with_minutes: false, with_z: false })
+        ("01", .MonthTwo), ("02", .DayTwo), ("03", .HalfDayTwo), ("04", .MinuteTwo), ("05", .SecondTwo), ("06", .ShortYear)
+        ("15", .Hour), ("PM", .Upper), ("pm", .Lower), ("_2", .DaySpaced), ("1", .Month), ("2", .Day), ("3", .HalfDay)
+        ("4", .Minute), ("5", .Second)
+    ]
+    if std.text.matches_at(layout, at, "_2006") { return .None }
+    for entry in parts { if std.text.matches_at(layout, at, entry.0) { return .Some((entry.1, entry.0.len())) } }
+    .None
+}
+
+priv fn fraction_size(layout: str, at: u64) -> Option<u64> {
+    if (layout.byte(at) != 46 && layout.byte(at) != 44) || at + 1 >= layout.len() { return .None }
+    let digit = layout.byte(at + 1)
+    if digit != 48 && digit != 57 { return .None }
+    let end = std.text.skip_bytes(layout, at + 1, { byte => byte == digit })
+    if end - at > 10 || (end < layout.len() && std.text.is_ascii_digit(layout.byte(end))) { return .None }
+    .Some(end - at)
+}
+
+priv fn show_fraction(ms: i64, trims: bool, digits: u64, point: str) -> str {
+    let shown = "${pad(ms, 3)}000000"
+    let kept = shown[0..std.num.min(digits, 9)].clone()
+    if trims { while kept.ends_with("0") { kept = kept[0..kept.len() - 1].clone() } }
+    if kept.is_empty() { "" } else { "$point$kept" }
+}
+
+priv fn show_part(moment: Moment, part: Part) -> str {
+    let date = civil_date(moment)
+    let half_day = (hour_of(moment) + 11) % 12 + 1
+    match part {
+        .Year => pad(date.year.to_i64(), 4)
+        .ShortYear => pad(date.year.to_i64() % 100, 2)
+        .Month => "${date.month.to_u64()}"
+        .MonthTwo => pad(date.month.to_i64(), 2)
+        .MonthShort => std.time.month_short(date.month)
+        .MonthLong => std.time.month_long(date.month)
+        .Day => "${date.day.to_u64()}"
+        .DayTwo => pad(date.day.to_i64(), 2)
+        .DaySpaced => if date.day < 10 { " ${date.day.to_u64()}" } else { "${date.day.to_u64()}" }
+        .DayOfYear => pad(year_day(moment), 3)
+        .WeekdayShort => std.time.weekday_short(std.time.weekday(date))
+        .WeekdayLong => std.time.weekday_long(std.time.weekday(date))
+        .Hour => pad(hour_of(moment), 2)
+        .HalfDay => "$half_day"
+        .HalfDayTwo => pad(half_day, 2)
+        .Minute => "${clock_part(moment, 60_000, 60)}"
+        .MinuteTwo => pad(clock_part(moment, 60_000, 60), 2)
+        .Second => "${clock_part(moment, 1_000, 60)}"
+        .SecondTwo => pad(clock_part(moment, 1_000, 60), 2)
+        .Upper => if hour_of(moment) >= 12 { "PM" } else { "AM" }
+        .Lower => if hour_of(moment) >= 12 { "pm" } else { "am" }
+        .Name => moment.offset.name.clone()
+        .Offset { with_colon, with_minutes, with_z } => {
+            if with_z && moment.offset.seconds == 0 { return "Z" }
+            show_offset(moment.offset.seconds, with_colon, with_minutes)
+        }
+    }
+}
+
+priv fn show_offset(seconds: i64, with_colon: bool, with_minutes: bool) -> str {
+    let size = if seconds < 0 { -seconds } else { seconds }
+    let out = "${if seconds < 0 { "-" } else { "+" }}${pad(size / 3_600, 2)}"
+    if with_colon { out.push(":") }
+    if with_minutes { out.push(pad(size / 60 % 60, 2)) }
+    out
+}
+
+priv fn pad(value: i64, width: u64) -> str {
+    let shown = "$value"
+    if shown.len() >= width { return shown }
+    "${std.text.repeat("0", width - shown.len())}$shown"
+}
+
+priv fn show_span(ms: i64) -> str {
+    if ms == 0 { return "0s" }
+    let size = if ms < 0 { -ms } else { ms }
+    let sign = if ms < 0 { "-" } else { "" }
+    if size < 1_000 { return "$sign${size}ms" }
+    let seconds = "${size / 1_000 % 60}${show_fraction(size % 1_000, true, 3, ".")}s"
+    let minutes = size / 60_000
+    if minutes == 0 { return "$sign$seconds" }
+    if minutes < 60 { return "$sign${minutes}m$seconds" }
+    "$sign${minutes / 60}h${minutes % 60}m$seconds"
+}

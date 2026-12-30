@@ -1,0 +1,259 @@
+namespace dashboard
+
+impl Coded for source.Format {
+    fn blank() -> source.Format { .Series }
+    fn code(x: source.Format, mut coder: Coder) -> source.Format fails { Unreadable } { coder.one_of(x, [.Series, .Table, .Logs])? }
+}
+
+impl Coded for source.Query {
+    fn blank() -> source.Query { source.Query.new("", "", "") }
+    fn code(x: source.Query, mut coder: Coder) -> source.Query fails { Unreadable } {
+        source.Query {
+            ref_id: coder.needed("ref_id", x.ref_id)?
+            source_uid: coder.field("source_uid", x.source_uid)?
+            text: coder.field("text", x.text)?
+            format: coder.field("format", x.format)?
+            legend: coder.field("legend", x.legend)?
+            instant: coder.field("instant", x.instant)?
+            hidden: coder.field("hidden", x.hidden)?
+            options: coder.field("options", x.options)?
+            operation: coder.field("operation", x.operation)?
+        }
+    }
+}
+
+impl Coded for Visual {
+    fn blank() -> Visual { .TimeSeries }
+    fn code(x: Visual, mut coder: Coder) -> Visual fails { Unreadable } { coder.one_of(x, Visual.all())? }
+}
+
+impl Coded for Direction {
+    fn blank() -> Direction { .Horizontal }
+    fn code(x: Direction, mut coder: Coder) -> Direction fails { Unreadable } { coder.one_of(x, [.Horizontal, .Vertical])? }
+}
+
+impl Coded for VariableKind {
+    fn blank() -> VariableKind { .Custom }
+    fn code(x: VariableKind, mut coder: Coder) -> VariableKind fails { Unreadable } { coder.one_of(x, [.Custom, .Query, .TextBox, .Constant, .Datasource, .Interval, .AdHoc, .Switch])? }
+}
+
+impl Coded for Sort {
+    fn blank() -> Sort { .Unsorted }
+    fn code(x: Sort, mut coder: Coder) -> Sort fails { Unreadable } { coder.one_of(x, [.Unsorted, .Ascending, .Descending, .NumberAscending, .NumberDescending])? }
+}
+
+impl Coded for Hide {
+    fn blank() -> Hide { .Nothing }
+    fn code(x: Hide, mut coder: Coder) -> Hide fails { Unreadable } { coder.one_of(x, [.Nothing, .Label, .Everything])? }
+}
+
+impl Coded for Place {
+    fn blank() -> Place { Place { x: 0, y: 0, w: 12, h: 8 } }
+    fn code(x: Place, mut coder: Coder) -> Place fails { Unreadable } {
+        Place {
+            x: coder.field("x", x.x)?
+            y: coder.field("y", x.y)?
+            w: coder.field("w", x.w)?
+            h: coder.field("h", x.h)?
+        }
+    }
+}
+
+impl Coded for Link {
+    fn blank() -> Link { Link { title: "", url: "", tags: [], keeps_time: false, keeps_variables: false, new_tab: false } }
+    fn code(x: Link, mut coder: Coder) -> Link fails { Unreadable } {
+        Link {
+            title: coder.field("title", x.title)?
+            url: coder.field("url", x.url)?
+            tags: coder.field("tags", x.tags)?
+            keeps_time: coder.field("keeps_time", x.keeps_time)?
+            keeps_variables: coder.field("keeps_variables", x.keeps_variables)?
+            new_tab: coder.field("new_tab", x.new_tab)?
+        }
+    }
+}
+
+impl Coded for FieldMatch {
+    fn blank() -> FieldMatch { .Named { name: "" } }
+    fn code(x: FieldMatch, mut coder: Coder) -> FieldMatch fails { Unreadable } {
+        let all: Vec<FieldMatch> = [
+            .Named { name: "" }
+            .Like { pattern: "" }
+            .OfKind { kind: .Number }
+            .FromQuery { ref_id: "" }
+        ]
+        match coder.variant(x, all)? {
+            .Named { name } => .Named { name: coder.needed("name", name)? }
+            .Like { pattern } => .Like { pattern: coder.needed("pattern", pattern)? }
+            .OfKind { kind } => .OfKind { kind: coder.needed("type", kind)? }
+            .FromQuery { ref_id } => .FromQuery { ref_id: coder.needed("ref_id", ref_id)? }
+        }
+    }
+}
+
+impl Coded for Override {
+    fn blank() -> Override { Override { when: .Named { name: "" }, settings: Map.new() } }
+    fn code(x: Override, mut coder: Coder) -> Override fails { Unreadable } {
+        Override {
+            when: coder.needed("when", x.when)?
+            settings: coder.field("settings", x.settings)?
+        }
+    }
+}
+
+impl Coded for Repeat {
+    fn blank() -> Repeat { Repeat { variable: "", direction: .Horizontal, most_per_row: 4 } }
+    fn code(x: Repeat, mut coder: Coder) -> Repeat fails { Unreadable } {
+        Repeat {
+            variable: coder.needed("variable", x.variable)?
+            direction: coder.field("direction", x.direction)?
+            most_per_row: coder.field("most_per_row", x.most_per_row)?
+        }
+    }
+}
+
+impl Coded for Panel {
+    fn blank() -> Panel { Panel.new(0, "", .TimeSeries, Place.blank()) }
+    fn code(x: Panel, mut coder: Coder) -> Panel fails { Unreadable } {
+        Panel {
+            id: coder.needed("id", x.id)?
+            title: coder.field("title", x.title)?
+            description: coder.field("description", x.description)?
+            visual: coder.needed("visual", x.visual)?
+            place: coder.field("place", x.place)?
+            queries: coder.field("queries", x.queries)?
+            transforms: coder.field("transforms", x.transforms)?
+            style: coder.field("style", x.style)?
+            overrides: coder.field("overrides", x.overrides)?
+            options: coder.field("options", x.options)?
+            links: coder.field("links", x.links)?
+            repeat: coder.field("repeat", x.repeat)?
+            library_uid: coder.field("library_uid", x.library_uid)?
+            time_from: coder.field("time_from", x.time_from)?
+            time_shift: coder.field("time_shift", x.time_shift)?
+            transparent: coder.field("transparent", x.transparent)?
+            collapsed: coder.field("collapsed", x.collapsed)?
+        }
+    }
+}
+
+impl Coded for Variable {
+    fn blank() -> Variable { Variable { name: "", label: "", kind: .Custom, source_uid: "", text: "", pattern: "", sort: .Unsorted, multi: false, includes_all: false, all_value: "", current: [], hide: .Nothing } }
+    fn code(x: Variable, mut coder: Coder) -> Variable fails { Unreadable } {
+        Variable {
+            name: coder.needed("name", x.name)?
+            label: coder.field("label", x.label)?
+            kind: coder.needed("kind", x.kind)?
+            source_uid: coder.field("source_uid", x.source_uid)?
+            text: coder.field("text", x.text)?
+            pattern: coder.field("pattern", x.pattern)?
+            sort: coder.field("sort", x.sort)?
+            multi: coder.field("multi", x.multi)?
+            includes_all: coder.field("includes_all", x.includes_all)?
+            all_value: coder.field("all_value", x.all_value)?
+            current: coder.field("current", x.current)?
+            hide: coder.field("hide", x.hide)?
+        }
+    }
+}
+
+impl Coded for AnnotationQuery {
+    fn blank() -> AnnotationQuery { AnnotationQuery { name: "", enabled: true, color: .Blue, query: source.Query.blank() } }
+    fn code(x: AnnotationQuery, mut coder: Coder) -> AnnotationQuery fails { Unreadable } {
+        AnnotationQuery {
+            name: coder.needed("name", x.name)?
+            enabled: coder.field("enabled", x.enabled)?
+            color: coder.field("color", x.color)?
+            query: coder.needed("query", x.query)?
+        }
+    }
+}
+
+impl Coded for Annotation {
+    fn blank() -> Annotation { Annotation { id: 0, dashboard_uid: "", panel_id: .None, from_ms: 0, to_ms: 0, text: "", tags: [], author: "" } }
+    fn code(x: Annotation, mut coder: Coder) -> Annotation fails { Unreadable } {
+        Annotation {
+            id: coder.needed("id", x.id)?
+            dashboard_uid: coder.field("dashboard_uid", x.dashboard_uid)?
+            panel_id: coder.field("panel_id", x.panel_id)?
+            from_ms: coder.needed("from_ms", x.from_ms)?
+            to_ms: coder.needed("to_ms", x.to_ms)?
+            text: coder.field("text", x.text)?
+            tags: coder.field("tags", x.tags)?
+            author: coder.field("author", x.author)?
+        }
+    }
+}
+
+impl Coded for Dashboard {
+    fn blank() -> Dashboard { Dashboard.new("", "") }
+    fn code(x: Dashboard, mut coder: Coder) -> Dashboard fails { Unreadable } {
+        Dashboard {
+            uid: coder.needed("uid", x.uid)?
+            title: coder.needed("title", x.title)?
+            description: coder.field("description", x.description)?
+            folder_uid: coder.field("folder_uid", x.folder_uid)?
+            tags: coder.field("tags", x.tags)?
+            from: coder.field("from", x.from)?
+            to: coder.field("to", x.to)?
+            refresh_ms: coder.field("refresh_ms", x.refresh_ms)?
+            offset_minutes: coder.field("offset_minutes", x.offset_minutes)?
+            variables: coder.field("variables", x.variables)?
+            panels: coder.field("panels", x.panels)?
+            annotations: coder.field("annotations", x.annotations)?
+            links: coder.field("links", x.links)?
+            editable: coder.field("editable", x.editable)?
+            version: coder.field("version", x.version)?
+            updated_ms: coder.field("updated_ms", x.updated_ms)?
+            updated_by: coder.field("updated_by", x.updated_by)?
+            message: coder.field("message", x.message)?
+        }
+    }
+}
+
+impl Coded for Folder {
+    fn blank() -> Folder { Folder { uid: "", title: "", parent_uid: "" } }
+    fn code(x: Folder, mut coder: Coder) -> Folder fails { Unreadable } {
+        Folder {
+            uid: coder.needed("uid", x.uid)?
+            title: coder.needed("title", x.title)?
+            parent_uid: coder.field("parent_uid", x.parent_uid)?
+        }
+    }
+}
+
+impl Coded for Playlist {
+    fn blank() -> Playlist { Playlist { uid: "", name: "", every_ms: 300_000, dashboards: [], tags: [] } }
+    fn code(x: Playlist, mut coder: Coder) -> Playlist fails { Unreadable } {
+        Playlist {
+            uid: coder.needed("uid", x.uid)?
+            name: coder.needed("name", x.name)?
+            every_ms: coder.field("every_ms", x.every_ms)?
+            dashboards: coder.field("dashboards", x.dashboards)?
+            tags: coder.field("tags", x.tags)?
+        }
+    }
+}
+
+impl Coded for PanelAnswers {
+    fn blank() -> PanelAnswers { PanelAnswers { panel_id: 0, tables: [] } }
+    fn code(x: PanelAnswers, mut coder: Coder) -> PanelAnswers fails { Unreadable } {
+        PanelAnswers {
+            panel_id: coder.needed("panel_id", x.panel_id)?
+            tables: coder.field("tables", x.tables)?
+        }
+    }
+}
+
+impl Coded for Snapshot {
+    fn blank() -> Snapshot { Snapshot { key: "", dashboard: Dashboard.blank(), answers: [], created_ms: 0, expires_ms: .None } }
+    fn code(x: Snapshot, mut coder: Coder) -> Snapshot fails { Unreadable } {
+        Snapshot {
+            key: coder.needed("key", x.key)?
+            dashboard: coder.needed("dashboard", x.dashboard)?
+            answers: coder.field("answers", x.answers)?
+            created_ms: coder.field("created_ms", x.created_ms)?
+            expires_ms: coder.field("expires_ms", x.expires_ms)?
+        }
+    }
+}

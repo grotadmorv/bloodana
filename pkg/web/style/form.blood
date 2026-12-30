@@ -24,6 +24,7 @@ button.button.main:hover,button.button.main:focus-visible{background:#000;color:
 .strip summary.button{padding:0 12px}
 .strip .button:focus-visible{outline-offset:-4px;outline-color:#000}
 .stack{display:grid;gap:16px;align-content:start}
+.stack>.button,li>.button{justify-self:start}
 .narrow{max-width:560px}
 .inline{display:inline-flex}
 .row{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
@@ -71,7 +72,7 @@ details.fold[open]{padding-bottom:16px}
 .empty p{color:var(--muted)}
 @media (max-width:760px){
 .menu>div{right:auto;left:0}
-.top>.actions .menu:last-of-type>div,.panel .menu>div{right:0;left:auto}
+.panel .menu>div{right:0;left:auto}
 }
 @media (pointer:coarse),(max-width:760px){
 .button,.button.tiny,.strip .button,.menu li>a,.menu li .button{min-height:44px}

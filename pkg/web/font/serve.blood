@@ -12,7 +12,7 @@ priv fn font_text(name: str) -> str {
 priv fn font_file(name: str) -> http.Response fails { Problem } {
     let text = font_text(name)
     if text.is_empty() { fail .Missing { what: "This font" } }
-    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch { _ => fail .Broken { reason: "the font could not be read" } }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(text), .Url) catch { _ => fail .Broken { reason: "the font could not be read" } }
     http.Response.bytes(200, bytes).with_content_type("font/woff2").with_header("Cache-Control", FOREVER)
 }
 

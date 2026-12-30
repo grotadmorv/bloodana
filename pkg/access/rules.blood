@@ -1,0 +1,90 @@
+namespace access
+
+priv const MOST_RULES: u64 = 200
+priv const MOST_PLACES: u64 = 20000
+priv const LONGEST_UID: u64 = 128
+
+priv fn place_of(target: Target) -> Place fails { Refusal } {
+    match target {
+        .Folder { uid, .. } => .Folder { uid: checked_uid(uid)? }
+        .Dashboard { uid, .. } => .Dashboard { uid: checked_uid(uid)? }
+        .Source { uid } => .Source { uid: checked_uid(uid)? }
+        .Account { id } => .Account { id }
+        _ => fail invalid("This cannot carry permissions")
+    }
+}
+
+priv fn dashboard_of(target: Target) -> str fails { Refusal } {
+    if target is .Dashboard { uid, .. } { checked_uid(uid)? } else { fail invalid("Only a dashboard can be shared") }
+}
+
+priv fn checked_uid(uid: str) -> str fails { Refusal } {
+    check_text("identifier", uid)?
+    if uid.len() > LONGEST_UID { fail invalid("The identifier is longer than $LONGEST_UID bytes") }
+    uid.clone()
+}
+
+priv fn set_rules(mut directory: Directory, move place: Place, rules: [Rule]) fails { Refusal } {
+    if rules.len > MOST_RULES { fail invalid("There are more than $MOST_RULES permissions") }
+    let seen: Vec<Grantee> = []
+    for rule in rules {
+        if seen.contains(rule.to) { fail invalid("The same holder appears twice") }
+        check_grantee(directory, place, rule.to)?
+        seen.push(rule.to)
+    }
+    put_rules(mut directory, move place, rules.to_vec())?
+}
+
+priv fn check_grantee(directory: Directory, place: Place, to: Grantee) fails { Refusal } {
+    match to {
+        .Role { role } => if role is .NoBasicRole { fail invalid("This role cannot receive a permission") }
+        .Team { id } => { team_index(directory, id)? }
+        .User { id } => { user_index(directory, id)? }
+        .Account { id } => { account_index(directory, id)? }
+    }
+    if place is .Account { .. } && !(to is .Team { .. } | .User { .. }) {
+        fail invalid("A service account is managed by users and teams only")
+    }
+}
+
+priv fn put_rules(mut directory: Directory, move place: Place, move rules: Vec<Rule>) fails { Refusal } {
+    drop_place(mut directory, place)
+    if directory.places.len() >= MOST_PLACES { fail invalid("There are too many places with their own permissions") }
+    directory.places.push(PlaceRules { place, rules })
+}
+
+priv fn drop_place(mut directory: Directory, place: Place) { directory.places.retain { held => held.place != place } }
+
+priv fn drop_grantee(mut directory: Directory, gone: Grantee) {
+    for held in mut directory.places { held.rules.retain { rule => rule.to != gone } }
+}
+
+priv fn welcome(mut directory: Directory, actor: Actor, target: Target) fails { Refusal } {
+    let place = place_of(target)?
+    if directory.rules(place).is_some() { fail invalid("This already has its own permissions") }
+    let top_level = match target {
+        .Folder { within, .. } | .Dashboard { within, .. } => within.is_empty()
+        _ => fail invalid("Only a folder or a dashboard is created this way")
+    }
+    if !top_level { return }
+    let creator = match actor {
+        .User { id } => Grantee.User { id }
+        .Account { id } => Grantee.Account { id }
+        _ => fail Refusal.Denied
+    }
+    let rules = default_rules()
+    rules.push(Rule { to: creator, level: .Admin })
+    put_rules(mut directory, move place, move rules)?
+}
+
+priv fn share(mut directory: Directory, dashboard_uid: str, token: str) fails { Refusal } {
+    drop_link(mut directory, dashboard_uid)
+    if directory.links.len() >= MOST_PLACES { fail invalid("There are too many public links") }
+    directory.links.push(PublicLink {
+        dashboard_uid: dashboard_uid.clone(), token: token.clone(), paused: false, picks_time: false, shows_annotations: false
+    })
+}
+
+priv fn drop_link(mut directory: Directory, dashboard_uid: str) {
+    directory.links.retain { link => link.dashboard_uid != dashboard_uid }
+}

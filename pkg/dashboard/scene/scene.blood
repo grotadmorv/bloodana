@@ -1,0 +1,72 @@
+namespace dashboard
+
+priv const VARIABLE_POINTS: u64 = 1_000
+
+@derive(Eq, Show)
+pub struct Scene {
+    pub board: Dashboard
+    pub address: Address
+    pub range: window.TimeRange
+    pub relative: bool
+    pub offset_minutes: i64
+    pub now_ms: i64
+    pub variables: Vec<Chosen>
+    pub bindings: Bindings
+    pub tiles: Vec<Tile>
+}
+
+pub fn Dashboard.open(board: Dashboard, asked: Address, library: [Panel], now_ms: i64) -> Scene needs { source.Gateway } {
+    let address = timed_address(board, asked, now_ms)
+    let range = read_range(address.from, address.to, now_ms, board.offset_minutes) ?? last_hours(now_ms)
+    let interval_ms = range.interval_ms(VARIABLE_POINTS, window.SECOND)
+    let request = source.Request { range, interval_ms, max_points: VARIABLE_POINTS }
+    let variables = resolve_variables(board, address, request)
+    let bindings = Bindings.at(range, interval_ms, 0)
+    bindings.bind_text("__dashboard", board.title)
+    for chosen in variables { bindings.bind(chosen) }
+    Scene {
+        board: board.clone()
+        address: address_of(address, variables)
+        range
+        relative: is_relative(address.from, address.to)
+        offset_minutes: board.offset_minutes
+        now_ms
+        tiles: lay_out(with_library(board.panels, library), variables, bindings)
+        variables
+        bindings
+    }
+}
+
+pub fn Scene.tile(scene: Scene, key: str) -> Option<Tile> {
+    for tile in scene.tiles { if tile.key == key { return .Some(tile.clone()) } }
+    .None
+}
+
+pub fn Scene.time_of(scene: Scene, tile: Tile) -> PanelTime {
+    tile.panel.time(scene.range, scene.relative, scene.now_ms, scene.offset_minutes)
+}
+
+pub fn Scene.queries_of(scene: Scene, tile: Tile, sources: [source.Config], request: source.Request) -> Vec<source.Query> {
+    let timed = scene.bindings.clone()
+    timed.bind_time(request.range, request.interval_ms, scrape_of(tile, scene.bindings, sources))
+    tile.queries(timed, sources)
+}
+
+priv fn scrape_of(tile: Tile, bindings: Bindings, sources: [source.Config]) -> i64 {
+    for query in tile.panel.queries {
+        if find_source(sources, bindings.fill(query.source_uid, "raw")) is .Some(config) { return std.num.clamp(config.scrape_ms, 0, window.DAY) }
+    }
+    0
+}
+
+priv fn timed_address(board: Dashboard, asked: Address, now_ms: i64) -> Address {
+    let wanted = Address { from: board.from.clone(), to: board.to.clone(), picks: asked.picks.clone() }
+    if !asked.from.is_empty() { wanted.from = asked.from.clone() }
+    if !asked.to.is_empty() { wanted.to = asked.to.clone() }
+    if (try read_range(wanted.from, wanted.to, now_ms, board.offset_minutes)).is_ok() { return wanted }
+    wanted.from = "now-6h"
+    wanted.to = "now"
+    wanted
+}
+
+priv fn last_hours(now_ms: i64) -> window.TimeRange { window.TimeRange { from_ms: now_ms - 6 * window.HOUR, to_ms: now_ms } }

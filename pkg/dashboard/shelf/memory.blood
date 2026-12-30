@@ -1,0 +1,111 @@
+namespace dashboard
+
+priv struct Room {
+    shelf: Shelf
+    history: Vec<Dashboard>
+    snapshots: Vec<Snapshot>
+}
+
+pub layer Store.Memory: Store {
+    let state: std.sync.Shared<std.sync.Mutex<Room>> = std.sync.Shared.new_mutex<Room>(Room { shelf: Shelf.empty(), history: [], snapshots: [] })
+
+    fn dashboards() -> Vec<Dashboard> fails { StoreFailure } { std.sync.Shared.with_mutex(state, { room => room.shelf.dashboards.clone() }) }
+
+    fn dashboard(uid: str) -> Dashboard fails { StoreFailure } {
+        std.sync.Shared.with_mutex(state, { room => room.shelf.dashboard(uid)? })
+    }
+
+    fn save(dashboard: Dashboard, based_on: u64) -> Dashboard fails { StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut room =>
+            let next = room.shelf.plan_save(dashboard, based_on)?
+            room.history.push(next.clone())
+            room.shelf.put_dashboard(next)
+            next
+        })
+    }
+
+    fn delete(uid: str) fails { StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut room =>
+            room.shelf.plan_delete(uid)?
+            room.shelf.drop_dashboard(uid)
+            room.history.retain({ known => known.uid != uid })
+        })
+    }
+
+    fn versions(uid: str) -> Vec<Dashboard> fails { StoreFailure } {
+        std.sync.Shared.with_mutex(state, { room =>
+            let _ = room.shelf.dashboard(uid)?
+            let versions = [board.clone() for board in room.history if board.uid == uid]
+            versions.reverse()
+            versions
+        })
+    }
+
+    fn folders() -> Vec<Folder> fails { StoreFailure } { std.sync.Shared.with_mutex(state, { room => room.shelf.folders.clone() }) }
+
+    fn save_folder(folder: Folder) fails { StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut room =>
+            room.shelf.plan_folder(folder)?
+            room.shelf.put_folder(folder)
+        })
+    }
+
+    fn delete_folder(uid: str) fails { StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut room =>
+            room.shelf.plan_delete_folder(uid)?
+            room.shelf.drop_folder(uid)
+        })
+    }
+
+    fn library_panels() -> Vec<Panel> fails { StoreFailure } { std.sync.Shared.with_mutex(state, { room => room.shelf.library.clone() }) }
+
+    fn save_library_panel(panel: Panel) fails { StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut room =>
+            room.shelf.plan_library_panel(panel)?
+            room.shelf.put_library_panel(panel)
+        })
+    }
+
+    fn playlists() -> Vec<Playlist> fails { StoreFailure } { std.sync.Shared.with_mutex(state, { room => room.shelf.playlists.clone() }) }
+
+    fn save_playlist(playlist: Playlist) fails { StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut room =>
+            room.shelf.plan_playlist(playlist)?
+            room.shelf.put_playlist(playlist)
+        })
+    }
+
+    fn snapshot(key: str) -> Snapshot fails { StoreFailure } {
+        std.sync.Shared.with_mutex(state, { room =>
+            let found = room.snapshots.find({ known => known.key == key })
+            found ?? fail StoreFailure.Missing { uid: key.clone() }
+        })
+    }
+
+    fn save_snapshot(snapshot: Snapshot) fails { StoreFailure } {
+        snapshot.check()?
+        std.sync.Shared.with_mutex(state, { mut room =>
+            room.snapshots.retain({ known => known.key != snapshot.key })
+            room.snapshots.push(snapshot.clone())
+        })
+    }
+
+    fn annotations(range: window.TimeRange) -> Vec<Annotation> fails { StoreFailure } {
+        std.sync.Shared.with_mutex(state, { room => room.shelf.annotations_in(range) })
+    }
+
+    fn save_annotation(annotation: Annotation) -> u64 fails { StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut room =>
+            let next = room.shelf.plan_annotation(annotation)?
+            room.shelf.put_annotation(next)
+            next.id
+        })
+    }
+
+    fn delete_annotation(id: u64) fails { StoreFailure } {
+        std.sync.Shared.with_mutex(state, { mut room =>
+            room.shelf.plan_delete_annotation(id)?
+            room.shelf.drop_annotation(id)
+        })
+    }
+}

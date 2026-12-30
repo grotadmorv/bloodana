@@ -1,0 +1,138 @@
+namespace dashboard
+
+priv const DEEPEST: u64 = 32
+priv const MOST_ITEMS: u64 = 100_000
+priv const MOST_KEYS: u64 = 1_000
+
+@derive(Eq, Show)
+pub struct Unreadable { pub reason: str }
+
+pub trait Coded {
+    fn blank() -> Self from {}
+    fn code(x: Self, mut coder: Coder) -> Self from {} fails { Unreadable }
+}
+
+pub struct Coder {
+    priv writes: bool
+    priv value: std.json.Value
+    priv keys: Vec<str>
+    priv values: Vec<std.json.Value>
+}
+
+pub fn encode<T: Coded + std.Clone>(x: T) -> str { to_value(x).encode() }
+
+pub fn decode<T: Coded + std.Clone>(text: str, most_bytes: u64) -> T fails { Unreadable } {
+    if text.len() > most_bytes { fail Unreadable { reason: "the text is longer than $most_bytes bytes" } }
+    let value = std.json.decode_value_bytes(std.bytes.of_str(text), DEEPEST) catch {
+        bad => fail Unreadable { reason: bad.format() }
+    }
+    from_value<T>(Coded.blank<T>(), move value)?
+}
+
+priv fn to_value<T: Coded + std.Clone>(x: T) -> std.json.Value {
+    let coder = Coder { writes: true, value: .Null, keys: [], values: [] }
+    let _ = Coded.code<T>(x, mut coder) catch { Unreadable { .. } => return .Null }
+    take_value(mut coder)
+}
+
+priv fn from_value<T: Coded + std.Clone>(start: T, move value: std.json.Value) -> T fails { Unreadable } {
+    let coder = Coder { writes: false, value: .Null, keys: [], values: [] }
+    match move value {
+        .Object { keys, values } => {
+            coder.keys = drained(move keys)
+            coder.values = drained(move values)
+            coder.value = std.json.object().finish()
+        }
+        other => coder.value = other
+    }
+    let x = Coded.code<T>(start, mut coder)?
+    if !coder.keys.is_empty() { fail Unreadable { reason: "${coder.keys[0]} is unknown or given twice" } }
+    x
+}
+
+pub fn Coder.field<T: Coded + std.Clone>(mut coder: Coder, name: str, x: T) -> T fails { Unreadable } {
+    if coder.writes {
+        coder.keys.push(name.clone())
+        coder.values.push(to_value(x))
+        return Coded.blank<T>()
+    }
+    let .Some(at) = coder.keys.find_index({ key => key == name }) else { return x.clone() }
+    coder.keys.remove(at) ?? ""
+    let value = coder.values.remove(at) ?? .Null
+    from_value(x, move value) catch { Unreadable { reason } => fail Unreadable { reason: "$name: $reason" } }
+}
+
+pub fn Coder.needed<T: Coded + std.Clone>(mut coder: Coder, name: str, x: T) -> T fails { Unreadable } {
+    if !coder.writes && !coder.keys.contains(name) { fail Unreadable { reason: "$name is missing" } }
+    coder.field(name, x)?
+}
+
+priv fn same<T: Coded + std.Clone>(mut coder: Coder, x: T) -> T fails { Unreadable } { Coded.code<T>(x, mut coder)? }
+
+priv fn take_value(mut coder: Coder) -> std.json.Value {
+    if coder.keys.is_empty() { return std.mem.replace(mut coder.value, .Null) }
+    let object = std.json.object()
+    for key in move std.mem.replace(mut coder.keys, []) { object.keys.push(move key) }
+    for value in move std.mem.replace(mut coder.values, []) { object.values.push(move value) }
+    object.finish()
+}
+
+priv fn take_list(mut coder: Coder) -> Vec<std.json.Value> fails { Unreadable } {
+    match move std.mem.replace(mut coder.value, .Null) {
+        .List { items } => {
+            if items.len() > MOST_ITEMS { fail Unreadable { reason: "a list holds more than $MOST_ITEMS items" } }
+            drained(move items)
+        }
+        _ => fail Unreadable { reason: "a list is expected" }
+    }
+}
+
+priv fn named_texts(mut coder: Coder, written: Vec<(str, str)>) -> Vec<(str, str)> fails { Unreadable } {
+    if coder.writes {
+        coder.value = std.json.object().finish()
+        for entry in written { let _ = coder.field(entry.0, entry.1)? }
+        return written.clone()
+    }
+    if !coder.value.is_object() { fail Unreadable { reason: "an object is expected" } }
+    if coder.keys.len() > MOST_KEYS { fail Unreadable { reason: "an object holds more than $MOST_KEYS names" } }
+    let read: Vec<(str, str)> = []
+    while !coder.keys.is_empty() {
+        let name = coder.keys[0].clone()
+        read.push((name.clone(), coder.field(name, "")?))
+    }
+    read
+}
+
+priv fn drained<T>(move items: buf<T>) -> Vec<T> {
+    let all: Vec<T> = Vec.with_capacity(items.len())
+    while items.len() > 0 { all.push(items.pop()) }
+    all.reverse()
+    all
+}
+
+pub fn Coder.one_of<T: Show + std.Clone>(mut coder: Coder, x: T, all: [T]) -> T fails { Unreadable } {
+    if coder.writes {
+        coder.value = .Str { value: variant_name(x) }
+        return x.clone()
+    }
+    let .Some(name) = coder.value.as_str() else { fail Unreadable { reason: "a name is expected" } }
+    known(name, all)?
+}
+
+pub fn Coder.variant<T: Show + std.Clone>(mut coder: Coder, x: T, all: [T]) -> T fails { Unreadable } {
+    let name = coder.needed("kind", variant_name(x))?
+    if coder.writes { x.clone() } else { known(name, all)? }
+}
+
+priv fn known<T: Show + std.Clone>(name: str, all: [T]) -> T fails { Unreadable } {
+    for one in all { if variant_name(one) == name { return one.clone() } }
+    fail Unreadable { reason: "${name[0..name.floor_char_boundary(std.num.min(name.len(), 40))]} is not known here" }
+}
+
+priv fn variant_name<T: Show + std.Clone>(x: T) -> str {
+    let shown = std.text.show(x)
+    let start = (shown.find(".") ?? 0) + 1
+    let end = start
+    while end < shown.len() && std.text.is_ascii_alnum(shown.byte(end)) { end += 1 }
+    shown[start..end].clone()
+}

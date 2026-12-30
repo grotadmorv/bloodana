@@ -1,0 +1,37 @@
+namespace dashboard
+
+priv const LOWEST: i64 = 1_000_000
+
+pub fn settle(panels: [Panel]) -> Vec<Panel> {
+    let settled = panels.to_vec()
+    for panel in mut settled { panel.place = panel.place.inside() }
+    settled.sort_by({ (a: Panel, b: Panel) -> std.Ordering => a.place.reading_order(b.place) })
+    let bottoms: [i64; 24] = [0; 24]
+    for panel in mut settled {
+        let start = panel.place.x.to_u64()
+        let end = start + panel.place.w.to_u64()
+        let y: i64 = 0
+        for column in start..end { y = std.num.max(y, bottoms[column]) }
+        panel.place.y = y
+        for column in start..end { bottoms[column] = y + panel.place.h }
+    }
+    settled
+}
+
+pub fn Place.inside(place: Place) -> Place {
+    let w = std.num.clamp(place.w, 1, COLUMNS)
+    Place {
+        x: std.num.clamp(place.x, 0, COLUMNS - w)
+        y: std.num.clamp(place.y, 0, LOWEST)
+        w
+        h: std.num.clamp(place.h, 1, TALLEST)
+    }
+}
+
+pub fn Place.overlaps(place: Place, other: Place) -> bool {
+    place.x < other.x + other.w && other.x < place.x + place.w && place.y < other.y + other.h && other.y < place.y + place.h
+}
+
+priv fn Place.reading_order(place: Place, other: Place) -> std.Ordering {
+    if place.y == other.y { place.x.cmp(other.x) } else { place.y.cmp(other.y) }
+}

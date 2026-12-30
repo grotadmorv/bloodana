@@ -1,0 +1,100 @@
+namespace dashboard
+
+priv const MOST_CHOICES: u64 = 10_000
+priv const AUTO_STEPS: u64 = 30
+priv const AUTO_LEAST: i64 = 10_000
+
+@derive(Eq, Show)
+pub struct Choice {
+    pub text: str
+    pub value: str
+}
+
+pub fn Choice.plain(value: str) -> Choice { Choice { text: value.clone(), value: value.clone() } }
+
+pub fn Variable.choices(asked: Variable, values: [str], sources: [source.Config], range: window.TimeRange) -> Vec<Choice> fails { Invalid } {
+    match asked.kind {
+        .Query => sorted(filtered(values, asked.pattern)?, asked.sort)
+        .Custom => sorted(custom_choices(asked.text), asked.sort)
+        .Interval => interval_choices(asked.text, range)
+        .Datasource => source_choices(asked, sources)?
+        .Switch => switch_choices(asked.text)
+        .TextBox | .Constant | .AdHoc => []
+    }
+}
+
+priv fn custom_choices(text: str) -> Vec<Choice> {
+    let choices: Vec<Choice> = []
+    for part in comma_parts(text) {
+        if choices.len() == MOST_CHOICES { break }
+        let at = part.find(" : ") ?? part.len()
+        if at == part.len() {
+            choices.push(Choice.plain(part))
+        } else {
+            choices.push(Choice { text: part[0..at].trim(), value: part[at + 3..part.len()].trim() })
+        }
+    }
+    choices
+}
+
+priv fn comma_parts(text: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let part = ""
+    let kept: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let byte = text.byte(at)
+        if byte == 92 && at + 1 < text.len() && text.byte(at + 1) == 44 {
+            part.push(text[kept..at])
+            kept = at + 1
+            at += 2
+            continue
+        }
+        if byte == 44 {
+            part.push(text[kept..at])
+            parts.push(part.trim())
+            part = ""
+            kept = at + 1
+        }
+        at += 1
+    }
+    part.push(text[kept..text.len()])
+    parts.push(part.trim())
+    [one.clone() for one in parts if !one.is_empty()]
+}
+
+priv fn interval_choices(text: str, range: window.TimeRange) -> Vec<Choice> {
+    let choices: Vec<Choice> = []
+    for part in comma_parts(text) {
+        if choices.len() == MOST_CHOICES { break }
+        if part == "auto" || part.starts_with("auto ") {
+            choices.push(Choice { text: "auto", value: automatic_interval(part, range) })
+        } else {
+            choices.push(Choice.plain(part))
+        }
+    }
+    choices
+}
+
+priv fn automatic_interval(part: str, range: window.TimeRange) -> str {
+    let words = part.split(" ")
+    let steps = if words.len() > 1 { std.num.parse_u64(words[1]) ?? AUTO_STEPS } else { AUTO_STEPS }
+    let least = if words.len() > 2 { window.parse_duration(words[2]) ?? AUTO_LEAST } else { AUTO_LEAST }
+    window.show_duration(range.interval_ms(std.num.clamp(steps, 1, 100_000), least))
+}
+
+priv fn source_choices(asked: Variable, sources: [source.Config]) -> Vec<Choice> fails { Invalid } {
+    let filter = parse_name_filter(asked.pattern)?
+    let kind = asked.text.trim()
+    let choices: Vec<Choice> = []
+    for one in sources {
+        if !kind.is_empty() && one.kind.name() != kind { continue }
+        if accepts_name(filter, one.name) { choices.push(Choice { text: one.name.clone(), value: one.uid.clone() }) }
+    }
+    choices
+}
+
+priv fn switch_choices(text: str) -> Vec<Choice> {
+    let states = custom_choices(text)
+    if states.len() == 2 { states } else { [Choice.plain("true"), Choice.plain("false")] }
+}

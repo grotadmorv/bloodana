@@ -1,0 +1,242 @@
+namespace filestore
+
+priv const EVER: window.TimeRange = window.TimeRange { from_ms: 0, to_ms: 1_000 }
+
+priv fn titled(uid: str, title: str) -> dashboard.Dashboard { dashboard.Dashboard.new(uid, title) }
+
+priv fn folder(uid: str, parent_uid: str) -> dashboard.Folder {
+    dashboard.Folder { uid: uid.clone(), title: uid.clone(), parent_uid: parent_uid.clone() }
+}
+
+priv fn note(id: u64, from_ms: i64) -> dashboard.Annotation {
+    dashboard.Annotation { id, dashboard_uid: "", panel_id: .None, from_ms, to_ms: from_ms, text: "n", tags: [], author: "ada" }
+}
+
+priv fn is_refused<T>(result: Result<T, dashboard.StoreFailure>) -> bool { result is .Err(.Refused { .. }) }
+
+priv fn is_missing<T>(result: Result<T, dashboard.StoreFailure>) -> bool { result is .Err(.Missing { .. }) }
+
+priv fn is_broken<T>(result: Result<T, dashboard.StoreFailure>) -> bool { result is .Err(.Broken { .. }) }
+
+priv fn exercise_dashboards() needs { dashboard.Store, std.test.Asserts } fails { dashboard.StoreFailure } {
+    assert dashboard.Store.dashboards()?.is_empty()
+    assert is_missing(try dashboard.Store.dashboard("home"))
+    assert is_missing(try dashboard.Store.save(titled("home", "A"), 3))
+    let first = dashboard.Store.save(titled("home", "A"), 0)?
+    assert first.version == 1
+    let second = dashboard.Store.save(dashboard.Dashboard { title: "B", ..first.clone() }, 1)?
+    assert second.version == 2 && dashboard.Store.dashboard("home")? == second
+    assert (try dashboard.Store.save(titled("home", "late"), 1)) == .Err(.Conflict { version: 2 })
+    assert (try dashboard.Store.save(titled("home", "again"), 0)) == .Err(.Conflict { version: 2 })
+    assert dashboard.Store.versions("home")? == [second.clone(), first.clone()]
+    let third = dashboard.Store.save(first.restored(second), 2)?
+    assert third.title == "A" && third.version == 3 && third.message == "Restored from version 1"
+    assert is_refused(try dashboard.Store.save(titled("../home", "x"), 0))
+    assert is_refused(try dashboard.Store.save(dashboard.Dashboard { folder_uid: "none", ..titled("lost", "x") }, 0))
+    dashboard.Store.delete("home")?
+    assert is_missing(try dashboard.Store.delete("home")) && is_missing(try dashboard.Store.versions("home"))
+    assert dashboard.Store.save(titled("home", "new"), 0)?.version == 1
+    assert dashboard.Store.versions("home")?.len() == 1
+}
+
+priv fn exercise_folders() needs { dashboard.Store, std.test.Asserts } fails { dashboard.StoreFailure } {
+    dashboard.Store.save_folder(folder("a", ""))?
+    dashboard.Store.save_folder(folder("b", "a"))?
+    dashboard.Store.save_folder(folder("c", "b"))?
+    assert is_refused(try dashboard.Store.save_folder(folder("a", "c")))
+    assert is_refused(try dashboard.Store.save_folder(folder("a", "a")))
+    assert is_refused(try dashboard.Store.save_folder(folder("x", "x")))
+    assert is_refused(try dashboard.Store.save_folder(folder("x", "nowhere")))
+    assert is_refused(try dashboard.Store.save_folder(folder("a/b", "")))
+    dashboard.Store.save_folder(folder("d", "c"))?
+    assert is_refused(try dashboard.Store.save_folder(folder("e", "d")))
+    dashboard.Store.save_folder(folder("top", ""))?
+    assert is_refused(try dashboard.Store.save_folder(folder("a", "top")))
+    assert is_refused(try dashboard.Store.delete_folder("c"))
+    dashboard.Store.delete_folder("d")?
+    dashboard.Store.save(dashboard.Dashboard { folder_uid: "c", ..titled("in-c", "x") }, 0)?
+    assert is_refused(try dashboard.Store.delete_folder("c"))
+    dashboard.Store.delete("in-c")?
+    dashboard.Store.delete_folder("c")?
+    assert is_missing(try dashboard.Store.delete_folder("c"))
+    assert dashboard.Store.folders()?.len() == 3
+}
+
+priv fn exercise_the_rest() needs { dashboard.Store, std.test.Asserts } fails { dashboard.StoreFailure } {
+    let panel = dashboard.Panel.new(4, "cpu", .Stat, dashboard.Place { x: 0, y: 0, w: 4, h: 4 })
+    assert is_refused(try dashboard.Store.save_library_panel(panel))
+    panel.library_uid = "cpu"
+    dashboard.Store.save_library_panel(panel)?
+    dashboard.Store.save_library_panel(panel)?
+    assert dashboard.Store.library_panels()? == [panel]
+    let playlist = dashboard.Playlist { uid: "p", name: "P", every_ms: 5_000, dashboards: ["home"], tags: [] }
+    dashboard.Store.save_playlist(playlist)?
+    assert dashboard.Store.playlists()? == [playlist.clone()]
+    assert is_refused(try dashboard.Store.save_playlist(dashboard.Playlist { every_ms: 0, ..playlist.clone() }))
+    let snapshot = dashboard.Snapshot { key: "k1", dashboard: titled("home", "A"), answers: [], created_ms: 1, expires_ms: .None }
+    dashboard.Store.save_snapshot(snapshot)?
+    assert dashboard.Store.snapshot("k1")? == snapshot
+    assert is_missing(try dashboard.Store.snapshot("k2")) && is_missing(try dashboard.Store.snapshot("../folders/a"))
+    assert is_refused(try dashboard.Store.save_snapshot(dashboard.Snapshot { key: "../x", ..snapshot.clone() }))
+    assert dashboard.Store.save_annotation(note(0, 5))? == 1
+    assert dashboard.Store.save_annotation(note(0, 5_000))? == 2
+    assert dashboard.Store.save_annotation(note(1, 6))? == 1
+    assert [one.from_ms for one in dashboard.Store.annotations(EVER)?] == [6]
+    assert is_missing(try dashboard.Store.save_annotation(note(9, 6)))
+    assert is_refused(try dashboard.Store.save_annotation(dashboard.Annotation { to_ms: 1, ..note(0, 6) }))
+    dashboard.Store.delete_annotation(1)?
+    assert is_missing(try dashboard.Store.delete_annotation(1)) && dashboard.Store.annotations(EVER)?.is_empty()
+}
+
+test "dashboards in memory" { provide { dashboard.Store.Memory } { exercise_dashboards()? } }
+
+test "folders in memory" { provide { dashboard.Store.Memory } { exercise_folders()? } }
+
+test "the other records in memory" { provide { dashboard.Store.Memory } { exercise_the_rest()? } }
+
+test "dashboards in files" { provide { std.sys.MemFs, Store.Files("/data", "", 20) } { exercise_dashboards()? } }
+
+test "folders in files" { provide { std.sys.MemFs, Store.Files("/data", "", 20) } { exercise_folders()? } }
+
+test "the other records in files" { provide { std.sys.MemFs, Store.Files("/data", "", 20) } { exercise_the_rest()? } }
+
+test "everything is still there after a restart" {
+    provide { std.sys.MemFs } {
+        provide { Store.Files("/data", "", 20) } {
+            dashboard.Store.save_folder(folder("a", ""))?
+            for i in 0..12 { dashboard.Store.save(dashboard.Dashboard { folder_uid: "a", ..titled("home", "v$i") }, i)? }
+            exercise_the_rest()?
+        }
+        provide { Store.Files("/data", "", 20) } {
+            assert dashboard.Store.dashboard("home")?.title == "v11" && dashboard.Store.dashboard("home")?.version == 12
+            assert dashboard.Store.versions("home")?.len() == 12
+            assert dashboard.Store.folders()? == [folder("a", "")]
+            assert dashboard.Store.library_panels()?.len() == 1 && dashboard.Store.playlists()?.len() == 1
+            assert dashboard.Store.snapshot("k1")?.dashboard.title == "A"
+            assert dashboard.Store.save_annotation(note(0, 5))? == 3
+        }
+    }
+}
+
+test "only the last versions are kept" {
+    provide { std.sys.MemFs, Store.Files("/data", "", 3) } {
+        for i in 0..11 { dashboard.Store.save(titled("home", "v$i"), i)? }
+        assert [board.version for board in dashboard.Store.versions("home")?] == [11, 10, 9]
+        assert std.sys.Fs.list("/data/dashboards/home")?.len() == 3
+    }
+}
+
+test "a half finished removal is cleaned up" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/data/dashboards/.removed-home")?
+        std.sys.write_text("/data/dashboards/.removed-home/1.json", "{}")?
+        provide { Store.Files("/data", "", 3) } {
+            assert dashboard.Store.dashboards()?.is_empty()
+            assert !std.sys.Fs.exists("/data/dashboards/.removed-home")?
+        }
+    }
+}
+
+priv fn opening(path: str, text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.write_text(path, text)?
+    let _ = load_shelf("/data", history_in("/data", 3), "/provisioned") catch {
+        dashboard.StoreFailure.Broken { reason } => return reason.clone()
+        dashboard.StoreFailure.Missing { uid } => return "$uid is missing"
+        dashboard.StoreFailure.Conflict { version } => return "conflict with $version"
+        dashboard.StoreFailure.Refused { reason } => return "refused: $reason"
+    }
+    "opened"
+}
+
+test "a damaged file is named, not skipped" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/provisioned")?
+        assert opening("/data/folders/a.json", r#"{"uid":"b","title":"B"}"#)? == "a: the content belongs to b"
+        std.sys.Fs.remove("/data/folders/a.json")?
+        assert opening("/data/dashboards/home/1.json", "{")?.starts_with("/data/dashboards/home/1.json: ")
+        assert opening("/data/dashboards/home/1.json", dashboard.encode(titled("home", "A")))?.contains("another dashboard or version")
+        std.sys.Fs.remove_tree("/data/dashboards/home")?
+        assert opening("/data/annotations/1.json", r#"{"id":18446744073709551615,"from_ms":0,"to_ms":0}"#)?.contains("too large")
+        std.sys.Fs.remove("/data/annotations/1.json")?
+        assert opening("/provisioned/a.json", r#"{"uid":"../a","title":"A"}"#)?.starts_with("/provisioned/a.json: a uid holds")
+        assert opening("/provisioned/a.json", r#"{"uid":"a","title":"A"}"#)? == "opened"
+        assert opening("/provisioned/b.json", r#"{"uid":"a","title":"B"}"#)?.contains("already has the uid a")
+    }
+}
+
+test "provisioned dashboards follow their directories and cannot be changed" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/provisioned/Servers/Disks")?
+        std.sys.Fs.make_dir_all("/provisioned/.git")?
+        std.sys.write_text("/provisioned/.git/x.json", "no")?
+        std.sys.write_text("/provisioned/README.md", "no")?
+        std.sys.write_text("/provisioned/home.json", r#"{"uid":"home","title":"Home","version":9}"#)?
+        std.sys.write_text("/provisioned/Servers/Disks/disk.json", r#"{"uid":"disk","title":"Disk","folder_uid":"zzz"}"#)?
+        provide { Store.Files("/data", "/provisioned", 3) } {
+            let folders = dashboard.Store.folders()?
+            let disk = dashboard.Store.dashboard("disk")?
+            assert dashboard.folder_path(folders, disk.folder_uid) == "Servers / Disks" && !disk.editable
+            assert dashboard.Store.versions("home")?.len() == 1
+            assert is_refused(try dashboard.Store.save(titled("home", "x"), 1))
+            assert is_refused(try dashboard.Store.delete("home"))
+            assert is_refused(try dashboard.Store.delete_folder(disk.folder_uid))
+            dashboard.Store.save(dashboard.Dashboard { folder_uid: disk.folder_uid.clone(), ..titled("mine", "Mine") }, 0)?
+        }
+        assert std.sys.Fs.list("/data/dashboards")?.len() == 1
+        assert std.sys.Fs.read_text("/provisioned/home.json")?.contains("9")
+    }
+}
+
+priv layer std.sys.Fs.Full: std.sys.Fs needs { std.sys.Fs } {
+    fn write(path: str, _bytes: Vec<u8>) fails { std.sys.IoError } { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+    ..
+}
+
+test "a failed write changes nothing" {
+    provide { std.sys.MemFs } {
+        provide { Store.Files("/data", "", 3) } { dashboard.Store.save(titled("home", "A"), 0)? }
+        provide { std.sys.Fs.Full, Store.Files("/data", "", 3) } {
+            assert is_broken(try dashboard.Store.save(titled("home", "B"), 1))
+            assert is_broken(try dashboard.Store.save(titled("other", "B"), 0))
+            assert is_broken(try dashboard.Store.save_folder(folder("a", "")))
+            assert dashboard.Store.dashboard("home")?.title == "A" && dashboard.Store.dashboards()?.len() == 1
+            assert dashboard.Store.folders()?.is_empty()
+        }
+        provide { Store.Files("/data", "", 3) } { assert dashboard.Store.dashboards()?.len() == 1 }
+    }
+}
+
+test "a real directory, with provisioning files behind links" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("bloodana-")?
+        defer std.r#test.TempDir.close(move temp)?
+        let provisioned = temp.join("provisioned")?
+        let data = temp.join("data")?
+        let target = temp.join("linked")?
+        std.sys.Fs.make_dir_all(provisioned)?
+        std.sys.write_text(target, r#"{"uid":"linked","title":"Linked"}"#)?
+        std.sys.Fs.symlink(target, "$provisioned/linked.json")?
+        provide { Store.Files(data, provisioned, 2) } {
+            assert dashboard.Store.dashboard("linked")?.title == "Linked"
+            for i in 0..4 { dashboard.Store.save(titled("home", "v$i"), i)? }
+            assert [board.title.clone() for board in dashboard.Store.versions("home")?] == ["v3", "v2"]
+            dashboard.Store.delete("home")?
+        }
+        provide { Store.Files(data, "", 2) } { assert dashboard.Store.dashboards()?.is_empty() }
+    }
+}
+
+test "what could not be read back is refused" {
+    provide { std.sys.MemFs, Store.Files("/data", "", 3) } {
+        let board = titled("home", "A")
+        board.panels = [dashboard.Panel.new(1, "p", .Text, dashboard.Place { x: 0, y: 0, w: 4, h: 4 })]
+        for i in 0..1_001 { board.panels[0].options.insert("o$i", "x") }
+        assert is_refused(try dashboard.Store.save(board, 0))
+        board.panels[0].options.clear()
+        let long = "0123456789abcdef"
+        for _ in 0..17 { long = "$long$long" }
+        board.description = long
+        assert is_refused(try dashboard.Store.save(board, 0)) && dashboard.Store.dashboards()?.is_empty()
+    }
+}

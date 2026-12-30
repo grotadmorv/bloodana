@@ -1,0 +1,38 @@
+namespace access
+
+pub const IDLE_MS: i64 = 604800000
+pub const LIFETIME_MS: i64 = 2592000000
+priv const TOUCH_MS: i64 = 60000
+priv const MOST_SESSIONS: u64 = 10000
+priv const MOST_SESSIONS_EACH: u64 = 20
+
+@derive(Eq)
+pub struct Session {
+    pub key: str
+    pub user_id: u64
+    pub created_ms: i64
+    pub seen_ms: i64
+    pub address: str
+    pub agent: str
+}
+
+pub fn Session.alive(session: Session, now_ms: i64) -> bool {
+    std.i64.saturating_sub(now_ms, session.seen_ms) < IDLE_MS
+        && std.i64.saturating_sub(now_ms, session.created_ms) < LIFETIME_MS
+}
+
+priv fn admit_session(mut sessions: Vec<Session>, move session: Session) {
+    let now_ms = session.created_ms
+    let user_id = session.user_id
+    sessions.retain { held => held.alive(now_ms) }
+    let own: u64 = 0
+    for held in sessions { if held.user_id == user_id { own += 1 } }
+    if own >= MOST_SESSIONS_EACH {
+        if sessions.find_index({ held => held.user_id == user_id }) is .Some(at) {
+            let oldest = sessions[at].key.clone()
+            sessions.retain { held => held.key != oldest }
+        }
+    }
+    make_room(mut sessions, MOST_SESSIONS)
+    sessions.push(session)
+}

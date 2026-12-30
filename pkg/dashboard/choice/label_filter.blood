@@ -1,0 +1,43 @@
+namespace dashboard
+
+priv const OPERATORS: [str; 4] = ["=", "!=", "=~", "!~"]
+priv const PIPE: str = "__gfp__"
+
+@derive(Eq, Show)
+pub struct LabelFilter {
+    pub label: str
+    pub operator: str
+    pub value: str
+}
+
+pub fn LabelFilter.parse(text: str) -> Option<LabelFilter> {
+    let parts = text.split("|")
+    if parts.len() != 3 || !is_label(parts[0]) { return .None }
+    for operator in OPERATORS {
+        if operator == parts[1] {
+            return .Some(LabelFilter { label: parts[0].clone(), operator: operator.clone(), value: parts[2].replace(PIPE, "|") })
+        }
+    }
+    .None
+}
+
+pub fn LabelFilter.address_value(filter: LabelFilter) -> str {
+    "${filter.label}|${filter.operator}|${filter.value.replace("|", PIPE)}"
+}
+
+pub fn LabelFilter.matcher(filter: LabelFilter) -> str {
+    let value = filter.value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+    "${filter.label}${filter.operator}\"$value\""
+}
+
+pub fn Chosen.filters(chosen: Chosen) -> Vec<LabelFilter> {
+    let filters: Vec<LabelFilter> = []
+    for choice in chosen.picked { if LabelFilter.parse(choice.value) is .Some(filter) { filters.push(filter.clone()) } }
+    filters
+}
+
+priv fn is_label(name: str) -> bool {
+    if name.is_empty() || std.text.is_ascii_digit(name.byte(0)) { return false }
+    for byte in std.bytes.of_str(name) { if !std.text.is_ascii_alnum(byte) && byte != 95 { return false } }
+    true
+}

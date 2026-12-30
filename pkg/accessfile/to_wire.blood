@@ -1,0 +1,90 @@
+namespace accessfile
+
+pub fn encode_directory(directory: access.Directory) -> str {
+    std.json.encode(WireDirectory {
+        format: FORMAT, version: directory.version, next_id: directory.next_id
+        organization: directory.settings.organization.clone(), anonymous_viewer: directory.settings.anonymous_viewer
+        strong_passwords: directory.settings.strong_passwords
+        users: [user_to_wire(user) for user in directory.users]
+        teams: [team_to_wire(team) for team in directory.teams]
+        accounts: [account_to_wire(account) for account in directory.accounts]
+        places: [place_to_wire(held) for held in directory.places]
+        links: [link_to_wire(link) for link in directory.links]
+        changes: [event_to_wire(event) for event in directory.changes]
+    })
+}
+
+pub fn encode_sessions(sessions: [access.Session], sign_ins: [access.Event]) -> str {
+    std.json.encode(WireSessions {
+        format: FORMAT
+        sessions: [session_to_wire(session) for session in sessions]
+        sign_ins: [event_to_wire(event) for event in sign_ins]
+    })
+}
+
+priv fn user_to_wire(user: access.User) -> WireUser {
+    WireUser {
+        id: user.id, login: user.login.clone(), name: user.name.clone(), email: user.email.clone(), role: user.role.name()
+        server_admin: user.server_admin, disabled: user.disabled, password_hash: user.password_hash.clone()
+        created_ms: user.created_ms
+    }
+}
+
+priv fn team_to_wire(team: access.Team) -> WireTeam {
+    WireTeam {
+        id: team.id, name: team.name.clone(), email: team.email.clone()
+        members: [WireMember { user_id: member.user_id, admin: member.admin } for member in team.members]
+    }
+}
+
+priv fn account_to_wire(account: access.Account) -> WireAccount {
+    WireAccount {
+        id: account.id, name: account.name.clone(), role: account.role.name(), disabled: account.disabled
+        tokens: [token_to_wire(token) for token in account.tokens]
+    }
+}
+
+priv fn token_to_wire(token: access.Token) -> WireToken {
+    WireToken {
+        id: token.id, name: token.name.clone(), hash: token.hash.clone(), created_ms: token.created_ms
+        expires_ms: token.expires_ms
+    }
+}
+
+priv fn place_to_wire(held: access.PlaceRules) -> WirePlace {
+    let rules = [rule_to_wire(rule) for rule in held.rules]
+    match held.place {
+        .Folder { uid } => WirePlace { kind: "folder", uid: uid.clone(), rules }
+        .Dashboard { uid } => WirePlace { kind: "dashboard", uid: uid.clone(), rules }
+        .Source { uid } => WirePlace { kind: "source", uid: uid.clone(), rules }
+        .Account { id } => WirePlace { kind: "account", id, rules }
+    }
+}
+
+priv fn rule_to_wire(rule: access.Rule) -> WireRule {
+    let level = rule.level.name()
+    match rule.to {
+        .Role { role } => WireRule { kind: "role", role: role.name(), level }
+        .Team { id } => WireRule { kind: "team", id, level }
+        .User { id } => WireRule { kind: "user", id, level }
+        .Account { id } => WireRule { kind: "account", id, level }
+    }
+}
+
+priv fn link_to_wire(link: access.PublicLink) -> WireLink {
+    WireLink {
+        dashboard_uid: link.dashboard_uid.clone(), token: link.token.clone(), paused: link.paused
+        picks_time: link.picks_time, shows_annotations: link.shows_annotations
+    }
+}
+
+priv fn event_to_wire(event: access.Event) -> WireEvent {
+    WireEvent { at_ms: event.at_ms, actor: event.actor.clone(), what: event.what.clone(), about: event.about.clone() }
+}
+
+priv fn session_to_wire(session: access.Session) -> WireSession {
+    WireSession {
+        key: session.key.clone(), user_id: session.user_id, created_ms: session.created_ms, seen_ms: session.seen_ms
+        address: session.address.clone(), agent: session.agent.clone()
+    }
+}

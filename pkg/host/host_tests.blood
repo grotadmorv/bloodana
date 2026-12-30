@@ -1,0 +1,163 @@
+namespace host
+
+priv const STAT_1: str = """
+    cpu  100 0 100 700 100 0 0 0 50 0
+    cpu0 100 0 100 700 100 0 0 0 0 0
+    intr 5 0 0
+    ctxt 1000
+    processes 50
+    procs_running 3
+    procs_blocked 1
+    """
+
+priv const STAT_2: str = """
+    cpu  150 0 150 750 150 0 0 0 50 0
+    cpu0 150 0 150 750 150 0 0 0 0 0
+    ctxt 3000
+    processes 60
+    procs_running 2
+    procs_blocked 0
+    """
+
+priv const DF: str = """
+    Filesystem 1024-blocks Used Available Capacity Mounted on
+    /dev/sda1 1000 600 200 75% /
+    tmpfs 10 0 10 0% /run
+    /dev/loop3 10 10 0 100% /snap/x
+    /dev/sdb1 100 50 50 50% /mnt/my disk
+    """
+
+priv layer Disks.Fixed: Disks { fn usage() -> str { DF.clone() } }
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let slash = path.rfind("/") catch { std.NotFound { .. } => 0 }
+    std.sys.Fs.make_dir_all(path[0..slash].clone())?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn put_machine(stat: str, sectors: u64, received: u64, ticks: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("/proc/stat", stat)?
+    put("/proc/loadavg", "0.50 0.25 0.10 2/345 999\n")?
+    put("/proc/uptime", "3600.50 7000.00\n")?
+    put("/proc/meminfo", "MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 400 kB\nBuffers: 10 kB\nCached: 200 kB\nSwapTotal: 100 kB\nSwapFree: 75 kB\n")?
+    put("/proc/diskstats", "8 0 sda 10 0 $sectors 0 0 0 0 0 1 0 0\n8 1 sda1 9 0 9 0 0 0 0 0 0 0 0\n7 0 loop0 1 0 1 0 0 0 0 0 0 0 0\n")?
+    put("/sys/block/sda/size", "1")?
+    put("/proc/net/dev", "Inter-| Receive\n face |bytes\n  eth0: $received 5 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n")?
+    put("/proc/self/smaps", "Size: 4 kB\nKernelPageSize:        4 kB\n")?
+    put("/proc/42/stat", "42 (my (odd) app) S 1 1 1 0 -1 0 0 0 0 0 $ticks 0 0 0 20 0 7 0 100 5000 25 0 0\n")?
+    put("/sys/class/hwmon/hwmon0/name", "coretemp\n")?
+    put("/sys/class/hwmon/hwmon0/temp1_input", "45500\n")?
+    put("/sys/class/hwmon/hwmon0/temp1_label", "Package\n")?
+}
+
+priv fn latest(text: str) -> f64 needs { Monitor } fails { source.Failure } {
+    let query = source.Query.new("A", "host", text)
+    query.instant = true
+    let request = source.Request { range: window.TimeRange { from_ms: 0, to_ms: 1 }, interval_ms: 1_000, max_points: 100 }
+    let tables = Monitor.tables(query, request)?
+    if tables.len() != 1 { fail source.Failure { reason: "$text has ${tables.len()} series" } }
+    let .Number { value } = tables[0].fields[1].cells[0] else { fail source.Failure { reason: "$text has no number" } }
+    value
+}
+
+test "two samples give values and rates" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fixed, Monitor.Live(10) } {
+        put_machine(STAT_1, 100, 1_000, 10)?
+        assert (try Monitor.check()) is .Err
+        Monitor.sample()
+        assert (try latest("cpu_usage_percent{cpu=\"total\"}")) is .Err
+        assert latest("memory_used_percent")? == 60.0
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        put_machine(STAT_2, 300, 5_000, 110)?
+        Monitor.sample()
+        assert latest("cpu_usage_percent{cpu=\"total\"}")? == 50.0
+        assert latest("cpu_mode_percent{mode=\"iowait\"}")? == 25.0
+        assert latest("context_switches_per_second")? == 1_000.0
+        assert latest("process_forks_per_second")? == 5.0
+        assert latest("disk_read_bytes_per_second{device=\"sda\"}")? == 51_200.0
+        assert latest("network_received_bytes_per_second")? == 2_000.0
+        assert latest("filesystem_used_percent{mount=\"/\"}")? == 75.0
+        assert latest("filesystem_size_bytes{mount=\"/mnt/my disk\"}")? == 102_400.0
+        assert latest("temperature_celsius{chip=~\"core.*\"}")? == 45.5
+        assert latest("load_average{window=\"5m\"}")? == 0.25
+        assert latest("uptime_seconds")? == 3_600.5
+        assert latest("threads_total")? == 345.0
+        assert latest("swap_used_percent")? == 25.0
+        let request = source.Request { range: window.TimeRange { from_ms: 0, to_ms: 1 }, interval_ms: 1_000, max_points: 100 }
+        let table = Monitor.tables(source.Query.new("A", "host", "processes"), request)?[0].clone()
+        assert table.fields[0].cells == [frame.Cell.Text { value: "my (odd) app" }]
+        assert table.fields[3].cells == [frame.Cell.Number { value: 50.0 }]
+        assert table.fields[4].cells == [frame.Cell.Number { value: 102_400.0 }]
+        assert Monitor.values("label_values(filesystem_size_bytes, mount)")? == ["/", "/mnt/my disk"]
+        assert Monitor.values("metrics(^load)")? == ["load_average"]
+        assert Monitor.values("label_names(load_average)")? == ["window"]
+    }
+}
+
+test "every measured name is in the catalog" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Disks.Fixed, Monitor.Live(10) } {
+        put_machine(STAT_1, 100, 1_000, 10)?
+        Monitor.sample()
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        put_machine(STAT_2, 300, 5_000, 110)?
+        Monitor.sample()
+        let found = Monitor.values("metrics()")?
+        assert found.len() == Metric.all().len()
+        for name in found { assert Metric.find(name) is .Some }
+    }
+}
+
+test "a machine without files gives nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Monitor.Live(10), Disks = Disks.Fixed } {
+        Monitor.sample()
+        assert (try latest("cpu_usage_percent")) is .Err
+    }
+}
+
+test "odd files never trap" {
+    let odd: Vec<str> = ["", "\n", "cpu", "cpu x x x x x x x x x", ":", "a:", "1 (", ") (", "MemTotal:", "é: 1", "1e999 -1 nan inf"]
+    for text in odd {
+        let _ = read_stat(text)
+        let _ = read_load(text)
+        let _ = read_uptime(text)
+        let _ = read_memory(text)
+        let _ = read_disks(text, ["sda"])
+        let _ = read_network(text)
+        let _ = read_filesystems(text)
+        assert read_process(1, text, 4_096.0) == .None
+    }
+}
+
+priv fn reading(value: f64) -> Reading { Reading { name: "load", labels: frame.Labels.empty(), value } }
+
+test "the history is a ring with averages and gaps" {
+    let history = History.new(4)
+    for i in 1i64..=6 { history.add([reading(i.to_f64())], i * 1_000) }
+    let all = Selector.parse("load")?
+    let range = window.TimeRange { from_ms: 0, to_ms: 100_000 }
+    assert history.read(all, range, 1_000)[0].values() == [Option.Some(3.0), .Some(4.0), .Some(5.0), .Some(6.0)]
+    assert history.read(all, range, 2_000)[0].values() == [Option.Some(3.0), .Some(4.5), .Some(6.0)]
+    history.add([reading(9.0)], 7_000)
+    history.add([reading(9.0)], 17_000)
+    history.add([reading(9.0)], 18_000)
+    assert history.read(all, range, 1_000)[0].values().contains(.None)
+    history.add([reading(1.0)], 500)
+    assert history.read(all, range, 1_000)[0].values() == [Option.Some(1.0)]
+}
+
+test "tracks that stopped leave the history" {
+    let history = History.new(3)
+    history.add([Reading { name: "gone", labels: frame.Labels.empty(), value: 1.0 }], 1_000)
+    for i in 2i64..=6 { history.add([reading(1.0)], i * 1_000) }
+    assert history.names() == ["load"]
+}
+
+test "selectors read names and labels" {
+    let labels = frame.Labels.from_pairs([("cpu", "0"), ("note", "a\"b,}")])
+    assert Selector.parse(r#" cpu { cpu != "total" , note="a\"b,}", } "#)?.covers("cpu", labels)
+    assert Selector.parse(r#"{cpu=~"0|1"}"#)?.covers("any", labels)
+    assert !Selector.parse(r#"cpu{cpu!~"0"}"#)?.covers("cpu", labels)
+    for text in ["", "a b", "a{", "a{x}", "a{x=1}", "a{x=\"1}", "a{x=\"1\" y=\"2\"}", "a{=\"1\"}", "a{x=~\"[\"}", "é", "a{é=\"1\"}"] {
+        assert (try Selector.parse(text)) is .Err
+    }
+}

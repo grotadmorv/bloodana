@@ -114,7 +114,7 @@ priv fn shape(reading: Reading, query: source.Query, step_ms: Option<i64>) -> Ve
     }
     if reading.series.is_empty() { return [] }
     if query.option("format", "") == "heatmap" { return [to_heatmap(reading.series, query.ref_id)] }
-    if query.format == .Table { return [to_flat_table(reading.series, query.ref_id)?] }
+    if query.format == .Table { return [source.flat_table(reading.series, query.ref_id)?] }
     to_series_tables(reading.series, query, step_ms)
 }
 

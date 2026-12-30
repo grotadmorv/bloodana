@@ -1,0 +1,82 @@
+namespace host
+
+priv const MOST_BYTES: u64 = 4_194_304
+priv const MOST_PROCESSES: u64 = 8_192
+
+pub struct Snapshot {
+    pub raws: Vec<Raw>
+    pub processes: Vec<Process>
+}
+
+pub fn collect() -> Snapshot needs { std.sys.Fs } {
+    let raws = read_stat(read("/proc/stat"))
+    raws.append_move(move read_load(read("/proc/loadavg")))
+    raws.append_move(move read_uptime(read("/proc/uptime")))
+    raws.append_move(move read_memory(read("/proc/meminfo")))
+    raws.append_move(move read_disks(read("/proc/diskstats"), names_in("/sys/block")))
+    raws.append_move(move read_network(read("/proc/net/dev")))
+    raws.append_move(move temperatures())
+    let processes = all_processes()
+    if !processes.is_empty() { raws.push(Raw.gauge("processes_total", [], processes.len().to_f64())) }
+    Snapshot { raws, processes }
+}
+
+priv fn all_processes() -> Vec<Process> needs { std.sys.Fs } {
+    let page = page_size(read("/proc/self/smaps"))
+    let all: Vec<Process> = []
+    for name in names_in("/proc") {
+        if all.len() == MOST_PROCESSES { break }
+        let pid = std.num.parse_u64(name) catch { std.Malformed { .. } | std.Overflow { .. } => continue }
+        if read_process(pid, read("/proc/$name/stat"), page) is .Some(process) { all.push(process.clone()) }
+    }
+    all
+}
+
+pub fn page_size(text: str) -> f64 {
+    for line in text.lines_views() {
+        if !line.starts_with("KernelPageSize:") { continue }
+        let words = line.split_whitespace()
+        if words.len() >= 2 && number_in(words[1]) > 0.0 { return number_in(words[1]) * 1_024.0 }
+    }
+    4_096.0
+}
+
+priv fn temperatures() -> Vec<Raw> needs { std.sys.Fs } {
+    let all: Vec<Raw> = []
+    for chip in names_in("/sys/class/hwmon") {
+        let root = "/sys/class/hwmon/$chip"
+        let name = read("$root/name").trim()
+        for file in names_in(root) {
+            if !file.starts_with("temp") || !file.ends_with("_input") { continue }
+            let sensor = file[0..file.len() - 6].clone()
+            let label = read("$root/${sensor}_label").trim()
+            add_temperature(mut all, name, if label.is_empty() { sensor } else { label }, read("$root/$file"))
+        }
+    }
+    if !all.is_empty() { return all }
+    for zone in names_in("/sys/class/thermal") {
+        if !zone.starts_with("thermal_zone") { continue }
+        let root = "/sys/class/thermal/$zone"
+        add_temperature(mut all, read("$root/type").trim(), zone, read("$root/temp"))
+    }
+    all
+}
+
+priv fn add_temperature(mut all: Vec<Raw>, chip: str, sensor: str, text: str) {
+    let trimmed = text.trim()
+    if trimmed.is_empty() || all.len() == MOST_DEVICES { return }
+    let degrees = number_in(trimmed) / 1_000.0
+    if degrees > -100.0 && degrees < 250.0 && degrees != 0.0 {
+        all.push(Raw.gauge("temperature_celsius", [("chip", chip.clone()), ("sensor", sensor.clone())], degrees))
+    }
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, MOST_BYTES) catch { std.sys.IoError { .. } => std.bytes.Bytes.new() }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+priv fn names_in(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return [] }
+    [entry.name.clone() for entry in entries]
+}

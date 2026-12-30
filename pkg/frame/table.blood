@@ -1,0 +1,118 @@
+namespace frame
+
+@derive(Eq, Show)
+pub enum Cell {
+    Null
+    Number { value: f64 }
+    Text { value: str }
+    Truth { value: bool }
+    Time { ms: i64 }
+}
+
+pub fn Cell.of(value: Option<f64>) -> Cell {
+    match value {
+        .Some(x) => .Number { value: x }
+        .None => .Null
+    }
+}
+
+pub fn Cell.as_number(cell: Cell) -> Option<f64> {
+    match cell {
+        .Number { value } => .Some(value)
+        .Time { ms } => .Some(ms.to_f64())
+        .Truth { value } => .Some(if value { 1.0 } else { 0.0 })
+        .Null | .Text { .. } => .None
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Time, Number, Text, Truth }
+
+@derive(Eq, Show)
+pub struct Field {
+    pub name: str
+    pub kind: Kind
+    pub labels: Labels
+    pub cells: Vec<Cell>
+}
+
+pub fn Field.new(name: str, kind: Kind, cells: [Cell]) -> Field {
+    Field { name: name.clone(), kind, labels: Labels.empty(), cells: cells.to_vec() }
+}
+
+pub fn Field.cell(field: Field, row: u64) -> Cell {
+    if row < field.cells.len() { field.cells[row].clone() } else { .Null }
+}
+
+pub fn Field.numbers(field: Field) -> Vec<Option<f64>> {
+    [cell.as_number() for cell in field.cells]
+}
+
+pub fn Field.title(field: Field) -> str {
+    if field.labels.is_empty() { return field.name.clone() }
+    if field.name == VALUE { field.labels.text() } else { "${field.name} ${field.labels.text()}" }
+}
+
+pub const TIME: str = "Time"
+pub const VALUE: str = "Value"
+
+@derive(Eq, Show)
+pub struct Table {
+    pub source: str
+    pub name: str
+    pub fields: Vec<Field>
+}
+
+pub fn Table.new(source: str, fields: [Field]) -> Table {
+    Table { source: source.clone(), name: "", fields: fields.to_vec() }
+}
+
+pub fn Table.from_series(source: str, series: Series) -> Table {
+    let times = Field.new(TIME, .Time, [Cell.Time { ms: point.at_ms } for point in series.points])
+    let values = Field.new(VALUE, .Number, [Cell.of(point.value) for point in series.points])
+    values.labels = series.labels.clone()
+    if !series.name.is_empty() { values.name = series.name.clone() }
+    Table { source: source.clone(), name: series.title(), fields: [times, values] }
+}
+
+pub fn Table.to_series(table: Table) -> Vec<Series> {
+    let .Some(times) = table.first_of(.Time) else { return [] }
+    let all: Vec<Series> = []
+    for field in table.fields {
+        if field.kind != .Number { continue }
+        let points: Vec<Point> = []
+        for row in 0..times.cells.len() {
+            if times.cells[row] is .Time { ms } {
+                points.push(Point { at_ms: ms, value: field.cell(row).as_number() })
+            }
+        }
+        let name = if field.name == VALUE { "" } else { field.name.clone() }
+        all.push(Series { name, labels: field.labels.clone(), points })
+    }
+    all
+}
+
+pub fn Table.rows(table: Table) -> u64 {
+    let longest: u64 = 0
+    for field in table.fields { longest = std.num.max(longest, field.cells.len()) }
+    longest
+}
+
+pub fn Table.first_of(table: Table, kind: Kind) -> Option<Field> {
+    for field in table.fields { if field.kind == kind { return .Some(field.clone()) } }
+    .None
+}
+
+pub fn Table.field(table: Table, name: str) -> Option<Field> {
+    for field in table.fields { if field.name == name || field.title() == name { return .Some(field.clone()) } }
+    .None
+}
+
+pub fn Table.pick_rows(table: Table, rows: [u64]) -> Table {
+    let fields: Vec<Field> = []
+    for field in table.fields {
+        let cells = [field.cell(row) for row in rows]
+        fields.push(Field { name: field.name.clone(), kind: field.kind, labels: field.labels.clone(), cells })
+    }
+    Table { source: table.source.clone(), name: table.name.clone(), fields }
+}

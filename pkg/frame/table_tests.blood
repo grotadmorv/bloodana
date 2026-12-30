@@ -1,0 +1,33 @@
+namespace frame
+
+priv fn sample() -> Series {
+    let points: Vec<Point> = [Point { at_ms: 1, value: .Some(2.0) }, Point { at_ms: 2, value: .None }]
+    Series.new("", Labels.from_pairs([("host", "a")]), points)
+}
+
+test "a series survives the trip through a table" {
+    let table = Table.from_series("A", sample())
+    assert table.rows() == 2
+    assert table.source == "A"
+    assert table.to_series() == [sample()]
+    let named = Series { name: "load", ..sample() }
+    assert Table.from_series("A", named).to_series() == [named]
+}
+
+test "fields are found by name or title" {
+    let table = Table.from_series("A", sample())
+    assert table.field("Value").is_some()
+    assert table.field(r#"{host="a"}"#).is_some()
+    assert table.field("nope").is_none()
+    assert table.first_of(.Text).is_none()
+}
+
+test "rows are picked in the order asked for" {
+    let table = Table.new("A", [Field.new("x", .Number, [.Number { value: 1.0 }, .Number { value: 2.0 }])])
+    let picked = table.pick_rows([1, 0, 7])
+    assert picked.fields[0].cells == [.Number { value: 2.0 }, .Number { value: 1.0 }, .Null]
+}
+
+test "a table without time has no series" {
+    assert Table.new("A", [Field.new("x", .Number, [])]).to_series().is_empty()
+}

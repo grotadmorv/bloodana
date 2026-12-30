@@ -4,3 +4,47 @@ test "every kind keeps its name" {
     for kind in Kind.all() { assert Kind.from_name(kind.name()) == .Some(kind) }
     assert Kind.from_name("other") == .None
 }
+
+test "a config never shows its secret" {
+    let config = Config { url: "http://ann:hush@db", user: "ann", secret: "hush", ..Config.new("p", "Metrics", .Prometheus) }
+    assert "$config" == "source.Config(p, prometheus)"
+}
+
+test "a legend takes its labels" {
+    let labels = frame.Labels.from_pairs([("job", "api"), ("zone", "eu")])
+    assert fill_legend("{{job}} in {{ zone }}", labels) == "api in eu"
+    assert fill_legend("{{gone}}x{{job", labels) == "x{{job"
+    assert fill_legend("}}{{job}}", labels) == "}}api"
+}
+
+test "an automatic legend keeps what differs" {
+    let all: Vec<frame.Series> = [api_in("eu"), api_in("us")]
+    apply_legend(mut all, AUTO_LEGEND)
+    assert all[0].name == "eu"
+    assert all[1].name == "us"
+    let one: Vec<frame.Series> = [api_in("eu")]
+    apply_legend(mut one, AUTO_LEGEND)
+    assert one[0].name == "{job=\"api\", zone=\"eu\"}"
+}
+
+test "lookups read the variable functions" {
+    assert Lookup.parse("label_names()") == .LabelNames { metric: "" }
+    assert Lookup.parse(" label_values(job) ") == .LabelValues { metric: "", label: "job" }
+    assert Lookup.parse("label_values(up{a=\"1,2\"}, job)") == .LabelValues { metric: "up{a=\"1,2\"}", label: "job" }
+    assert Lookup.parse("metrics(cpu.*)") == .Metrics { pattern: "cpu.*" }
+    assert Lookup.parse("query_result(up)") == .QueryResult { text: "up" }
+    assert Lookup.parse("up") == .QueryResult { text: "up" }
+}
+
+test "a step keeps the points under the limit" {
+    let request = Request { range: window.TimeRange { from_ms: 0, to_ms: 3_600_000 }, interval_ms: 1_000, max_points: 100 }
+    assert request.step_ms(1, 10_000) == 1_000
+    assert request.step_ms(15_000, 10_000) == 15_000
+    assert request.step_ms(1, 100) == 60_000
+    let empty = Request { range: window.TimeRange { from_ms: 5, to_ms: 5 }, interval_ms: 0, max_points: 0 }
+    assert empty.step_ms(0, 0) == 1
+}
+
+priv fn api_in(zone: str) -> frame.Series {
+    frame.Series.new("", frame.Labels.from_pairs([("job", "api"), ("zone", zone.clone())]), [])
+}

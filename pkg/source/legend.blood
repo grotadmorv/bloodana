@@ -1,0 +1,45 @@
+namespace source
+
+pub const AUTO_LEGEND: str = "__auto"
+
+pub fn apply_legend(mut all: Vec<frame.Series>, format: str) {
+    if format.is_empty() { return }
+    let shared = shared_labels(all)
+    for series in mut all {
+        let name = if format == AUTO_LEGEND { distinct_text(series.labels, shared) } else { fill_legend(format, series.labels) }
+        if !name.is_empty() { series.name = name }
+    }
+}
+
+pub fn fill_legend(format: str, labels: frame.Labels) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < format.len() {
+        let open = format.find_from("{{", at) catch { std.NotFound { .. } => break }
+        let close = format.find_from("}}", open) catch { std.NotFound { .. } => break }
+        out.push(format[at..open])
+        out.push(labels.get(format[open + 2..close].trim()) ?? "")
+        at = close + 2
+    }
+    out.push(format[at..format.len()])
+    out
+}
+
+priv fn shared_labels(all: [frame.Series]) -> frame.Labels {
+    if all.len() < 2 { return frame.Labels.empty() }
+    let shared = all[0].labels.clone()
+    for label in all[0].labels.all() {
+        for series in all {
+            if series.labels.get(label.name) != .Some(label.value.clone()) { shared = shared.without(label.name) }
+        }
+    }
+    shared
+}
+
+priv fn distinct_text(labels: frame.Labels, shared: frame.Labels) -> str {
+    let left = frame.Labels.empty()
+    for label in labels.all() {
+        if shared.get(label.name).is_none() { left.set(label.name, label.value) }
+    }
+    if left.len() == 1 { left.all()[0].value.clone() } else if left.is_empty() { "" } else { left.text() }
+}

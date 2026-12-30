@@ -1,0 +1,26 @@
+namespace source
+
+@derive(Eq, Show)
+pub enum Lookup {
+    LabelNames { metric: str }
+    LabelValues { metric: str, label: str }
+    Metrics { pattern: str }
+    QueryResult { text: str }
+}
+
+pub fn Lookup.parse(text: str) -> Lookup {
+    let trimmed = text.trim()
+    if arguments_of(trimmed, "label_names") is .Some(inside) { return .LabelNames { metric: inside } }
+    if arguments_of(trimmed, "metrics") is .Some(inside) { return .Metrics { pattern: inside } }
+    if arguments_of(trimmed, "query_result") is .Some(inside) { return .QueryResult { text: inside } }
+    if arguments_of(trimmed, "label_values") is .Some(inside) {
+        let comma = inside.rfind(",") catch { std.NotFound { .. } => return .LabelValues { metric: "", label: inside } }
+        return .LabelValues { metric: inside[0..comma].trim(), label: inside[comma + 1..inside.len()].trim() }
+    }
+    .QueryResult { text: trimmed }
+}
+
+priv fn arguments_of(text: str, name: str) -> Option<str> {
+    if !text.starts_with("$name(") || !text.ends_with(")") { return .None }
+    .Some(text[name.len() + 1..text.len() - 1].trim())
+}

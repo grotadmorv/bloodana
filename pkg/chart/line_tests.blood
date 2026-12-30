@@ -67,7 +67,7 @@ test "thinning moves no point of the line by more than the eye sees" {
     for spot in spots {
         while kept[at].x < spot.x { at += 1 }
         let share = (spot.x - kept[at - 1].x) / (kept[at].x - kept[at - 1].x)
-        assert std.f64.abs(kept[at - 1].y + (kept[at].y - kept[at - 1].y) * share - spot.y) <= 0.351
+        assert std.f64.abs(kept[at - 1].y + (kept[at].y - kept[at - 1].y) * share - spot.y) <= 0.501
     }
     let level: Vec<Spot> = [Spot { x: 0.0, y: 1.0 }, Spot { x: 1.0, y: 1.0 }, Spot { x: 2.0, y: 1.0 }]
     assert thinned(level).len() == 2

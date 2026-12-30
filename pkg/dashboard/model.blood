@@ -1,0 +1,193 @@
+namespace dashboard
+
+pub const COLUMNS: i64 = 24
+
+@derive(Copy, Eq, Show)
+pub struct Place {
+    pub x: i64
+    pub y: i64
+    pub w: i64
+    pub h: i64
+}
+
+@derive(Eq, Show)
+pub struct Link {
+    pub title: str
+    pub url: str
+    pub tags: Vec<str>
+    pub keeps_time: bool
+    pub keeps_variables: bool
+    pub new_tab: bool
+}
+
+@derive(Eq, Show)
+pub enum FieldMatch {
+    Named { name: str }
+    Like { pattern: str }
+    OfKind { kind: frame.Kind }
+    FromQuery { ref_id: str }
+}
+
+@derive(Eq, Show)
+pub struct Override {
+    pub when: FieldMatch
+    pub settings: Map<str, str>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Direction { Horizontal, Vertical }
+
+@derive(Eq, Show)
+pub struct Repeat {
+    pub variable: str
+    pub direction: Direction
+    pub most_per_row: i64
+}
+
+@derive(Eq, Show)
+pub struct Panel {
+    pub id: u64
+    pub title: str
+    pub description: str
+    pub visual: Visual
+    pub place: Place
+    pub queries: Vec<source.Query>
+    pub transforms: Vec<transform.Transform>
+    pub style: display.Style
+    pub overrides: Vec<Override>
+    pub options: Map<str, str>
+    pub links: Vec<Link>
+    pub repeat: Option<Repeat>
+    pub library_uid: str
+    pub time_from: str
+    pub time_shift: str
+    pub transparent: bool
+    pub collapsed: bool
+}
+
+pub fn Panel.new(id: u64, title: str, visual: Visual, place: Place) -> Panel {
+    Panel {
+        id, title: title.clone(), description: "", visual, place, queries: [], transforms: [], style: display.Style.plain()
+        overrides: [], options: Map.new(), links: [], repeat: .None, library_uid: "", time_from: "", time_shift: ""
+        transparent: false, collapsed: false
+    }
+}
+
+pub fn Panel.option(panel: Panel, name: str, otherwise: str) -> str {
+    panel.options.lookup(name) ?? otherwise.clone()
+}
+
+@derive(Copy, Eq, Show)
+pub enum VariableKind { Query, Custom, TextBox, Constant, Datasource, Interval, AdHoc, Switch }
+
+@derive(Copy, Eq, Show)
+pub enum Sort { Unsorted, Ascending, Descending, NumberAscending, NumberDescending }
+
+@derive(Copy, Eq, Show)
+pub enum Hide { Nothing, Label, Everything }
+
+@derive(Eq, Show)
+pub struct Variable {
+    pub name: str
+    pub label: str
+    pub kind: VariableKind
+    pub source_uid: str
+    pub text: str
+    pub pattern: str
+    pub sort: Sort
+    pub multi: bool
+    pub includes_all: bool
+    pub all_value: str
+    pub current: Vec<str>
+    pub hide: Hide
+}
+
+@derive(Eq, Show)
+pub struct AnnotationQuery {
+    pub name: str
+    pub enabled: bool
+    pub color: display.Color
+    pub query: source.Query
+}
+
+@derive(Eq, Show)
+pub struct Annotation {
+    pub id: u64
+    pub dashboard_uid: str
+    pub panel_id: Option<u64>
+    pub from_ms: i64
+    pub to_ms: i64
+    pub text: str
+    pub tags: Vec<str>
+    pub author: str
+}
+
+@derive(Eq, Show)
+pub struct Dashboard {
+    pub uid: str
+    pub title: str
+    pub description: str
+    pub folder_uid: str
+    pub tags: Vec<str>
+    pub from: str
+    pub to: str
+    pub refresh_ms: i64
+    pub offset_minutes: i64
+    pub variables: Vec<Variable>
+    pub panels: Vec<Panel>
+    pub annotations: Vec<AnnotationQuery>
+    pub links: Vec<Link>
+    pub editable: bool
+    pub version: u64
+    pub updated_ms: i64
+    pub updated_by: str
+    pub message: str
+}
+
+pub fn Dashboard.new(uid: str, title: str) -> Dashboard {
+    Dashboard {
+        uid: uid.clone(), title: title.clone(), description: "", folder_uid: "", tags: [], from: "now-6h", to: "now"
+        refresh_ms: 0, offset_minutes: 0, variables: [], panels: [], annotations: [], links: [], editable: true
+        version: 0, updated_ms: 0, updated_by: "", message: ""
+    }
+}
+
+@derive(Eq, Show)
+pub struct Folder {
+    pub uid: str
+    pub title: str
+    pub parent_uid: str
+}
+
+@derive(Eq, Show)
+pub struct Playlist {
+    pub uid: str
+    pub name: str
+    pub every_ms: i64
+    pub dashboards: Vec<str>
+    pub tags: Vec<str>
+}
+
+@derive(Eq, Show)
+pub struct Snapshot {
+    pub key: str
+    pub dashboard: Dashboard
+    pub answers: Vec<PanelAnswers>
+    pub created_ms: i64
+    pub expires_ms: Option<i64>
+}
+
+@derive(Eq, Show)
+pub struct PanelAnswers {
+    pub panel_id: u64
+    pub tables: Vec<frame.Table>
+}
+
+@derive(Copy, Eq, Show)
+pub struct View {
+    pub width: f64
+    pub height: f64
+    pub range: window.TimeRange
+    pub offset_minutes: i64
+    pub now_ms: i64
+}

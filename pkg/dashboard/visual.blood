@@ -1,0 +1,52 @@
+namespace dashboard
+
+@derive(Copy, Eq, Show)
+pub enum Visual {
+    TimeSeries, BarChart, Stat, Gauge, BarGauge, Table, PieChart, StateTimeline, StatusHistory, Heatmap, Histogram
+    Candlestick, Trend, XyChart, Logs, Text, News, AlertList, DashboardList, AnnotationList, NodeGraph, FlameGraph
+    Traces, Geomap, Canvas, Row
+}
+
+pub fn Visual.all() -> Vec<Visual> {
+    [
+        .TimeSeries, .BarChart, .Stat, .Gauge, .BarGauge, .Table, .PieChart, .StateTimeline, .StatusHistory, .Heatmap
+        .Histogram, .Candlestick, .Trend, .XyChart, .Logs, .Text, .News, .AlertList, .DashboardList, .AnnotationList
+        .NodeGraph, .FlameGraph, .Traces, .Geomap, .Canvas, .Row
+    ]
+}
+
+pub fn Visual.name(visual: Visual) -> str {
+    match visual {
+        .TimeSeries => "timeseries"
+        .BarChart => "barchart"
+        .Stat => "stat"
+        .Gauge => "gauge"
+        .BarGauge => "bargauge"
+        .Table => "table"
+        .PieChart => "piechart"
+        .StateTimeline => "state-timeline"
+        .StatusHistory => "status-history"
+        .Heatmap => "heatmap"
+        .Histogram => "histogram"
+        .Candlestick => "candlestick"
+        .Trend => "trend"
+        .XyChart => "xychart"
+        .Logs => "logs"
+        .Text => "text"
+        .News => "news"
+        .AlertList => "alertlist"
+        .DashboardList => "dashlist"
+        .AnnotationList => "annolist"
+        .NodeGraph => "nodeGraph"
+        .FlameGraph => "flamegraph"
+        .Traces => "traces"
+        .Geomap => "geomap"
+        .Canvas => "canvas"
+        .Row => "row"
+    }
+}
+
+pub fn Visual.from_name(name: str) -> Option<Visual> {
+    for visual in Visual.all() { if visual.name() == name { return .Some(visual) } }
+    .None
+}

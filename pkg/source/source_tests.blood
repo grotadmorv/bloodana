@@ -1,0 +1,6 @@
+namespace source
+
+test "every kind keeps its name" {
+    for kind in Kind.all() { assert Kind.from_name(kind.name()) == .Some(kind) }
+    assert Kind.from_name("other") == .None
+}

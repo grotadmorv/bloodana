@@ -1,0 +1,10 @@
+Package {
+    name: "source"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "expression" }
+        Dep { name: "frame" }
+        Dep { name: "window" }
+    ]
+}

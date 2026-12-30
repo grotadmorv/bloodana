@@ -1,0 +1,11 @@
+namespace dashboard
+
+test "every visual keeps its name" {
+    for visual in Visual.all() { assert Visual.from_name(visual.name()) == .Some(visual) }
+    assert Visual.from_name("other") == .None
+}
+
+test "a panel option has a fallback" {
+    let panel = Panel.new(1, "cpu", .Stat, Place { x: 0, y: 0, w: 12, h: 8 })
+    assert panel.option("legend", "bottom") == "bottom"
+}

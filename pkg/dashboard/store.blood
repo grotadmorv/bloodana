@@ -1,0 +1,29 @@
+namespace dashboard
+
+@derive(Eq, Show)
+pub enum StoreFailure {
+    Missing { uid: str }
+    Conflict { version: u64 }
+    Refused { reason: str }
+    Broken { reason: str }
+}
+
+pub service Store {
+    fn dashboards() -> Vec<Dashboard> fails { StoreFailure }
+    fn dashboard(uid: str) -> Dashboard fails { StoreFailure }
+    fn save(dashboard: Dashboard, based_on: u64) -> Dashboard fails { StoreFailure }
+    fn delete(uid: str) fails { StoreFailure }
+    fn versions(uid: str) -> Vec<Dashboard> fails { StoreFailure }
+    fn folders() -> Vec<Folder> fails { StoreFailure }
+    fn save_folder(folder: Folder) fails { StoreFailure }
+    fn delete_folder(uid: str) fails { StoreFailure }
+    fn library_panels() -> Vec<Panel> fails { StoreFailure }
+    fn save_library_panel(panel: Panel) fails { StoreFailure }
+    fn playlists() -> Vec<Playlist> fails { StoreFailure }
+    fn save_playlist(playlist: Playlist) fails { StoreFailure }
+    fn snapshot(key: str) -> Snapshot fails { StoreFailure }
+    fn save_snapshot(snapshot: Snapshot) fails { StoreFailure }
+    fn annotations(range: window.TimeRange) -> Vec<Annotation> fails { StoreFailure }
+    fn save_annotation(annotation: Annotation) -> u64 fails { StoreFailure }
+    fn delete_annotation(id: u64) fails { StoreFailure }
+}

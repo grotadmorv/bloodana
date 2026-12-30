@@ -1,0 +1,87 @@
+namespace source
+
+@derive(Eq, Show)
+pub struct Failure { pub reason: str }
+
+@derive(Copy, Eq, Show)
+pub enum Kind { TestData, Host, Prometheus, Loki, Csv, Json, Mixed, Expression, Dashboard }
+
+pub fn Kind.all() -> Vec<Kind> {
+    [.TestData, .Host, .Prometheus, .Loki, .Csv, .Json, .Mixed, .Expression, .Dashboard]
+}
+
+pub fn Kind.name(kind: Kind) -> str {
+    match kind {
+        .TestData => "testdata"
+        .Host => "host"
+        .Prometheus => "prometheus"
+        .Loki => "loki"
+        .Csv => "csv"
+        .Json => "json"
+        .Mixed => "mixed"
+        .Expression => "expression"
+        .Dashboard => "dashboard"
+    }
+}
+
+pub fn Kind.from_name(name: str) -> Option<Kind> {
+    for kind in Kind.all() { if kind.name() == name { return .Some(kind) } }
+    .None
+}
+
+@derive(Eq)
+pub struct Config {
+    pub uid: str
+    pub name: str
+    pub kind: Kind
+    pub url: str
+    pub user: str
+    pub secret: str
+    pub scrape_ms: i64
+    pub is_default: bool
+    pub options: Map<str, str>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Format { Series, Table, Logs }
+
+@derive(Eq, Show)
+pub struct Query {
+    pub ref_id: str
+    pub source_uid: str
+    pub text: str
+    pub format: Format
+    pub legend: str
+    pub instant: bool
+    pub hidden: bool
+    pub options: Map<str, str>
+    pub operation: Option<expression.Operation>
+}
+
+pub fn Query.new(ref_id: str, source_uid: str, text: str) -> Query {
+    Query {
+        ref_id: ref_id.clone(), source_uid: source_uid.clone(), text: text.clone(), format: .Series, legend: ""
+        instant: false, hidden: false, options: Map.new(), operation: .None
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Request {
+    pub range: window.TimeRange
+    pub interval_ms: i64
+    pub max_points: u64
+}
+
+@derive(Eq, Show)
+pub struct Answer {
+    pub ref_id: str
+    pub tables: Vec<frame.Table>
+    pub failure: Option<Failure>
+}
+
+pub service Gateway {
+    fn sources() -> Vec<Config>
+    fn run(queries: [Query], request: Request) -> Vec<Answer>
+    fn values(source_uid: str, text: str, request: Request) -> Vec<str> fails { Failure }
+    fn check(source_uid: str) -> str fails { Failure }
+}

@@ -5,7 +5,7 @@ pub fn stylesheet() -> str {
     for tile in 0..=TILES { out.push(".wd-at-$tile{left:${tile * 10}px}") }
     for tile in 2..=TILES { out.push(".wd-tall-$tile{max-height:${tile * 10}px;overflow:auto}") }
     for depth in 0..=DEEPEST_INDENT { out.push(".wd-in-$depth{padding-left:${depth * 12}px}") }
-    for heat in 0..10 { out.push(".wd-heat-$heat{--c:color-mix(in oklab,var(--accent) ${heat * 11}%,#f2c14e)}") }
+    for heat in 0..10 { out.push(".wd-heat-$heat{color:color-mix(in oklab,var(--accent) ${heat * 11}%,#f2c14e)}") }
     out
 }
 
@@ -16,10 +16,9 @@ priv const BASE_STYLE: str = r#"
 .wd-dim{color:var(--muted)}
 .wd-num{font-variant-numeric:tabular-nums}
 .wd-only-read{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.wd-paint{color:var(--c,currentColor)}
 .wd-link{color:var(--text);text-decoration:underline;text-decoration-color:var(--muted);text-underline-offset:3px}
 .wd-link:hover{text-decoration-color:var(--accent)}
-.wd-pill{display:inline-block;text-decoration:none;margin-right:4px;max-width:100%;padding:1px 8px;border-radius:99px;font-size:.75rem;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;color:var(--text)!important;background:color-mix(in srgb,var(--c,var(--muted)) 26%,transparent)}
+.wd-pill{display:inline-block;text-decoration:none;margin-right:4px;max-width:100%;padding:1px 8px;border-radius:99px;font-size:.75rem;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;-webkit-text-fill-color:var(--text);background:color-mix(in srgb,currentColor 26%,transparent)}
 .wd-menu{position:relative;flex:none}
 .wd-menu>summary{list-style:none;cursor:pointer;display:grid;place-items:center;min-width:20px;height:20px;border-radius:4px;color:var(--muted)}
 .wd-menu>summary::-webkit-details-marker{display:none}

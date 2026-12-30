@@ -34,19 +34,20 @@ th[aria-sort$=ending] .wd-sort{color:var(--text)}
 .wd-arrow{margin-left:4px;color:var(--accent)}
 .wd-also{color:var(--muted);text-decoration:none;opacity:0;padding:0 4px}
 th:hover .wd-also,.wd-also:focus-visible{opacity:1}
-.wd-table :is(td,tr).wd-fill{color:var(--text)}
-.wd-table td.wd-fill,.wd-table tr.wd-fill td,.wd-table tbody tr:hover td.wd-fill,.wd-table tbody tr.wd-fill:hover td{background:linear-gradient(color-mix(in srgb,var(--c,transparent) 34%,transparent) 0 0) var(--surface)}
-.wd-table td.wd-shade,.wd-table tbody tr:hover td.wd-shade{background:linear-gradient(90deg,color-mix(in srgb,var(--c,transparent) 44%,transparent),color-mix(in srgb,var(--c,transparent) 14%,transparent)) var(--surface)}
+.wd-table td.wd-fill,.wd-table tr.wd-fill td,.wd-table tbody tr:hover td.wd-fill,.wd-table tbody tr.wd-fill:hover td{background:linear-gradient(color-mix(in srgb,currentColor 34%,transparent) 0 0) var(--surface)}
+.wd-table td.wd-shade,.wd-table tbody tr:hover td.wd-shade{background:linear-gradient(90deg,color-mix(in srgb,currentColor 44%,transparent),color-mix(in srgb,currentColor 14%,transparent)) var(--surface)}
 .wd-gauge{display:flex;align-items:center;gap:10px}
 .wd-track{flex:1;min-width:24px;height:10px;border-radius:2px;background:var(--raised);stroke:none}
-.wd-bar{fill:var(--c,currentColor)}
+.wd-bar{fill:currentColor}
 .wd-gradient .wd-track{-webkit-mask:linear-gradient(90deg,#0009,#000);mask:linear-gradient(90deg,#0009,#000)}
 .wd-lcd .wd-track{height:14px;-webkit-mask:repeating-linear-gradient(90deg,#000 0 4px,#0000 4px 6px);mask:repeating-linear-gradient(90deg,#000 0 4px,#0000 4px 6px)}
-.wd-gauge .wd-num{flex:none;min-width:6ch;text-align:right;color:var(--c,currentColor)}
+.wd-gauge .wd-num{flex:none;min-width:6ch;text-align:right}
 .wd-spark{display:flex;align-items:center;gap:8px}
-.wd-spark svg{flex:1;min-width:40px;height:22px;overflow:visible;stroke:none;fill:none;color:var(--c,currentColor)}
-.wd-line{fill:none;stroke:var(--c,currentColor);stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
-.wd-area{fill:var(--c,currentColor);stroke:none}
+.wd-spark svg{flex:1;min-width:40px;height:22px;overflow:visible;stroke:none;fill:none}
+.wd-fill .wd-cell{color:var(--text)}
+.wd-cut>span>.wd-link{color:inherit}
+.wd-line{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.wd-area{fill:currentColor;stroke:none}
 .wd-fade{-webkit-mask:linear-gradient(#000,#0000);mask:linear-gradient(#000,#0000)}
 .wd-json{font-size:.75rem}
 .wd-wrap .wd-json{white-space:pre-wrap}

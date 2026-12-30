@@ -190,7 +190,7 @@ priv fn is_failed(span: Span) -> bool { span.status == "error" || span.status ==
 
 priv fn put_span_name(mut out: str, span: Span, scene: TraceScene) {
     out.push("<span class=\"wd-span-name wd-in-${std.num.min(span.level, DEEPEST_INDENT)}\"><i class=\"wd-mark s${scene.colors.lookup(span.service) ?? 0}\"></i>")
-    if is_failed(span) { out.push("<b class=\"wd-paint c-red\" role=\"img\" aria-label=\"Error\">!</b>") }
+    if is_failed(span) { out.push("<b class=\"c-red\" role=\"img\" aria-label=\"Error\">!</b>") }
     if !span.service.is_empty() { put(mut out, "span", "", span.service) }
     put(mut out, "span", "wd-dim", if span.name.is_empty() { "unnamed" } else { span.name })
     out.push("</span>")

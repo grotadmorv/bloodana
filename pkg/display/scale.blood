@@ -1,0 +1,42 @@
+namespace display
+
+priv const SHORT_STEPS: [str; 9] = ["", " K", " Mil", " Bil", " Tri", " Quadr", " Quint", " Sext", " Sept"]
+priv const MONEY_STEPS: [str; 5] = ["", "K", "M", "B", "T"]
+priv const DECIMAL_STEPS: [str; 9] = [" ", " k", " M", " G", " T", " P", " E", " Z", " Y"]
+priv const BINARY_STEPS: [str; 9] = [" ", " Ki", " Mi", " Gi", " Ti", " Pi", " Ei", " Zi", " Yi"]
+priv const SI_STEPS: [str; 14] = [" f", " p", " n", " µ", " m", " ", " k", " M", " G", " T", " P", " E", " Z", " Y"]
+priv const SI_LETTERS: [(str, i64); 14] = [
+    ("f", -5), ("p", -4), ("n", -3), ("µ", -2), ("u", -2), ("m", -1), ("k", 1), ("M", 2), ("G", 3), ("T", 4), ("P", 5)
+    ("E", 6), ("Z", 7), ("Y", 8)
+]
+priv const SI_BASE: i64 = 5
+
+priv fn climb(value: f64, start: i64, base: f64, steps: [str]) -> (f64, str) {
+    let scaled = value
+    let at = std.num.max(start, 0).to_u64()
+    while std.f64.abs(scaled) >= base && at + 1 < steps.len() {
+        scaled = scaled / base
+        at += 1
+    }
+    (scaled, steps[std.num.min(at, steps.len() - 1)].clone())
+}
+
+priv fn climb_si(value: f64, start: i64) -> (f64, str) {
+    let scaled = value
+    let at = std.num.clamp(start + SI_BASE, 0, SI_STEPS.len().to_i64() - 1).to_u64()
+    if value == 0.0 { return (value, SI_STEPS[at].clone()) }
+    while std.f64.abs(scaled) < 1.0 && at > 0 {
+        scaled = scaled * 1000.0
+        at -= 1
+    }
+    climb(scaled, at.to_i64(), 1000.0, SI_STEPS)
+}
+
+priv fn split_si(text: str) -> (i64, str) {
+    for letter in SI_LETTERS {
+        if text.starts_with(letter.0) && text.len() > letter.0.len() {
+            return (letter.1, text[letter.0.len()..text.len()].clone())
+        }
+    }
+    (0, text.clone())
+}

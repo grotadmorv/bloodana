@@ -34,6 +34,110 @@ test "dates" {
     assert number("dateTimeAsIso", 1_594_671_549_254.0) == "2020-07-13 20:19:09"
 }
 
+test "data keeps its own starting size" {
+    assert number("kbytes", 2_048.0) == "2 MiB"
+    assert number("deckbytes", 1_500.0) == "1.5 MB"
+    assert number("gbytes", 12.0) == "12 GiB"
+    assert number("pbytes", 1.0) == "1 PiB"
+    assert number("binbps", 2_048.0) == "2 Kib/s"
+    assert number("MBs", 1_250.0) == "1.25 GB/s"
+    assert number("pps", 1_500.0) == "1.5 kp/s"
+}
+
+test "physical units go up and down" {
+    assert number("kwatt", 0.14) == "140 W"
+    assert number("kwatt", 3_000.0) == "3 MW"
+    assert number("volt", 0.005) == "5 mV"
+    assert number("amp", 0.0) == "0 A"
+    assert number("lengthmm", 1_500.0) == "1.5 m"
+    assert number("masskg", 2.0) == "2 kg"
+    assert number("kwatth", 1_200.0) == "1.2 MWh"
+    assert number("pressurembar", 1_013.0) == "1.01 bar"
+    assert number("velocitykmh", 88.0) == "88 km/h"
+    assert number("kelvin", 293.0) == "293 K"
+    assert number("volt", 0.000_000_000_000_000_000_1) == "0.0001 fV"
+}
+
+test "money is short and signed" {
+    assert number("currencyUSD", 500_555.0) == "$$500.6K"
+    assert number("currencyEUR", -12.5) == "-€12.5"
+    assert number("currencySEK", 2_000_000.0) == "2M kr"
+    assert number("currency:Gems", 3.0) == "Gems3"
+    assert number("currency:financial:$$", 500_555.0) == "$$500,555"
+    assert number("currency:financial:€:suffix", 500_555.0) == "500,555€"
+}
+
+test "custom units" {
+    assert number("prefix:#", 3.0) == "#3"
+    assert number("count:req/day", 1_200.0) == "1.2 K req/day"
+    assert number("si:mF", 1_200.0) == "1.2 F"
+    assert number("si: mF", 5.0) == "5 mF"
+    assert number("si:/s", 5.0) == "5 /s"
+    assert number("Hearts", 3.0) == "3 Hearts"
+    assert number("suffix:", 3.0) == "3 "
+}
+
+test "written numbers" {
+    assert number("locale", 1_234_567.0) == "1,234,567"
+    assert number("locale", -123.5) == "-123.5"
+    assert Unit.find("locale").show(1_234.5, .Some(2)) == "1,234.50"
+    assert number("sci", 12_345.0) == "1.2345e+4"
+    assert number("sci", 0.00012) == "1.2e-4"
+    assert number("sci", 0.0) == "0e+0"
+    assert number("hex", 255.0) == "FF"
+    assert number("hex0x", 255.0) == "0xFF"
+    assert number("string", 1_234.5678) == "1234.5678"
+    assert number("string", 10.0) == "10"
+}
+
+test "truths" {
+    assert number("bool", 1.0) == "True"
+    assert number("bool", 0.0) == "False"
+    assert number("bool_yes_no", 4.0) == "Yes"
+    assert number("bool_on_off", 0.0) == "Off"
+}
+
+test "long durations have parts" {
+    assert number("dtdurations", 93_784.0) == "1 day, 2 hours"
+    assert Unit.find("dtdurations").show(93_784.0, .Some(3)) == "1 day, 2 hours, 3 minutes, 4 seconds"
+    assert number("dtdurationms", 60_000.0) == "1 minute"
+    assert number("dthms", 93_784.0) == "26:03:04"
+    assert number("dtdhms", 93_784.0) == "1 d 02:03:04"
+    assert number("clocks", 3_723.0) == "01h:02m:03s"
+    assert number("clockms", 1_005.0) == "01s:005ms"
+    assert number("timeticks", 100.0) == "1 s"
+}
+
+test "dates follow the clock" {
+    let at: f64 = 1_594_671_549_254.0
+    let clock = Clock { now_ms: .Some(1_594_678_749_254), offset_minutes: 120 }
+    assert Unit.find("dateTimeAsIso").show_at(at, .None, clock) == "2020-07-13 22:19:09"
+    assert Unit.find("dateTimeAsIsoNoDateIfToday").show_at(at, .None, clock) == "2020-07-13 22:19:09"
+    let same_day = Clock { offset_minutes: 0, ..clock }
+    assert Unit.find("dateTimeAsIsoNoDateIfToday").show_at(at, .None, same_day) == "20:19:09"
+    assert Unit.find("dateTimeAsUS").show_at(at, .None, same_day) == "07/13/2020 8:19:09 pm"
+    assert Unit.find("dateTimeFromNow").show_at(at, .None, clock) == "2 hours ago"
+    assert Unit.find("dateTimeFromNow").show(at, .None) == "2020-07-13 20:19:09"
+    let style = Style { unit: "none", ..Style.plain() }
+    assert style.show_at(.Time { ms: at.to_i64() }, 0.0, 1.0, clock).text == "2020-07-13 22:19:09"
+}
+
+test "date patterns" {
+    let at: f64 = 1_594_671_549_254.0
+    assert number("time:YYYY-MM-DD", at) == "2020-07-13"
+    assert number("time: ddd D MMM YY, h:mm a", at) == "Mon 13 Jul 20, 8:19 pm"
+    assert number("time:dddd Do MMMM [at] HH[h]", at) == "Monday 13th July at 20h"
+    assert number("time:SSS X Z DDD é", at) == "254 1594671549 +00:00 195 é"
+    assert number("time:[YYYY", 0.0) == "[1970"
+}
+
+test "every unit survives every size" {
+    let values: Vec<f64> = [0.0, -0.0, 1e-300, -1e300, 1e300, 1e18, -1e18, 9e15, -5.5, 1e15, 0.999999]
+    for known in Unit.all() {
+        for value in values { assert !known.show(value, .None).is_empty() && !known.show(value, .Some(255)).is_empty() }
+    }
+}
+
 test "decimals are kept when asked for" {
     assert Unit.find("none").show(2.0, .Some(2)) == "2.00"
     assert Unit.find("percent").show(33.3333, .Some(1)) == "33.3%"

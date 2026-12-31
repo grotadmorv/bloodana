@@ -38,11 +38,13 @@ async function measure(cold) {
   await close()
   return { ready_ms: at, kb: bytes / 1024, requests, cpu_ms: metrics.TaskDuration * 1000, heap_mb: metrics.JSHeapUsedSize / 1048576, nodes: metrics.Nodes }
 }
-const show = (rows) => Object.fromEntries(Object.keys(rows[0]).map((k) => { const v = rows.map((r) => r[k] ?? NaN).sort((a, b) => a - b); return [k, { median: +v[v.length >> 1].toFixed(1), min: +v[0].toFixed(1), max: +v.at(-1).toFixed(1) }] }))
-await measure(true)
+const show = (rows) => Object.fromEntries(Object.keys(rows[0]).map((k) => { const v = rows.map((r) => r[k]).sort((a, b) => a - b); return [k, { median: +v[v.length >> 1].toFixed(1), min: +v[0].toFixed(1), max: +v.at(-1).toFixed(1) }] }))
+const good = async (cold) => { for (let i = 0; i < 3; i++) { const one = await measure(cold); if (one.ready_ms != null) return one; missed++ } throw new Error('the page never became ready') }
+let missed = 0
+await good(true)
 const cold = [], warm = []
-for (let i = 0; i < +runs; i++) cold.push(await measure(true))
-for (let i = 0; i < 3; i++) await measure(false)
-for (let i = 0; i < +runs; i++) warm.push(await measure(false))
-console.log(JSON.stringify({ cold: show(cold), warm: show(warm) }))
+for (let i = 0; i < +runs; i++) cold.push(await good(true))
+for (let i = 0; i < 3; i++) await good(false)
+for (let i = 0; i < +runs; i++) warm.push(await good(false))
+console.log(JSON.stringify({ cold: show(cold), warm: show(warm), missed }))
 chrome.kill(); await sleep(400); rmSync(profile, { recursive: true, force: true })

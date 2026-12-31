@@ -14,7 +14,7 @@ import data
 from targets import PROMETHEUS, PROMETHEUS_IMAGE, Bloodana, Grafana, answers, docker, wait_for
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WINDOW_MS = 3_600_000
+HOUR_MS = 3_600_000
 
 
 def spread(values):
@@ -48,9 +48,9 @@ def start_prometheus(work):
     wait_for(PROMETHEUS + "/-/ready")
 
 
-def window():
+def window(hours=1):
     end = int(time.time() * 1000) // 60_000 * 60_000
-    return end - WINDOW_MS, end
+    return end - hours * HOUR_MS, end
 
 
 def asked():
@@ -89,6 +89,14 @@ def page(target):
     return {"page": found}
 
 
+def heavy(target):
+    target.start()
+    cookie, times = target.sign_in(), window(6)
+    before = target.cpu_seconds()
+    found = node("page.mjs", target.page("heavy", *times), cookie, target.ready_for(16, 12), "7", f"{target.work}/{target.name.lower()}-heavy.png")
+    return {"heavy": {**found, "server_cpu_ms": round((target.cpu_seconds() - before) * 1000 / 18), "memory_mb": round(target.memory_mb(), 1)}}
+
+
 def load(target):
     target.start()
     cookie, times, found = target.sign_in(), window(), {}
@@ -99,6 +107,62 @@ def load(target):
         one["memory_mb"] = round(target.memory_mb(), 1)
         found[str(users)] = one
     return {"load": found}
+
+
+def crowd(target):
+    target.room = ["--cpus", "4", "--memory", "8g", "--ulimit", "nofile=65536:65536"]
+    target.start()
+    cookie, times, found = target.sign_in(), window(), {}
+    time.sleep(5)
+    for users in (50, 100, 250, 500, 1000):
+        before, began, peak = target.cpu_seconds(), time.perf_counter(), 0
+        job = json.dumps({"requests": target.refresh(cookie, *times), "users": users, "seconds": 40, "every": 10_000})
+        with subprocess.Popen(["node", f"{HERE}/load.mjs", job], stdout=subprocess.PIPE, text=True) as run:
+            while run.poll() is None:
+                peak = max(peak, target.memory_mb())
+                time.sleep(0.5)
+            one = json.loads(run.stdout.read())
+        spent = target.cpu_seconds() - before
+        one.update(peak_mb=round(peak, 1), cpu_percent=round(spent / (time.perf_counter() - began) * 100, 1), cpu_ms_each=round(spent * 1000 / max(one["refreshes"], 1), 1), asked_per_second=users / 10)
+        found[str(users)] = one
+    return {"crowd": found}
+
+
+def limit(target):
+    target.room = ["--cpus", "4", "--memory", "8g", "--ulimit", "nofile=65536:65536"]
+    target.start()
+    cookie, times, tries, held, users = target.sign_in(), window(), [], 0, 200
+    time.sleep(5)
+    while users <= 1000:
+        job = json.dumps({"requests": target.refresh(cookie, *times), "users": users, "seconds": 30, "every": 10_000})
+        one = {"users": users, **node("load.mjs", job)}
+        tries.append(one)
+        if one["failed"] == 0 and one["p95"] < 1000:
+            held, users = users, users + 25
+        elif len(tries) > 1 and tries[-2]["users"] == users:
+            break
+        time.sleep(5)
+    return {"limit": {"held": held, "tries": tries}}
+
+
+def small(target):
+    target.room = ["--cpus", "4", "--memory", "1g", "--memory-swap", "1g", "--ulimit", "nofile=65536:65536"]
+    target.start()
+    cookie, times, points = target.sign_in(), window(), []
+    time.sleep(5)
+    folder = target.group()
+    job = json.dumps({"requests": target.refresh(cookie, *times), "users": 500, "seconds": 40, "every": 10_000, "trace": True})
+    with subprocess.Popen(["node", f"{HERE}/load.mjs", job], stdout=subprocess.PIPE, text=True) as run:
+        began = time.perf_counter()
+        while run.poll() is None:
+            try:
+                points.append([round(time.perf_counter() - began, 2), round(int(open(folder + "/memory.current").read()) / 1048576, 1)])
+            except OSError:
+                break
+            time.sleep(0.1)
+        one = json.loads(run.stdout.read())
+    state = json.loads(docker("inspect", target.box, "--format", "{{json .State}}"))
+    return {"small": {**one, "memory": points, "running": state["Running"], "killed": state["OOMKilled"], "exit": state["ExitCode"]}}
 
 
 def alerts(target):
@@ -115,7 +179,7 @@ def alerts(target):
     return {"alerts": found}
 
 
-STEPS = {step.__name__: step for step in (size, start, idle, page, load, alerts)}
+STEPS = {step.__name__: step for step in (size, start, idle, page, heavy, load, crowd, limit, small, alerts)}
 
 
 def machine():

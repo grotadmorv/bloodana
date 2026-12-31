@@ -16,7 +16,7 @@ from board import boards
 GRAFANA_IMAGE = "grafana/grafana:13.4.1"
 PROMETHEUS_IMAGE = "prom/prometheus:latest"
 PROMETHEUS = "http://127.0.0.1:9490"
-LIMITS = ["--cpus", "2", "--memory", "1g", "--network", "host", "--security-opt", "label=disable"]
+LIMITS = ["--network", "host", "--security-opt", "label=disable"]
 
 
 def docker(*words, check=True):
@@ -42,13 +42,14 @@ def wait_for(url, seconds=90):
 class Target:
     def __init__(self, work):
         self.work = work
+        self.room = ["--cpus", "2", "--memory", "1g", "--ulimit", "nofile=65536:65536"]
         self.box = f"bench-{self.name.lower()}"
 
     def start(self):
         self.stop()
         self.prepare()
         began = time.perf_counter()
-        docker("run", "-d", "--name", self.box, *LIMITS, *self.options())
+        docker("run", "-d", "--name", self.box, *self.room, *LIMITS, *self.options())
         wait_for(self.base + self.health)
         return time.perf_counter() - began
 
@@ -115,30 +116,27 @@ class Grafana(Target):
             calls.append({"url": self.base + "/api/ds/query?ds_type=prometheus", "method": "POST", "headers": {"Content-Type": "application/json"}, "body": body})
         return calls
 
-    def call(self, path, body):
+    def call(self, path, body=None, method=None):
         key = base64.b64encode(b"admin:admin").decode()
         headers = {"Content-Type": "application/json", "Authorization": "Basic " + key, "X-Disable-Provenance": "true"}
-        with urllib.request.urlopen(urllib.request.Request(self.base + path, json.dumps(body).encode(), headers), timeout=60) as answer:
+        data = None if body is None else json.dumps(body).encode()
+        with urllib.request.urlopen(urllib.request.Request(self.base + path, data, headers, method=method), timeout=120) as answer:
             return json.load(answer)
 
     def add_rules(self, first, last):
         if first == 0:
             self.call("/api/folders", {"uid": "bench", "title": "Bench rules"})
-        for number in range(first, last):
-            ask = {"refId": "A", "queryType": "", "relativeTimeRange": {"from": 300, "to": 0}, "datasourceUid": "bench",
-                   "model": {"refId": "A", "expr": f'bench_load{{node="node-{number % 50:02d}"}}', "range": True, "instant": False, "intervalMs": 15000, "maxDataPoints": 100}}
-            last_value = {"refId": "B", "datasourceUid": "__expr__", "model": {"refId": "B", "type": "reduce", "reducer": "last", "expression": "A"}}
-            limit = {"refId": "C", "datasourceUid": "__expr__", "model": {"refId": "C", "type": "threshold", "expression": "B", "conditions": [{"evaluator": {"type": "gt", "params": [1000]}}]}}
-            self.call("/api/v1/provisioning/alert-rules", {"title": f"Rule {number}", "ruleGroup": f"group-{number // 10}", "folderUID": "bench", "orgID": 1,
-                      "condition": "C", "for": "0s", "noDataState": "OK", "execErrState": "Error", "data": [ask, last_value, limit]})
         for group in range(first // 10, last // 10):
-            path = f"/api/v1/provisioning/folder/bench/rule-groups/group-{group}"
-            key = base64.b64encode(b"admin:admin").decode()
-            headers = {"Content-Type": "application/json", "Authorization": "Basic " + key, "X-Disable-Provenance": "true"}
-            with urllib.request.urlopen(urllib.request.Request(self.base + path, headers=headers)) as answer:
-                body = json.load(answer)
-            body["interval"] = 10
-            urllib.request.urlopen(urllib.request.Request(self.base + path, json.dumps(body).encode(), headers, method="PUT")).read()
+            rules = [self.rule(number) for number in range(max(first, group * 10), group * 10 + 10)]
+            self.call(f"/api/v1/provisioning/folder/bench/rule-groups/group-{group}", {"title": f"group-{group}", "folderUid": "bench", "interval": 10, "rules": rules}, "PUT")
+
+    def rule(self, number):
+        ask = {"refId": "A", "queryType": "", "relativeTimeRange": {"from": 300, "to": 0}, "datasourceUid": "bench",
+               "model": {"refId": "A", "expr": f'bench_load{{node="node-{number % 50:02d}"}}', "range": True, "instant": False, "intervalMs": 15000, "maxDataPoints": 100}}
+        last_value = {"refId": "B", "datasourceUid": "__expr__", "model": {"refId": "B", "type": "reduce", "reducer": "last", "expression": "A"}}
+        limit = {"refId": "C", "datasourceUid": "__expr__", "model": {"refId": "C", "type": "threshold", "expression": "B", "conditions": [{"evaluator": {"type": "gt", "params": [1000]}}]}}
+        return {"title": f"Rule {number}", "ruleGroup": f"group-{number // 10}", "folderUID": "bench", "orgID": 1, "condition": "C", "for": "0s", "noDataState": "OK",
+                "execErrState": "Error", "data": [ask, last_value, limit]}
 
     def disk_mb(self):
         found = subprocess.run(["docker", "run", "--rm", "--entrypoint", "du", GRAFANA_IMAGE, "-sxm", "/"], capture_output=True, text=True).stdout
